@@ -79,6 +79,11 @@ def compute_ppm_axis(
         n_points,
         endpoint=False,
     )
+    # When spectrometer_frequency is in MHz and freq_hz is in Hz, the
+    # division directly yields ppm because the 10^6 factors cancel:
+    #   ppm_offset = freq_hz / (larmor_Hz) * 1e6
+    #              = freq_hz / (spec_freq_MHz * 1e6) * 1e6
+    #              = freq_hz / spec_freq_MHz
     ppm = reference_ppm - freq_hz / spectrometer_frequency
     # ppm already runs high → low; return as-is
     return ppm
