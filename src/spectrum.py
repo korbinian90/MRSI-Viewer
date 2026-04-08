@@ -80,7 +80,8 @@ def compute_ppm_axis(
         endpoint=False,
     )
     ppm = reference_ppm - freq_hz / spectrometer_frequency
-    return ppm[::-1]
+    # ppm already runs high → low; return as-is
+    return ppm
 
 
 def extract_voxel_spectrum(
