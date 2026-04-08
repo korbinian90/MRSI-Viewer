@@ -1,0 +1,11 @@
+marimo>=0.9.0
+ipyniivue>=2.0.0
+spec2nii>=0.8.0
+nifti-mrs>=0.3.0
+matplotlib>=3.9.0
+SciencePlots>=2.1.0
+scipy>=1.14.0
+numpy>=1.26.0
+nibabel>=5.3.0
+anywidget>=0.9.0
+watchdog>=4.0.0
