@@ -44,7 +44,8 @@ def apply_phase_correction(
         Phase-corrected spectrum.
     """
     n_points = spectrum.shape[-1]
-    freq_axis = np.linspace(0.0, 1.0, n_points)
+    # Centered axis consistent with fftshift'd spectrum (zero-freq at centre)
+    freq_axis = np.linspace(-0.5, 0.5, n_points, endpoint=False)
     phase = np.deg2rad(ph0) + np.deg2rad(ph1) * freq_axis
     return spectrum * np.exp(1j * phase)
 

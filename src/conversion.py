@@ -34,10 +34,11 @@ def bytes_to_nifti_mrs(
     img : nibabel.Nifti1Image
         NIfTI-MRS image with MRS-specific header extensions.
     """
-    suffix = Path(file_name).suffix.lower()
+    safe_file_name = Path(file_name).name
+    suffix = Path(safe_file_name).suffix.lower()
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
-        input_path = tmp_path / file_name
+        input_path = tmp_path / safe_file_name
         input_path.write_bytes(raw_bytes)
         output_path = tmp_path / "output"
         output_path.mkdir()
@@ -84,10 +85,18 @@ def load_nifti_mrs(path_or_bytes: str | Path | bytes) -> nib.Nifti1Image:
     img : nibabel.Nifti1Image
     """
     if isinstance(path_or_bytes, bytes):
-        bio = io.BytesIO(path_or_bytes)
-        file_map = nib.Nifti1Image.make_file_map()
-        file_map["image"].fileobj = bio
-        return nib.Nifti1Image.from_file_map(file_map)
+        # Detect format from magic bytes: gzip starts with \x1f\x8b
+        is_gzip = path_or_bytes[:2] == b"\x1f\x8b"
+        suffix = ".nii.gz" if is_gzip else ".nii"
+        # Write to a temp file so nibabel can handle both .nii and .nii.gz
+        # transparently (gzip decompression, header + image in one stream).
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(path_or_bytes)
+            tmp_name = tmp.name
+        try:
+            return nib.load(tmp_name)
+        finally:
+            Path(tmp_name).unlink(missing_ok=True)
     return nib.load(str(path_or_bytes))
 
 

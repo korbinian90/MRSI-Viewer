@@ -6,12 +6,13 @@ import io
 from typing import Any
 
 import matplotlib
-import matplotlib.pyplot as plt
-import numpy as np
-from numpy.typing import NDArray
 
 # Use non-interactive backend by default (safe for WASM / server-side)
 matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import numpy as np
+from numpy.typing import NDArray
 
 # --------------------------------------------------------------------------- #
 #  Style presets                                                               #
@@ -55,14 +56,15 @@ def apply_style(preset: str = "Nature") -> None:
     preset : str
         One of the keys in :data:`STYLE_PRESETS`.
     """
-    params = STYLE_PRESETS.get(preset, STYLE_PRESETS["Nature"])
-    plt.rcParams.update(params)
-
-    # Attempt to load SciencePlots if installed
+    # Attempt to load SciencePlots if installed. Apply it first so the
+    # explicit preset below remains the final source of rcParams values.
     try:
         plt.style.use(["science", "no-latex"])
     except OSError:
         pass
+
+    params = STYLE_PRESETS.get(preset, STYLE_PRESETS["Nature"])
+    plt.rcParams.update(params)
 
 
 def plot_spectrum(
@@ -167,6 +169,8 @@ def export_mat(
         for key, value in metadata.items():
             if isinstance(value, (int, float, str, np.ndarray)):
                 mdict[key] = value
+            elif isinstance(value, (list, tuple)):
+                mdict[key] = np.asarray(value)
     buf = io.BytesIO()
     sio.savemat(buf, mdict)
     buf.seek(0)
