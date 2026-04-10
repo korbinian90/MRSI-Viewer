@@ -8,19 +8,20 @@ import marimo as mo
 
 
 def file_upload_widget() -> Any:
-    """Create a drag-and-drop file upload widget.
+    """Upload widget for NIfTI or DICOM files.
 
-    Accepts NIfTI-MRS (``.nii``, ``.nii.gz``), Siemens DICOM (``.dcm``,
-    ``.ima``), and Siemens Twix (``.dat``) files.
+    Accepts a single NIfTI (``.nii`` / ``.nii.gz``) **or** one or more
+    DICOM files (``.dcm`` / ``.ima``). For a multi-slice DICOM acquisition,
+    select all slice files at once.
 
     Returns
     -------
     widget : marimo.ui.file
     """
     return mo.ui.file(
-        filetypes=[".nii", ".nii.gz", ".dcm", ".ima", ".dat"],
-        multiple=False,
-        label="Drop MRS file here (NIfTI / DICOM / Twix)",
+        filetypes=[".nii", ".nii.gz", ".dcm", ".ima"],
+        multiple=True,
+        label="Drop file(s) here — NIfTI or DICOM (select all slices for multi-slice)",
     )
 
 
