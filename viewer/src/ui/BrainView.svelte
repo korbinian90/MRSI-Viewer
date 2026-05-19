@@ -1,16 +1,31 @@
 <script lang="ts">
-  // NiiVue WebGL2 canvas. Loads / replaces a single anatomical volume when
-  // the `volume` prop changes. WebGL2 build is used explicitly (no WebGPU)
-  // because WebGPU support is not guaranteed in every browser.
+  // NiiVue WebGL2 canvas. Loads / replaces the anatomical volume when the
+  // `volume` prop changes; layers an optional metabolite-map `overlay` on
+  // top with the given opacity + colormap. WebGL2 backend chosen explicitly
+  // for compatibility with browsers without WebGPU.
   import { onMount } from "svelte";
   import NiiVueGPU from "@niivue/niivue/webgl2";
   import type { AnatomicalVolume } from "../ingest/anatomical";
+  import type { MetaboliteMap } from "../ingest/map";
+  import { suggestColormap } from "../ingest/map";
 
-  let { volume = null }: { volume: AnatomicalVolume | null } = $props();
+  let {
+    volume = null,
+    overlay = null,
+    overlayOpacity = 0.5,
+  }: {
+    volume: AnatomicalVolume | null;
+    overlay: MetaboliteMap | null;
+    overlayOpacity: number;
+  } = $props();
 
   let canvas: HTMLCanvasElement;
   let nv: InstanceType<typeof NiiVueGPU> | null = null;
   let ready = $state(false);
+
+  // Track what's currently loaded so we don't re-fetch when only opacity changes.
+  let loadedAnatomicalKey: string | null = null;
+  let loadedOverlayKey: string | null = null;
 
   onMount(() => {
     nv = new NiiVueGPU({
@@ -24,19 +39,46 @@
   });
 
   $effect(() => {
-    if (!nv || !ready || !volume) return;
-    nv.loadVolumes([{ url: volume.niftiFile, name: volume.name }]).catch(
-      (err: unknown) => {
-        console.error("loadVolumes failed:", err);
-      },
-    );
+    if (!nv || !ready) return;
+
+    const anatomicalKey = volume?.name ?? null;
+    const overlayKey = overlay?.name ?? null;
+
+    const needsReload =
+      anatomicalKey !== loadedAnatomicalKey ||
+      overlayKey !== loadedOverlayKey;
+
+    if (needsReload && volume) {
+      const layers: { url: File; name: string; colormap?: string; opacity?: number }[] = [
+        { url: volume.niftiFile, name: volume.name },
+      ];
+      if (overlay) {
+        layers.push({
+          url: overlay.niftiFile,
+          name: overlay.name,
+          colormap: suggestColormap(overlay.variant),
+          opacity: overlayOpacity,
+        });
+      }
+      nv.loadVolumes(layers)
+        .then(() => {
+          loadedAnatomicalKey = anatomicalKey;
+          loadedOverlayKey = overlayKey;
+        })
+        .catch((err: unknown) => console.error("loadVolumes failed:", err));
+    } else if (nv.volumes.length >= 2 && overlay) {
+      // Opacity-only update — adjust the overlay layer in place.
+      nv.setVolume(1, { opacity: overlayOpacity }).catch(
+        (err: unknown) => console.error("setVolume(opacity) failed:", err),
+      );
+    }
   });
 </script>
 
 <div class="brain">
   <canvas bind:this={canvas}></canvas>
   {#if !volume}
-    <div class="overlay">no anatomical loaded</div>
+    <div class="overlay-msg">no anatomical loaded</div>
   {/if}
 </div>
 
@@ -55,7 +97,7 @@
     height: 100%;
     display: block;
   }
-  .overlay {
+  .overlay-msg {
     position: absolute;
     inset: 0;
     display: flex;

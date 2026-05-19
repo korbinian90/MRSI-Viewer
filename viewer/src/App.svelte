@@ -1,15 +1,23 @@
 <script lang="ts">
-  // Top-level shell. Folder pick -> classify -> load first anatomical -> render.
-  // Metabolite-map overlay and spectrum panel are wired in subsequent commits.
+  // Top-level shell. Folder pick -> classify -> render anatomical + optional
+  // metabolite-map overlay. Spectrum panel is wired in the next commit.
   import { classify, group, type ClassifiedStudy, type ClassifiedFile } from "./ingest/classify";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
+  import { loadMap, type MetaboliteMap } from "./ingest/map";
   import BrainView from "./ui/BrainView.svelte";
+  import MapPicker from "./ui/MapPicker.svelte";
 
   let folderName = $state<string | null>(null);
   let studyGroup = $state<ClassifiedStudy | null>(null);
   let anatomical = $state<AnatomicalVolume | null>(null);
+  let selectedMapName = $state<string | null>(null);
+  let activeMap = $state<MetaboliteMap | null>(null);
+  let overlayOpacity = $state(0.5);
   let error = $state<string | null>(null);
   let loading = $state(false);
+
+  // Cache of already-converted maps so switching is instant once loaded.
+  const mapCache = new Map<string, MetaboliteMap>();
 
   async function onPick(event: Event) {
     const input = event.target as HTMLInputElement;
@@ -19,6 +27,9 @@
     folderName = files[0].webkitRelativePath.split("/")[0] ?? "(root)";
     studyGroup = null;
     anatomical = null;
+    selectedMapName = null;
+    activeMap = null;
+    mapCache.clear();
     error = null;
     loading = true;
 
@@ -40,6 +51,31 @@
       loading = false;
     }
   }
+
+  // Reactively load the chosen map when the picker changes.
+  $effect(() => {
+    if (!studyGroup || !selectedMapName) {
+      activeMap = null;
+      return;
+    }
+    const name = selectedMapName;
+    const cached = mapCache.get(name);
+    if (cached) {
+      activeMap = cached;
+      return;
+    }
+    const cls = studyGroup.maps.get(name);
+    if (!cls) return;
+    loadMap(cls.map((cf) => cf.file), name)
+      .then((m) => {
+        mapCache.set(name, m);
+        // Only assign if the user hasn't changed their mind in the meantime.
+        if (selectedMapName === name) activeMap = m;
+      })
+      .catch((e: unknown) => {
+        error = `Failed to load map ${name}: ${e instanceof Error ? e.message : String(e)}`;
+      });
+  });
 
   // Prefer the bias-corrected highres anatomical if present; fall back to
   // any prescan, then to the MUSICAL low-res, then to the first thing we have.
@@ -102,10 +138,18 @@
         {/if}
       </ul>
     </section>
+
+    <MapPicker
+      names={[...studyGroup.maps.keys()]}
+      bind:selected={selectedMapName}
+      bind:opacity={overlayOpacity}
+    />
   {/if}
 
   <section class="layout">
-    <div class="panel"><BrainView volume={anatomical} /></div>
+    <div class="panel">
+      <BrainView volume={anatomical} overlay={activeMap} {overlayOpacity} />
+    </div>
     <div class="panel placeholder">Spectrum panel (TBD)</div>
   </section>
 </main>
