@@ -27,16 +27,16 @@
     volume = null,
     overlay = null,
     overlayOpacity = 0.5,
-    /** When true, NiiVue renders volumes with nearest-neighbour sampling
-     *  (chunky / pixel-accurate). When false, it interpolates trilinearly
-     *  (smooth — the NiiVue default). */
-    nearestInterp = false,
+    /** When true, NiiVue interpolates trilinearly (smooth). When false (our
+     *  default for MRSI grids), it uses nearest-neighbour — crisp per-voxel
+     *  blocks that match the underlying spectroscopy grid 1:1. */
+    smooth = false,
     onVoxelPick = undefined,
   }: {
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
     overlayOpacity: number;
-    nearestInterp?: boolean;
+    smooth?: boolean;
     onVoxelPick?: (v: PickedVoxel) => void;
   } = $props();
 
@@ -53,7 +53,7 @@
       backgroundColor: [0.06, 0.06, 0.06, 1],
       crosshairColor: [1, 0, 0, 1],
       is3DCrosshairVisible: true,
-      volumeIsNearestInterpolation: nearestInterp,
+      volumeIsNearestInterpolation: !smooth,
     });
     nv.attachToCanvas(canvas).then(() => {
       ctx = nv!.createExtensionContext();
@@ -113,11 +113,11 @@
     }
   });
 
-  // Toggle nearest / trilinear interpolation when the prop changes.
+  // Toggle trilinear (smooth) / nearest interpolation when the prop changes.
   $effect(() => {
     if (!nv || !ready) return;
     if (typeof nv.volumeIsNearestInterpolation !== "undefined") {
-      nv.volumeIsNearestInterpolation = nearestInterp;
+      nv.volumeIsNearestInterpolation = !smooth;
       nv.drawScene?.();
     }
   });

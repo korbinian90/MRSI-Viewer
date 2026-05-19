@@ -32,9 +32,10 @@
   let selectedMapName = $state<string | null>(null);
   let activeMap = $state<MetaboliteMap | null>(null);
   let overlayOpacity = $state(0.5);
-  /** When true, NiiVue uses nearest-neighbour sampling — useful for low-res
-   *  MRSI grids where trilinear blurs voxel boundaries. Off = NiiVue default. */
-  let nearestInterp = $state(false);
+  /** When true, NiiVue uses trilinear interpolation (smooth). When false
+   *  (the default — closer to the underlying-voxel ground truth), it uses
+   *  nearest-neighbour, which is usually what you want for low-res MRSI grids. */
+  let smooth = $state(false);
   let pickedVoxel = $state<{ x: number; y: number; z: number } | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
@@ -424,6 +425,10 @@
     </section>
 
     <div class="control-row">
+      <label class="smooth-toggle" title="Trilinear interpolation in NiiVue (off = crisp per-voxel blocks)">
+        <input type="checkbox" bind:checked={smooth} />
+        smooth
+      </label>
       <MapPicker
         names={pickerNames}
         displayNames={mapDisplayNames}
@@ -431,10 +436,6 @@
         bind:opacity={overlayOpacity}
       />
       <VariantPicker available={variants} bind:selected={activeVariant} />
-      <label class="nearest" title="Show MRSI voxels as crisp blocks rather than blurred trilinear">
-        <input type="checkbox" bind:checked={nearestInterp} />
-        nearest-neighbour
-      </label>
 
       <div class="mode-group" role="group" aria-label="Spectrum display mode">
         <span class="lbl">Display</span>
@@ -460,7 +461,7 @@
         volume={anatomical}
         overlay={activeMap}
         {overlayOpacity}
-        {nearestInterp}
+        {smooth}
         onVoxelPick={handleVoxelPick}
       />
     </div>
@@ -530,7 +531,7 @@
     background: transparent;
     padding: 0;
   }
-  .nearest {
+  .smooth-toggle {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -539,7 +540,7 @@
     cursor: pointer;
     user-select: none;
   }
-  .nearest input { margin: 0; cursor: pointer; }
+  .smooth-toggle input { margin: 0; cursor: pointer; }
   .mode-group {
     display: inline-flex;
     align-items: center;
