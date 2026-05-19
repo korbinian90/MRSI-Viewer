@@ -53,6 +53,38 @@
 
   const mapCache = new Map<string, MetaboliteMap>();
 
+  // Per-voxel spectrum cache. Each entry is the FFT'd output for one
+  // (cube, x, y, z) — small (T floats = 4 KB), so the LRU can hold many.
+  // Keeps the crosshair smooth when the user re-visits nearby voxels.
+  const VOXEL_CACHE_MAX = 256;
+  const voxelCache = new Map<string, { real: Float32Array; imag: Float32Array }>();
+  /** Monotonic counter so older async voxel reads can be discarded if the
+   *  user picked a newer voxel in the meantime. */
+  let pickToken = 0;
+
+  async function getVoxel(
+    cube: SpectraCube,
+    x: number,
+    y: number,
+    z: number,
+  ): Promise<{ real: Float32Array; imag: Float32Array }> {
+    const key = `${cube.name}|${x}|${y}|${z}`;
+    const hit = voxelCache.get(key);
+    if (hit) {
+      // Refresh LRU position.
+      voxelCache.delete(key);
+      voxelCache.set(key, hit);
+      return hit;
+    }
+    const v = await voxelSpectrum(cube, x, y, z);
+    voxelCache.set(key, v);
+    if (voxelCache.size > VOXEL_CACHE_MAX) {
+      const oldest = voxelCache.keys().next().value;
+      if (oldest !== undefined) voxelCache.delete(oldest);
+    }
+    return v;
+  }
+
   async function onPick(event: Event) {
     const input = event.target as HTMLInputElement;
     const files = input.files ? Array.from(input.files) : [];
@@ -72,6 +104,7 @@
     spectraCubes = new Map();
     mapDisplayNames = new Map();
     mapCache.clear();
+    voxelCache.clear();
     error = null;
     loading = true;
 
@@ -172,7 +205,8 @@
 
   const variants = $derived(availableVariants(spectraCubes));
 
-  function updateSpectrumPanel(picked: PickedVoxel) {
+  async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
+    const myToken = ++pickToken;
     const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
     const fitCube = spectraCubes.get(`Fits${suffix}`);
     const baselineCube = spectraCubes.get(`Baselines${suffix}`);
@@ -199,12 +233,22 @@
     if (!cubeIdx) return;
     const [sx, sy, sz] = cubeIdx;
 
-    ppm = ppmAxis(spectrumCube);
-    spectrumTrace = voxelSpectrum(spectrumCube, sx, sy, sz).real;
-    fitTrace = fitCube ? voxelSpectrum(fitCube, sx, sy, sz).real : null;
-    baselineTrace = baselineCube
-      ? voxelSpectrum(baselineCube, sx, sy, sz).real
-      : null;
+    try {
+      const [spec, fit, base] = await Promise.all([
+        getVoxel(spectrumCube, sx, sy, sz),
+        fitCube ? getVoxel(fitCube, sx, sy, sz) : Promise.resolve(null),
+        baselineCube ? getVoxel(baselineCube, sx, sy, sz) : Promise.resolve(null),
+      ]);
+      // A newer pick (or a variant change) superseded us — discard.
+      if (myToken !== pickToken) return;
+      ppm = ppmAxis(spectrumCube);
+      spectrumTrace = spec.real;
+      fitTrace = fit?.real ?? null;
+      baselineTrace = base?.real ?? null;
+    } catch (e: unknown) {
+      if (myToken !== pickToken) return;
+      console.error("voxelSpectrum failed:", e);
+    }
   }
 
 

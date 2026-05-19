@@ -5,8 +5,13 @@
 // Empirical reference: hand-inspected scanner exports.
 // FIRE-exported files use the standard XA Enhanced MR Spectroscopy layout:
 // the spec2nii path is `process_siemens_csi_xa` (no site-specific branch).
+//
+// Lazy I/O: the (5600,0020) SpectroscopyData blob is 1-3 GB per cube — we
+// never read it into a typed array. Instead we parse just the header (a few
+// MB), remember the byte offset of the data block, and read one voxel's
+// 8 KB slab on demand via File.slice().
 
-import dicomParser, { type DataSet, type Element } from "dicom-parser";
+import dicomParser, { type DataSet } from "dicom-parser";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
 export interface SpectralGrid {
@@ -22,10 +27,8 @@ export interface SpectralGrid {
 export interface SpectraCube {
   /** Series name without per-instance number, e.g. "Spectra_walinet". */
   name: string;
-  /** Public shape `[X, Y, Z, T]`. Data is stored in source order `[Z, Y, X, T]`. */
+  /** Public shape `[X, Y, Z, T]`. On-disk stride is `[Z, Y, X, T]`. */
   shape: [number, number, number, number];
-  real: Float32Array;
-  imag: Float32Array;
   grid: SpectralGrid;
   spectrometerFrequencyMhz: number;
   referencePpm: number;
@@ -34,20 +37,52 @@ export interface SpectraCube {
   isTimeDomain: boolean;
   /**
    * 4x4 row-major affine: voxel index (X, Y, Z, 1) -> world mm (RAS, 1).
-   * Built from per-frame ImagePositionPatient + shared ImageOrientationPatient
-   * + PixelSpacing + SliceThickness (converted from DICOM LPS to NIfTI/NiiVue RAS).
    * Null if the DICOM didn't carry usable geometry.
    */
   voxelToRasMm: Float64Array | null;
   /** Inverse of voxelToRasMm — world RAS mm -> voxel index. */
   rasMmToVoxel: Float64Array | null;
+  /**
+   * Lazy data source. The browser keeps the File reference alive without
+   * resident memory cost; voxelSpectrum() reads `T*8` bytes at the right
+   * offset on demand.
+   */
+  file: File;
+  /** Byte offset of the (5600,0020) value in the file. */
+  dataOffset: number;
 }
 
 const SOP_MR_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2";
 
+/**
+ * Read only the header of a MRSpectroscopy DICOM and return a metadata-only
+ * cube handle. The actual ~1 GB spectroscopy data is never loaded — we just
+ * remember where it lives in the file so voxelSpectrum() can read 8 KB at
+ * a time.
+ *
+ * Memory cost: a few KB per cube (metadata + parsed per-frame items),
+ * down from 1-3 GB previously.
+ */
 export async function loadSpectraCube(file: File, name?: string): Promise<SpectraCube> {
-  const buf = new Uint8Array(await file.arrayBuffer());
-  const ds = dicomParser.parseDicom(buf);
+  // 16 MB is enough for any FIRE-pipeline header we've seen (even with 35
+  // per-frame items, headers are <100 KB). The buffer is released as soon
+  // as this function returns.
+  const HEAD_BYTES = Math.min(file.size, 16 * 1024 * 1024);
+  const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
+
+  // Parse stops AT (5600,0020) — we don't need the giant data block parsed,
+  // we just need everything before it (shape tags, per-frame geometry,
+  // SDI private XML for the Window* quartet).
+  let ds: DataSet;
+  try {
+    ds = dicomParser.parseDicom(head, { untilTag: "x56000020" });
+  } catch (e: unknown) {
+    // parseDicom can throw when it encounters data it can't fully parse,
+    // but typically still populates ds via the thrown object.
+    const maybe = (e as { dataSet?: DataSet }).dataSet;
+    if (!maybe) throw e;
+    ds = maybe;
+  }
 
   const sopClass = ds.string("x00080016") ?? "";
   if (sopClass !== SOP_MR_SPECTROSCOPY) {
@@ -71,29 +106,27 @@ export async function loadSpectraCube(file: File, name?: string): Promise<Spectr
   const signalDomain = (ds.string("x00289003") ?? "").trim().toUpperCase();
   const isTimeDomain = signalDomain === "TIME";
 
-  // ---- complex data (5600,0020) OF, little-endian, interleaved real/imag --
-  const sd: Element | undefined = ds.elements["x56000020"];
-  if (!sd) {
-    throw new Error(`loadSpectraCube(${file.name}): missing (5600,0020) SpectroscopyData`);
-  }
-  const expectedComplex = X * Y * Z * T;
-  const expectedBytes = expectedComplex * 8;
-  if (sd.length !== expectedBytes) {
+  // ---- Locate (5600,0020) SpectroscopyData -------------------------------
+  // dicom-parser doesn't fully populate the element when untilTag stops at
+  // it, so we scan for the tag bytes in the header buffer.
+  //   group 0x5600 LE = 00 56,  element 0x0020 LE = 20 00,  VR "OF" = 4F 46
+  // The data starts 12 bytes after the start of the tag (tag 4 + VR 2 +
+  // reserved 2 + length 4).
+  const dataOffset = findSpectroscopyDataOffset(head);
+  if (dataOffset < 0) {
     throw new Error(
-      `loadSpectraCube(${file.name}): SpectroscopyData is ${sd.length} bytes, ` +
-        `expected ${expectedBytes} for shape (${X},${Y},${Z},${T})`,
+      `loadSpectraCube(${file.name}): could not locate (5600,0020) within first ${HEAD_BYTES} bytes`,
     );
   }
-  const dv = new DataView(buf.buffer, buf.byteOffset + sd.dataOffset, sd.length);
-  const real = new Float32Array(expectedComplex);
-  const imag = new Float32Array(expectedComplex);
-  for (let i = 0; i < expectedComplex; i++) {
-    real[i] =  dv.getFloat32(i * 8,     true);
-    // XA spec2nii convention: complex = real - 1j*imag (sign-flip imag).
-    imag[i] = -dv.getFloat32(i * 8 + 4, true);
+  const expectedBytes = X * Y * Z * T * 8;
+  if (dataOffset + expectedBytes > file.size) {
+    throw new Error(
+      `loadSpectraCube(${file.name}): SpectroscopyData would overflow file ` +
+        `(${dataOffset} + ${expectedBytes} > ${file.size})`,
+    );
   }
 
-  // ---- Window* metadata (FIRE-injected per-frame XML, best-effort) --------
+  // ---- Window* metadata (FIRE-injected per-frame XML, best-effort) -------
   const grid = readWindowMeta(ds) ?? {
     signal_length: T,
     dwelltime_ns: Math.round(1e9 / spectralWidthHz),
@@ -106,8 +139,6 @@ export async function loadSpectraCube(file: File, name?: string): Promise<Spectr
   return {
     name: name ?? deriveName(ds, file.name),
     shape: [X, Y, Z, T],
-    real,
-    imag,
     grid,
     spectrometerFrequencyMhz,
     referencePpm,
@@ -115,62 +146,64 @@ export async function loadSpectraCube(file: File, name?: string): Promise<Spectr
     isTimeDomain,
     voxelToRasMm: aff?.fwd ?? null,
     rasMmToVoxel: aff?.inv ?? null,
+    file,
+    dataOffset,
   };
 }
 
-/** Flat-index into source storage `[Z][Y][X][T]` for public coords `(x, y, z, t)`. */
-function flatIndex(
+/** Flat-byte-offset (within SpectroscopyData) for voxel (x, y, z, 0). */
+function voxelByteOffset(
   shape: [number, number, number, number],
   x: number,
   y: number,
   z: number,
-  t: number,
 ): number {
   const [X, Y, , T] = shape;
-  return ((z * Y + y) * X + x) * T + t;
+  return (((z * Y + y) * X + x) * T) * 8;
 }
 
 /**
  * Pull one voxel's spectrum, transformed for display.
  *
- * The DICOM data (5600,0020) is a time-domain FID in the FIRE pipeline
- * (SignalDomainColumns = "TIME"). To get a frequency-domain spectrum we
- * FFT each voxel's T complex samples on demand. We deliberately do NOT
- * fftshift — the WindowIntervalA/IntervalB metadata the FIRE pipeline
- * carries (e.g. [196, 448) for the model fit) is in *unshifted* FFT
- * coordinates, where index 0 = DC = water carrier. With my XA conj
- * convention applied at parse time (`complex = real - 1j*imag`),
- * positive bin indices map to lower ppm via `ppm = ref - k*(sw/N)/f0`.
+ * Reads exactly `T * 8` bytes from disk (~8 KB for T=1024) starting at the
+ * voxel's byte offset within (5600,0020). Then unpacks with the XA conj
+ * convention (`complex = real - 1j*imag`) and FFTs in place if the cube is
+ * time-domain.
  *
- * We return the full T samples so the caller can show a wide ppm range
- * (e.g. for `Spectra`) or just the model window (`Fits` / `Baselines`,
- * which have zeros outside their `[interval_a, interval_b)` range).
- * The matching ppm axis is built by {@link ppmAxis} below.
+ * We deliberately do NOT fftshift — the WindowIntervalA/IntervalB metadata
+ * the FIRE pipeline carries is in *unshifted* FFT coordinates, where
+ * index 0 = DC = water carrier. With the XA conj convention, positive bin
+ * indices map to lower ppm via `ppm = ref - k*(sw/N)/f0`.
  *
- * Frequency-domain DICOMs (SignalDomainColumns != "TIME", if we ever see
- * them) bypass the FFT.
+ * Returns the full T samples so the caller can show a wide ppm range
+ * (e.g. for `Spectra`) or let the model window (`Fits` / `Baselines`,
+ * zero outside `[interval_a, interval_b)`) speak for itself. The matching
+ * ppm axis is built by {@link ppmAxis} below.
  */
-export function voxelSpectrum(
+export async function voxelSpectrum(
   cube: SpectraCube,
   x: number,
   y: number,
   z: number,
-): { real: Float32Array; imag: Float32Array } {
+): Promise<{ real: Float32Array; imag: Float32Array }> {
   const [X, Y, Z, T] = cube.shape;
   if (x < 0 || x >= X || y < 0 || y >= Y || z < 0 || z >= Z) {
     throw new RangeError(`voxelSpectrum: (${x},${y},${z}) outside ${X}×${Y}×${Z}`);
   }
-  const base = flatIndex(cube.shape, x, y, z, 0);
-
-  if (!cube.isTimeDomain) {
-    return {
-      real: cube.real.subarray(base, base + T) as Float32Array,
-      imag: cube.imag.subarray(base, base + T) as Float32Array,
-    };
+  const start = cube.dataOffset + voxelByteOffset(cube.shape, x, y, z);
+  const end = start + T * 8;
+  const ab = await cube.file.slice(start, end).arrayBuffer();
+  const dv = new DataView(ab);
+  const re = new Float32Array(T);
+  const im = new Float32Array(T);
+  for (let i = 0; i < T; i++) {
+    re[i] =  dv.getFloat32(i * 8,     true);
+    // XA spec2nii convention: complex = real - 1j*imag (sign-flip imag).
+    im[i] = -dv.getFloat32(i * 8 + 4, true);
   }
-  const re = cube.real.slice(base, base + T);
-  const im = cube.imag.slice(base, base + T);
-  fft1dInPlace(re, im);
+  if (cube.isTimeDomain) {
+    fft1dInPlace(re, im);
+  }
   return { real: re, imag: im };
 }
 
@@ -248,6 +281,36 @@ function deriveName(ds: DataSet, fname: string): string {
   return fname
     .replace(/^MRSpectroscopy_[^_]+(?:_[^_]+)*?_/, "")
     .replace(/_\d+\.dcm$/i, "");
+}
+
+/**
+ * Scan a buffer for the (5600,0020) "OF" tag header and return the byte
+ * offset of the value. -1 if not found.
+ *
+ * Encoded little-endian Explicit VR: `00 56 20 00 4F 46 <2 reserved> <4 length>`.
+ * The value starts 12 bytes after the start of the tag.
+ *
+ * We scan from byte 4096 onward (well past the DICOM Part 10 preamble +
+ * meta header) and prefer the FIRST match. False positives from per-frame
+ * XML are vanishingly unlikely — the SDI XML is ASCII-only and won't
+ * contain the byte sequence `00 56 20 00 4F 46`.
+ */
+function findSpectroscopyDataOffset(buf: Uint8Array): number {
+  const start = 4096;
+  const end = buf.length - 12;
+  for (let i = start; i < end; i++) {
+    if (
+      buf[i] === 0x00 &&
+      buf[i + 1] === 0x56 &&
+      buf[i + 2] === 0x20 &&
+      buf[i + 3] === 0x00 &&
+      buf[i + 4] === 0x4f &&
+      buf[i + 5] === 0x46
+    ) {
+      return i + 12;
+    }
+  }
+  return -1;
 }
 
 /**
@@ -485,11 +548,9 @@ export function mmToCube(
  * Map an anatomical-grid voxel coordinate (from a NiiVue pick) to the
  * matching spectra-cube voxel index by proportional scaling.
  *
- * v1 simplification: assumes the spectra cube and anatomical reference
- * share the same FOV (true for the FIRE pipeline's PatrefImage/PrescanImage
- * pairing). For overlaying on an externally-loaded T1/MPRAGE we will need
- * proper affine inversion via the per-frame ImagePositionPatient +
- * ImageOrientationPatient + PixelSpacing + SliceThickness — landing next.
+ * Fallback used when the cube's own affine is missing. Assumes the spectra
+ * cube and anatomical reference share the same FOV (true for the FIRE
+ * pipeline's PatrefImage/PrescanImage pairing).
  */
 export function anatomicalVoxelToCube(
   anatomicalVoxel: [number, number, number],
