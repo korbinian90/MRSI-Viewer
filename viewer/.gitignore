@@ -2,3 +2,7 @@ node_modules/
 dist/
 .svelte-kit/
 *.tsbuildinfo
+
+# Local DICOM fixtures dropped into public/ for browser-side verification.
+# Never commit patient/study data.
+public/test-data/

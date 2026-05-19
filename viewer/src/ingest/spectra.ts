@@ -117,7 +117,13 @@ function flatIndex(
   return ((z * Y + y) * X + x) * T + t;
 }
 
-/** Pull one voxel's complex FID/spectrum. Returns length-T views. */
+/**
+ * Pull one voxel's complex spectrum, respecting the cube's window.
+ * For windowed series (Spectra_window / Fits / Baselines) only the
+ * `[interval_a, interval_b)` slab is returned — that's where the model
+ * actually has values; everything else is zero-padding from the parent
+ * FID dimension.
+ */
 export function voxelSpectrum(
   cube: SpectraCube,
   x: number,
@@ -128,10 +134,12 @@ export function voxelSpectrum(
   if (x < 0 || x >= X || y < 0 || y >= Y || z < 0 || z >= Z) {
     throw new RangeError(`voxelSpectrum: (${x},${y},${z}) outside ${X}×${Y}×${Z}`);
   }
-  const start = flatIndex(cube.shape, x, y, z, 0);
+  const a = Math.max(0, cube.grid.interval_a);
+  const b = Math.min(T, cube.grid.interval_b);
+  const base = flatIndex(cube.shape, x, y, z, 0);
   return {
-    real: cube.real.subarray(start, start + T),
-    imag: cube.imag.subarray(start, start + T),
+    real: cube.real.subarray(base + a, base + b),
+    imag: cube.imag.subarray(base + a, base + b),
   };
 }
 

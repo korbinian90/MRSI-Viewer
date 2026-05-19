@@ -19,7 +19,6 @@
 
   let container: HTMLDivElement;
   let plot: uPlot | null = null;
-  let lastN = 0;
 
   const COLORS = {
     spectrum: "#eeeeee",
@@ -33,13 +32,19 @@
       width,
       height,
       cursor: { drag: { x: true, y: false } },
-      // ppm axis runs high -> low; uPlot supports descending via auto-range,
-      // but we force the scale via scales.x.range.
+      // ppm data is reversed to ascending in dataArrays() (uPlot requirement).
+      // To get the standard MRS orientation (high ppm on the LEFT), we flip
+      // the visual direction with scales.x.dir = -1. The displayed range is
+      // [ppmRange.lo, ppmRange.hi] in ascending form; dir does the flip.
       scales: {
         x: {
           time: false,
           auto: false,
-          range: () => [ppmRange[0], ppmRange[1]],
+          dir: -1,
+          range: () => [
+            Math.min(ppmRange[0], ppmRange[1]),
+            Math.max(ppmRange[0], ppmRange[1]),
+          ],
         },
         y: { auto: true },
       },
@@ -54,36 +59,52 @@
         {
           stroke: "#999",
           grid: { stroke: "#222", width: 1 },
+          values: (_u, splits) => splits.map(formatSignal),
           label: "Signal (a.u.)",
-          labelSize: 28,
+          labelSize: 44,
+          size: 60,
         },
       ],
       series: [
         { label: "ppm", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },
-        { label: "spectrum", stroke: COLORS.spectrum, width: 1, scale: "y" },
-        { label: "fit",      stroke: COLORS.fit,      width: 1.25, scale: "y" },
-        { label: "baseline", stroke: COLORS.baseline, width: 1, scale: "y" },
-        { label: "residual", stroke: COLORS.residual, width: 0.75, scale: "y" },
+        { label: "spectrum", stroke: COLORS.spectrum, width: 1, scale: "y", value: formatLegendVal },
+        { label: "fit",      stroke: COLORS.fit,      width: 1.25, scale: "y", value: formatLegendVal },
+        { label: "baseline", stroke: COLORS.baseline, width: 1, scale: "y", value: formatLegendVal },
+        { label: "residual", stroke: COLORS.residual, width: 0.75, scale: "y", value: formatLegendVal },
       ],
       legend: { show: true, live: true },
       padding: [12, 8, 8, 8],
     };
   }
 
+  function formatSignal(v: number | null | undefined): string {
+    if (v == null) return "—";
+    const a = Math.abs(v);
+    if (a === 0) return "0";
+    if (a < 1e-3 || a >= 1e4) return v.toExponential(1);
+    return v.toPrecision(3);
+  }
+
+  function formatLegendVal(_u: uPlot, v: number | null | undefined): string {
+    return v == null ? "—" : formatSignal(v);
+  }
+
   function dataArrays(
     ppmArr: Float32Array,
     t: typeof traces,
   ): [number[], (number | null)[], (number | null)[], (number | null)[], (number | null)[]] {
-    const x = Array.from(ppmArr);
+    // uPlot requires monotonically-ascending x. MRS data come in
+    // ppm-descending so we reverse both x and every y series here.
     const n = ppmArr.length;
-    const blank = new Array<number | null>(n).fill(null);
-    return [
-      x,
-      t.spectrum ? Array.from(t.spectrum) : blank,
-      t.fit      ? Array.from(t.fit)      : blank,
-      t.baseline ? Array.from(t.baseline) : blank,
-      t.residual ? Array.from(t.residual) : blank,
-    ];
+    const x = new Array<number>(n);
+    for (let i = 0; i < n; i++) x[i] = ppmArr[n - 1 - i];
+    const rev = (a: Float32Array | undefined): (number | null)[] => {
+      if (!a) return new Array<number | null>(n).fill(null);
+      const out = new Array<number | null>(n);
+      for (let i = 0; i < n; i++) out[i] = a[n - 1 - i];
+      return out;
+    };
+    return [x, rev(t.spectrum), rev(t.fit), rev(t.baseline), rev(t.residual)];
   }
 
   onMount(() => {
@@ -106,19 +127,21 @@
       plot = null;
       return;
     }
+    // Only render once we actually have at least one trace — otherwise uPlot
+    // creates the y-axis with all-null data and freezes it as `u-off`, even
+    // after we feed real numbers in via setData.
+    const haveAnyTrace = !!(traces.spectrum ?? traces.fit ?? traces.baseline ?? traces.residual);
+    if (!haveAnyTrace) return;
     const data = dataArrays(ppm, traces);
-    if (!plot || ppm.length !== lastN) {
-      plot?.destroy();
-      const { clientWidth, clientHeight } = container;
-      plot = new uPlot(
-        buildOptions(clientWidth || 600, clientHeight || 300),
-        data as unknown as uPlot.AlignedData,
-        container,
-      );
-      lastN = ppm.length;
-    } else {
-      plot.setData(data as unknown as uPlot.AlignedData);
-    }
+    // Always rebuild for now — cheap with our small grids and avoids subtle
+    // setData/axis-state bugs.
+    plot?.destroy();
+    const { clientWidth, clientHeight } = container;
+    plot = new uPlot(
+      buildOptions(clientWidth || 600, clientHeight || 300),
+      data as unknown as uPlot.AlignedData,
+      container,
+    );
   });
 </script>
 
@@ -142,13 +165,14 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-    min-height: 400px;
     background: #1a1a1a;
     border-radius: 8px;
     padding: 0.5rem;
     position: relative;
+    overflow: hidden;
   }
   .header {
+    flex: 0 0 auto;
     display: flex;
     justify-content: space-between;
     align-items: baseline;
@@ -159,9 +183,11 @@
   .voxel { color: #6bd; font-family: ui-monospace, monospace; }
   .hint  { color: #666; }
   .plot {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     width: 100%;
+    overflow: hidden;
+    position: relative;
   }
   .empty {
     position: absolute;

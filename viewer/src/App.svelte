@@ -142,8 +142,8 @@
     const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
     const fitCube = spectraCubes.get(`Fits${suffix}`);
     const baselineCube = spectraCubes.get(`Baselines${suffix}`);
-    // Prefer the windowed series when fit+baseline are present so the axes
-    // line up; fall back to the full-FID series otherwise.
+    // Prefer the windowed series when fit+baseline are present so the
+    // ppm axes line up; fall back to the full-FID series otherwise.
     const spectrumCube =
       (fitCube ? spectraCubes.get(`Spectra_window${suffix}`) : undefined) ??
       spectraCubes.get(`Spectra${suffix}`);
@@ -321,6 +321,8 @@
   .panel {
     background: #1a1a1a;
     border-radius: 8px;
-    min-height: 400px;
+    /* fixed height so uPlot's auto-resize can't push the page to 16000px */
+    height: 520px;
+    overflow: hidden;
   }
 </style>
