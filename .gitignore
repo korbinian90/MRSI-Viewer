@@ -16,6 +16,9 @@ viewer/dist/
 # Generic build output
 dist/
 
+# Marimo runtime state
+__marimo__/
+
 # Editor / OS
 .DS_Store
 Thumbs.db
