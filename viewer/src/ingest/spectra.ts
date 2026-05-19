@@ -131,11 +131,24 @@ function flatIndex(
 }
 
 /**
- * Pull one voxel's complex spectrum, respecting the cube's window.
- * For windowed series (Spectra_window / Fits / Baselines) only the
- * `[interval_a, interval_b)` slab is returned — that's where the model
- * actually has values; everything else is zero-padding from the parent
- * FID dimension.
+ * Pull one voxel's spectrum, transformed for display.
+ *
+ * The DICOM data (5600,0020) is a time-domain FID in the FIRE pipeline
+ * (SignalDomainColumns = "TIME"). To get a frequency-domain spectrum we
+ * FFT each voxel's T complex samples on demand. We deliberately do NOT
+ * fftshift — the WindowIntervalA/IntervalB metadata the FIRE pipeline
+ * carries (e.g. [196, 448) for the model fit) is in *unshifted* FFT
+ * coordinates, where index 0 = DC = water carrier. With my XA conj
+ * convention applied at parse time (`complex = real - 1j*imag`),
+ * positive bin indices map to lower ppm via `ppm = ref - k*(sw/N)/f0`.
+ *
+ * We return the full T samples so the caller can show a wide ppm range
+ * (e.g. for `Spectra`) or just the model window (`Fits` / `Baselines`,
+ * which have zeros outside their `[interval_a, interval_b)` range).
+ * The matching ppm axis is built by {@link ppmAxis} below.
+ *
+ * Frequency-domain DICOMs (SignalDomainColumns != "TIME", if we ever see
+ * them) bypass the FFT.
  */
 export function voxelSpectrum(
   cube: SpectraCube,
@@ -147,26 +160,79 @@ export function voxelSpectrum(
   if (x < 0 || x >= X || y < 0 || y >= Y || z < 0 || z >= Z) {
     throw new RangeError(`voxelSpectrum: (${x},${y},${z}) outside ${X}×${Y}×${Z}`);
   }
-  const a = Math.max(0, cube.grid.interval_a);
-  const b = Math.min(T, cube.grid.interval_b);
   const base = flatIndex(cube.shape, x, y, z, 0);
-  return {
-    real: cube.real.subarray(base + a, base + b),
-    imag: cube.imag.subarray(base + a, base + b),
-  };
+
+  if (!cube.isTimeDomain) {
+    return {
+      real: cube.real.subarray(base, base + T) as Float32Array,
+      imag: cube.imag.subarray(base, base + T) as Float32Array,
+    };
+  }
+  const re = cube.real.slice(base, base + T);
+  const im = cube.imag.slice(base, base + T);
+  fft1dInPlace(re, im);
+  return { real: re, imag: im };
 }
 
-/** Build the ppm axis for a cube (uses its window if grid metadata says so). */
+// --- 1D FFT (radix-2 Cooley-Tukey, in-place) -----------------------------
+
+/** Forward FFT of one complex vector, in-place. Length must be a power of 2. */
+function fft1dInPlace(re: Float32Array, im: Float32Array): void {
+  const n = re.length;
+  if ((n & (n - 1)) !== 0) {
+    throw new Error(`fft1dInPlace: length ${n} is not a power of 2`);
+  }
+
+  // Bit-reversal permutation.
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i]; re[i] = re[j]; re[j] = tr;
+      const ti = im[i]; im[i] = im[j]; im[j] = ti;
+    }
+  }
+
+  // Butterflies.
+  for (let size = 2; size <= n; size <<= 1) {
+    const half = size >> 1;
+    const angleStep = -2 * Math.PI / size;
+    for (let start = 0; start < n; start += size) {
+      for (let k = 0; k < half; k++) {
+        const angle = angleStep * k;
+        const wr = Math.cos(angle);
+        const wi = Math.sin(angle);
+        const li = start + k;
+        const ti = start + k + half;
+        const tr = wr * re[ti] - wi * im[ti];
+        const tj = wr * im[ti] + wi * re[ti];
+        re[ti] = re[li] - tr;
+        im[ti] = im[li] - tj;
+        re[li] = re[li] + tr;
+        im[li] = im[li] + tj;
+      }
+    }
+  }
+}
+
+
+/**
+ * Build the ppm axis for the *full* FFT output (length T = DataPointColumns).
+ *
+ * In unshifted-FFT coordinates with the XA conj convention used at parse
+ * time, frequency bin k corresponds to a chemical shift of
+ *   ppm[k] = ref - k * (sw / T) / f0
+ * (positive k -> lower ppm; k=0 is DC = water carrier ≈ 4.7 ppm).
+ */
 export function ppmAxis(cube: SpectraCube): Float32Array {
-  const n = cube.grid.interval_b - cube.grid.interval_a;
+  const [, , , T] = cube.shape;
   const sw = cube.spectralWidthHz;
   const f0 = cube.spectrometerFrequencyMhz;
   const ref = cube.referencePpm;
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const freqHz = -sw / 2 + (i / n) * sw;
-    out[i] = ref - freqHz / f0;
-  }
+  const step = sw / (T * f0);
+  const out = new Float32Array(T);
+  for (let k = 0; k < T; k++) out[k] = ref - k * step;
   return out;
 }
 
@@ -297,22 +363,25 @@ function readVoxelToRasAffine(
     const ipp0 = readIppFor(0);
     if (!ipp0 || ipp0.length < 3) return null;
 
-    // Slice step: prefer empirical (last - first)/(Z-1) so we don't have to
-    // guess the sign convention; fall back to IOP cross-product * SliceThickness.
-    let zStep: [number, number, number];
+    // Slice step. Many Siemens multi-frame DICOMs put the same IPP on every
+    // frame (the volume corner, not per-slice positions), so the empirical
+    // (IPP_last - IPP_first)/(Z-1) is the zero vector. Use empirical only
+    // when it's a non-degenerate step; otherwise fall back to the IOP
+    // cross-product scaled by SliceThickness.
+    let zStep: [number, number, number] = crossProductStep(iop, st);
     if (zCount > 1 && pfgItems.length >= zCount) {
       const ippLast = readIppFor(zCount - 1);
       if (ippLast && ippLast.length >= 3) {
-        zStep = [
-          (ippLast[0] - ipp0[0]) / (zCount - 1),
-          (ippLast[1] - ipp0[1]) / (zCount - 1),
-          (ippLast[2] - ipp0[2]) / (zCount - 1),
-        ];
-      } else {
-        zStep = crossProductStep(iop, st);
+        const dx = (ippLast[0] - ipp0[0]) / (zCount - 1);
+        const dy = (ippLast[1] - ipp0[1]) / (zCount - 1);
+        const dz = (ippLast[2] - ipp0[2]) / (zCount - 1);
+        const stepMag = Math.hypot(dx, dy, dz);
+        // Only trust the empirical step if it's at least ~10% of SliceThickness.
+        // Otherwise it's the "all frames share an IPP" pathology.
+        if (stepMag > 0.1 * Math.abs(st)) {
+          zStep = [dx, dy, dz];
+        }
       }
-    } else {
-      zStep = crossProductStep(iop, st);
     }
 
     // DICOM convention (C.7.6.2.1.1):
