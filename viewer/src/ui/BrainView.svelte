@@ -27,11 +27,16 @@
     volume = null,
     overlay = null,
     overlayOpacity = 0.5,
+    /** When true, NiiVue renders volumes with nearest-neighbour sampling
+     *  (chunky / pixel-accurate). When false, it interpolates trilinearly
+     *  (smooth — the NiiVue default). */
+    nearestInterp = false,
     onVoxelPick = undefined,
   }: {
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
     overlayOpacity: number;
+    nearestInterp?: boolean;
     onVoxelPick?: (v: PickedVoxel) => void;
   } = $props();
 
@@ -48,6 +53,7 @@
       backgroundColor: [0.06, 0.06, 0.06, 1],
       crosshairColor: [1, 0, 0, 1],
       is3DCrosshairVisible: true,
+      volumeIsNearestInterpolation: nearestInterp,
     });
     nv.attachToCanvas(canvas).then(() => {
       ctx = nv!.createExtensionContext();
@@ -104,6 +110,15 @@
       nv.setVolume(1, { opacity: overlayOpacity }).catch(
         (err: unknown) => console.error("setVolume(opacity) failed:", err),
       );
+    }
+  });
+
+  // Toggle nearest / trilinear interpolation when the prop changes.
+  $effect(() => {
+    if (!nv || !ready) return;
+    if (typeof nv.volumeIsNearestInterpolation !== "undefined") {
+      nv.volumeIsNearestInterpolation = nearestInterp;
+      nv.drawScene?.();
     }
   });
 </script>

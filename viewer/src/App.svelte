@@ -22,6 +22,7 @@
   } from "./ingest/spectra";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
+  import PhaseDial from "./ui/PhaseDial.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
   import VariantPicker, { type Variant } from "./ui/VariantPicker.svelte";
 
@@ -31,6 +32,9 @@
   let selectedMapName = $state<string | null>(null);
   let activeMap = $state<MetaboliteMap | null>(null);
   let overlayOpacity = $state(0.5);
+  /** When true, NiiVue uses nearest-neighbour sampling — useful for low-res
+   *  MRSI grids where trilinear blurs voxel boundaries. Off = NiiVue default. */
+  let nearestInterp = $state(false);
   let pickedVoxel = $state<{ x: number; y: number; z: number } | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
@@ -47,11 +51,48 @@
 
   // Spectrum-panel data.
   let ppm = $state<Float32Array | null>(null);
-  let spectrumTrace = $state<Float32Array | null>(null);
-  let fitTrace = $state<Float32Array | null>(null);
-  let baselineTrace = $state<Float32Array | null>(null);
+  /** Raw complex per-voxel traces — displayed traces are derived from these
+   *  via the current display mode + phase angle, so toggling the dial
+   *  re-renders without re-reading the cube. */
+  let spectrumRe = $state<Float32Array | null>(null);
+  let spectrumIm = $state<Float32Array | null>(null);
+  let fitRe = $state<Float32Array | null>(null);
+  let fitIm = $state<Float32Array | null>(null);
+  let baselineRe = $state<Float32Array | null>(null);
+  let baselineIm = $state<Float32Array | null>(null);
   /** ppm range [hi, lo] cropped to the model-fit window, or null for default. */
   let activePpmRange = $state<[number, number] | null>(null);
+  /** Display mode for complex spectra. "real" = Re{·e^(iθ)}, "imag" = Im{·},
+   *  "mag" = |·| (phase irrelevant). */
+  let displayMode = $state<"real" | "imag" | "mag">("real");
+  /** Zero-order phase, radians, [0, 2π). Only affects "real" mode (and is
+   *  the dial that produces Real ↔ Imag at θ=0 ↔ π/2). */
+  let phaseRad = $state(0);
+
+  function rotatedReal(
+    re: Float32Array | null,
+    im: Float32Array | null,
+    mode: "real" | "imag" | "mag",
+    theta: number,
+  ): Float32Array | null {
+    if (!re || !im) return null;
+    const n = re.length;
+    const out = new Float32Array(n);
+    if (mode === "mag") {
+      for (let i = 0; i < n; i++) out[i] = Math.hypot(re[i], im[i]);
+      return out;
+    }
+    // "imag" is "real" rotated by an extra +π/2.
+    const t = mode === "imag" ? theta + Math.PI / 2 : theta;
+    const c = Math.cos(t);
+    const s = Math.sin(t);
+    for (let i = 0; i < n; i++) out[i] = re[i] * c - im[i] * s;
+    return out;
+  }
+
+  const spectrumTrace = $derived(rotatedReal(spectrumRe, spectrumIm, displayMode, phaseRad));
+  const fitTrace = $derived(rotatedReal(fitRe, fitIm, displayMode, phaseRad));
+  const baselineTrace = $derived(rotatedReal(baselineRe, baselineIm, displayMode, phaseRad));
 
   const mapCache = new Map<string, MetaboliteMap>();
 
@@ -100,9 +141,12 @@
     pickedVoxel = null;
     lastPick = null;
     ppm = null;
-    spectrumTrace = null;
-    fitTrace = null;
-    baselineTrace = null;
+    spectrumRe = null;
+    spectrumIm = null;
+    fitRe = null;
+    fitIm = null;
+    baselineRe = null;
+    baselineIm = null;
     spectraCubes = new Map();
     mapDisplayNames = new Map();
     mapCache.clear();
@@ -221,9 +265,12 @@
 
     if (!spectrumCube) {
       ppm = null;
-      spectrumTrace = null;
-      fitTrace = null;
-      baselineTrace = null;
+      spectrumRe = null;
+      spectrumIm = null;
+      fitRe = null;
+      fitIm = null;
+      baselineRe = null;
+      baselineIm = null;
       return;
     }
 
@@ -246,13 +293,20 @@
       if (myToken !== pickToken) return;
       const ax = ppmAxis(spectrumCube);
       ppm = ax;
-      spectrumTrace = spec.real;
-      fitTrace = fit?.real ?? null;
-      baselineTrace = base?.real ?? null;
+      spectrumRe = spec.real;
+      spectrumIm = spec.imag;
+      fitRe = fit?.real ?? null;
+      fitIm = fit?.imag ?? null;
+      baselineRe = base?.real ?? null;
+      baselineIm = base?.imag ?? null;
       // The model fits only a sub-range of the spectral axis; outside that
       // window Fits/Baselines are zero. Use the fit's nonzero extent as the
-      // crop range so we don't waste plot space on the zero-padded edges.
-      activePpmRange = computeActivePpmRange(ax, fit?.real ?? base?.real ?? null);
+      // crop range. Use magnitude as the probe so it works for any phase.
+      const probe = fit ?? base;
+      const probeMag = probe
+        ? rotatedReal(probe.real, probe.imag, "mag", 0)
+        : null;
+      activePpmRange = computeActivePpmRange(ax, probeMag);
     } catch (e: unknown) {
       if (myToken !== pickToken) return;
       console.error("voxelSpectrum failed:", e);
@@ -377,6 +431,26 @@
         bind:opacity={overlayOpacity}
       />
       <VariantPicker available={variants} bind:selected={activeVariant} />
+      <label class="nearest" title="Show MRSI voxels as crisp blocks rather than blurred trilinear">
+        <input type="checkbox" bind:checked={nearestInterp} />
+        nearest-neighbour
+      </label>
+
+      <div class="mode-group" role="group" aria-label="Spectrum display mode">
+        <span class="lbl">Display</span>
+        {#each (["mag", "real", "imag"] as const) as m}
+          <button
+            class:active={displayMode === m}
+            onclick={() => {
+              displayMode = m;
+              if (m === "real") phaseRad = 0;
+              else if (m === "imag") phaseRad = 0;
+            }}
+            title={m === "mag" ? "Magnitude |·|" : m === "real" ? "Re{· · e^iθ}" : "Im{·} (= Re at θ + π/2)"}
+          >{m}</button>
+        {/each}
+      </div>
+      <PhaseDial bind:angle={phaseRad} disabled={displayMode === "mag"} />
     </div>
   {/if}
 
@@ -386,6 +460,7 @@
         volume={anatomical}
         overlay={activeMap}
         {overlayOpacity}
+        {nearestInterp}
         onVoxelPick={handleVoxelPick}
       />
     </div>
@@ -454,6 +529,42 @@
     margin: 0;
     background: transparent;
     padding: 0;
+  }
+  .nearest {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: #aaa;
+    font-size: 0.85rem;
+    cursor: pointer;
+    user-select: none;
+  }
+  .nearest input { margin: 0; cursor: pointer; }
+  .mode-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: #aaa;
+    font-size: 0.85rem;
+  }
+  .mode-group .lbl { margin-right: 0.25rem; }
+  .mode-group button {
+    background: #222;
+    color: #bbb;
+    border: 1px solid #333;
+    padding: 0.2rem 0.55rem;
+    border-radius: 4px;
+    font: inherit;
+    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.7rem;
+  }
+  .mode-group button:hover { color: #fff; border-color: #555; }
+  .mode-group button.active {
+    background: #2d3b58;
+    color: #fff;
+    border-color: #5a86c2;
   }
   .layout {
     display: grid;
