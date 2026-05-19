@@ -115,8 +115,20 @@
     gap: 0.15rem;
   }
   .phase.disabled { opacity: 0.4; }
-  svg { cursor: grab; touch-action: none; user-select: none; }
+  svg {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    /* Remove the heavy default focus ring (it pixel-clips into a white box
+     * around the circle). Only show a subtle outline for keyboard focus. */
+    outline: none;
+    border-radius: 50%;
+  }
   svg:active { cursor: grabbing; }
+  svg:focus-visible {
+    outline: 1px solid #5a86c2;
+    outline-offset: 2px;
+  }
   .readout {
     display: inline-flex;
     align-items: center;

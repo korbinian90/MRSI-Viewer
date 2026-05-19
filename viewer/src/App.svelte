@@ -63,8 +63,8 @@
   /** ppm range [hi, lo] cropped to the model-fit window, or null for default. */
   let activePpmRange = $state<[number, number] | null>(null);
   /** Display mode for complex spectra. "real" = Re{·e^(iθ)}, "imag" = Im{·},
-   *  "mag" = |·| (phase irrelevant). */
-  let displayMode = $state<"real" | "imag" | "mag">("real");
+   *  "abs" = |·| (phase irrelevant). */
+  let displayMode = $state<"real" | "imag" | "abs">("real");
   /** Zero-order phase, radians, [0, 2π). Only affects "real" mode (and is
    *  the dial that produces Real ↔ Imag at θ=0 ↔ π/2). */
   let phaseRad = $state(0);
@@ -72,13 +72,13 @@
   function rotatedReal(
     re: Float32Array | null,
     im: Float32Array | null,
-    mode: "real" | "imag" | "mag",
+    mode: "real" | "imag" | "abs",
     theta: number,
   ): Float32Array | null {
     if (!re || !im) return null;
     const n = re.length;
     const out = new Float32Array(n);
-    if (mode === "mag") {
+    if (mode === "abs") {
       for (let i = 0; i < n; i++) out[i] = Math.hypot(re[i], im[i]);
       return out;
     }
@@ -304,7 +304,7 @@
       // crop range. Use magnitude as the probe so it works for any phase.
       const probe = fit ?? base;
       const probeMag = probe
-        ? rotatedReal(probe.real, probe.imag, "mag", 0)
+        ? rotatedReal(probe.real, probe.imag, "abs", 0)
         : null;
       activePpmRange = computeActivePpmRange(ax, probeMag);
     } catch (e: unknown) {
@@ -438,7 +438,7 @@
 
       <div class="mode-group" role="group" aria-label="Spectrum display mode">
         <span class="lbl">Display</span>
-        {#each (["mag", "real", "imag"] as const) as m}
+        {#each (["abs", "real", "imag"] as const) as m}
           <button
             class:active={displayMode === m}
             onclick={() => {
@@ -446,11 +446,11 @@
               if (m === "real") phaseRad = 0;
               else if (m === "imag") phaseRad = 0;
             }}
-            title={m === "mag" ? "Magnitude |·|" : m === "real" ? "Re{· · e^iθ}" : "Im{·} (= Re at θ + π/2)"}
+            title={m === "abs" ? "Absolute value |·| (magnitude)" : m === "real" ? "Re{· · e^iθ}" : "Im{·} (= Re at θ + π/2)"}
           >{m}</button>
         {/each}
       </div>
-      <PhaseDial bind:angle={phaseRad} disabled={displayMode === "mag"} />
+      <PhaseDial bind:angle={phaseRad} disabled={displayMode === "abs"} />
     </div>
   {/if}
 
