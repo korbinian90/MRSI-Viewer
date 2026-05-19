@@ -50,6 +50,8 @@
   let spectrumTrace = $state<Float32Array | null>(null);
   let fitTrace = $state<Float32Array | null>(null);
   let baselineTrace = $state<Float32Array | null>(null);
+  /** ppm range [hi, lo] cropped to the model-fit window, or null for default. */
+  let activePpmRange = $state<[number, number] | null>(null);
 
   const mapCache = new Map<string, MetaboliteMap>();
 
@@ -105,6 +107,7 @@
     mapDisplayNames = new Map();
     mapCache.clear();
     voxelCache.clear();
+    activePpmRange = null;
     error = null;
     loading = true;
 
@@ -241,14 +244,56 @@
       ]);
       // A newer pick (or a variant change) superseded us — discard.
       if (myToken !== pickToken) return;
-      ppm = ppmAxis(spectrumCube);
+      const ax = ppmAxis(spectrumCube);
+      ppm = ax;
       spectrumTrace = spec.real;
       fitTrace = fit?.real ?? null;
       baselineTrace = base?.real ?? null;
+      // The model fits only a sub-range of the spectral axis; outside that
+      // window Fits/Baselines are zero. Use the fit's nonzero extent as the
+      // crop range so we don't waste plot space on the zero-padded edges.
+      activePpmRange = computeActivePpmRange(ax, fit?.real ?? base?.real ?? null);
     } catch (e: unknown) {
       if (myToken !== pickToken) return;
       console.error("voxelSpectrum failed:", e);
     }
+  }
+
+  /**
+   * Find the first/last indices in `probe` whose magnitude is materially
+   * above the noise floor, then return the corresponding ppm range as
+   * `[hi, lo]`. Returns null if the trace is empty / all-zero (in which
+   * case the Spectrum component falls back to its default range).
+   */
+  function computeActivePpmRange(
+    ax: Float32Array,
+    probe: Float32Array | null,
+  ): [number, number] | null {
+    if (!probe || probe.length === 0) return null;
+    let maxAbs = 0;
+    for (let i = 0; i < probe.length; i++) {
+      const a = Math.abs(probe[i]);
+      if (a > maxAbs) maxAbs = a;
+    }
+    if (maxAbs === 0) return null;
+    // 1e-3 of peak: well above floating-point noise, well below any real
+    // signal. The FIRE-pipeline zeros outside the model window are exact
+    // zeros so this cut-off is generous.
+    const threshold = maxAbs * 1e-3;
+    let s = 0;
+    while (s < probe.length && Math.abs(probe[s]) <= threshold) s++;
+    if (s >= probe.length) return null;
+    let e = probe.length - 1;
+    while (e > s && Math.abs(probe[e]) <= threshold) e--;
+    // ppm axis is descending (ax[0] = high ppm, ax[last] = low ppm), so the
+    // earlier index gives the higher ppm — return [hi, lo].
+    const a = ax[s];
+    const b = ax[e];
+    const hi = Math.max(a, b);
+    const lo = Math.min(a, b);
+    // Tiny ranges aren't useful — fall back to default.
+    if (!Number.isFinite(hi) || !Number.isFinite(lo) || hi - lo < 0.1) return null;
+    return [hi, lo];
   }
 
 
@@ -353,6 +398,7 @@
           baseline: baselineTrace ?? undefined,
         }}
         voxel={pickedVoxel}
+        ppmRange={activePpmRange ?? undefined}
       />
     </div>
   </section>

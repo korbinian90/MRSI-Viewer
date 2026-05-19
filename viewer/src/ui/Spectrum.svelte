@@ -132,6 +132,9 @@
     // after we feed real numbers in via setData.
     const haveAnyTrace = !!(traces.spectrum ?? traces.fit ?? traces.baseline ?? traces.residual);
     if (!haveAnyTrace) return;
+    // Force the effect to subscribe to ppmRange — buildOptions reads it via
+    // closure but Svelte 5 only tracks state read directly inside the effect.
+    void ppmRange[0]; void ppmRange[1];
     const data = dataArrays(ppm, traces);
     // Always rebuild for now — cheap with our small grids and avoids subtle
     // setData/axis-state bugs.
