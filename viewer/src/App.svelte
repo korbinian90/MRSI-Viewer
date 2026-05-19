@@ -16,12 +16,14 @@
     loadSpectraCube,
     ppmAxis,
     voxelSpectrum,
+    mmToCube,
     anatomicalVoxelToCube,
     type SpectraCube,
   } from "./ingest/spectra";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
+  import VariantPicker, { type Variant } from "./ui/VariantPicker.svelte";
 
   let folderName = $state<string | null>(null);
   let studyGroup = $state<ClassifiedStudy | null>(null);
@@ -35,7 +37,10 @@
 
   // Loaded spectra cubes, keyed by canonical array name (Spectra_walinet, …).
   let spectraCubes = $state<Map<string, SpectraCube>>(new Map());
-  let activeVariant = $state<"walinet" | "L2" | "raw">("walinet");
+  let activeVariant = $state<Variant>("walinet");
+  // Last pick is kept so that toggling activeVariant re-extracts the spectrum
+  // at the same voxel from the new cubes.
+  let lastPick = $state<PickedVoxel | null>(null);
 
   // Display labels for maps with the common protocol prefix stripped.
   let mapDisplayNames = $state<Map<string, string>>(new Map());
@@ -59,6 +64,7 @@
     selectedMapName = null;
     activeMap = null;
     pickedVoxel = null;
+    lastPick = null;
     ppm = null;
     spectrumTrace = null;
     fitTrace = null;
@@ -101,7 +107,7 @@
       const loaded = new Map<string, SpectraCube>();
       for (const r of results) if (r) loaded.set(r[0], r[1]);
       spectraCubes = loaded;
-      activeVariant = pickPreferredVariant(loaded);
+      activeVariant = pickPreferredVariantFromAvailable(availableVariants(loaded));
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -134,9 +140,37 @@
   });
 
   function handleVoxelPick(picked: PickedVoxel) {
+    lastPick = picked;
     pickedVoxel = { x: picked.voxel[0], y: picked.voxel[1], z: picked.voxel[2] };
     updateSpectrumPanel(picked);
   }
+
+  // Reactively re-extract the spectrum when the variant changes (same voxel,
+  // different suppression). We re-read `activeVariant` here so Svelte tracks it.
+  $effect(() => {
+    activeVariant;
+    if (lastPick) updateSpectrumPanel(lastPick);
+  });
+
+  function pickPreferredVariantFromAvailable(avail: Variant[]): Variant {
+    for (const v of ["walinet", "L2", "raw"] as const) {
+      if (avail.includes(v)) return v;
+    }
+    return "raw";
+  }
+
+  function availableVariants(cubes: Map<string, SpectraCube>): Variant[] {
+    const out = new Set<Variant>();
+    for (const name of cubes.keys()) {
+      if (name.endsWith("_walinet")) out.add("walinet");
+      else if (name.endsWith("_L2")) out.add("L2");
+      else out.add("raw"); // plain Spectra / Fits / Baselines
+    }
+    // Keep canonical order for the UI.
+    return (["walinet", "L2", "raw"] as const).filter((v) => out.has(v));
+  }
+
+  const variants = $derived(availableVariants(spectraCubes));
 
   function updateSpectrumPanel(picked: PickedVoxel) {
     const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
@@ -156,7 +190,12 @@
       return;
     }
 
-    const cubeIdx = anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
+    // Preferred: DICOM-affine mapping (works for any anatomical, including a
+    // user-loaded external T1). Fall back to proportional rescaling for
+    // cubes that didn't carry usable geometry.
+    const cubeIdx =
+      mmToCube(spectrumCube, picked.mm) ??
+      anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
     if (!cubeIdx) return;
     const [sx, sy, sz] = cubeIdx;
 
@@ -168,13 +207,6 @@
       : null;
   }
 
-  function pickPreferredVariant(
-    cubes: Map<string, SpectraCube>,
-  ): "walinet" | "L2" | "raw" {
-    if (cubes.has("Spectra_walinet") || cubes.has("Fits_walinet")) return "walinet";
-    if (cubes.has("Spectra_L2") || cubes.has("Fits_L2")) return "L2";
-    return "raw";
-  }
 
   function pickPreferredAnatomical(
     g: ClassifiedStudy,
@@ -248,12 +280,15 @@
       </ul>
     </section>
 
-    <MapPicker
-      names={pickerNames}
-      displayNames={mapDisplayNames}
-      bind:selected={selectedMapName}
-      bind:opacity={overlayOpacity}
-    />
+    <div class="control-row">
+      <MapPicker
+        names={pickerNames}
+        displayNames={mapDisplayNames}
+        bind:selected={selectedMapName}
+        bind:opacity={overlayOpacity}
+      />
+      <VariantPicker available={variants} bind:selected={activeVariant} />
+    </div>
   {/if}
 
   <section class="layout">
@@ -313,6 +348,23 @@
   .manifest h2 { margin: 0 0 0.5rem; font-size: 1rem; }
   .manifest ul { margin: 0; padding-left: 1.5rem; }
   .manifest .muted { color: #777; }
+  .control-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    align-items: center;
+    background: #1a1a1a;
+    border-radius: 6px;
+    padding: 0.5rem 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+  /* MapPicker already styles itself as a row with its own background; suppress
+     when nested inside the control-row container. */
+  .control-row :global(.map-picker) {
+    margin: 0;
+    background: transparent;
+    padding: 0;
+  }
   .layout {
     display: grid;
     grid-template-columns: 1fr 1fr;
