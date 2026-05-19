@@ -1,35 +1,239 @@
 // Classify files in a dropped folder into the categories below.
 //
-// Stub. Real implementation will:
-//   - Distinguish DICOM (read first 132 bytes, check `DICM` magic at offset 128)
-//     from NIfTI (read first 4 bytes, check `sizeof_hdr == 348` little-endian or
-//     gzip magic `1F 8B` for .nii.gz).
-//   - For DICOM, read the SOP class UID and series description to bucket as
-//     {anatomical | map | spectroscopy}.
-//   - For NIfTI, classify by filename.
-//   - Detect `meta.json` and `*.grid.json` sidecars.
+// Cheap path: the deep-learning MRSI FIRE pipeline produces a consistent
+// Carbon-export naming convention, so we can categorise most files by name
+// (no DICOM parse). The DICOM magic check is used to reject non-DICOM files
+// and to fall back to SOP-class inspection for ambiguous names.
+
+import dicomParser from "dicom-parser";
 
 export type FileCategory =
-  | "anatomical-dicom"
-  | "map-dicom"
-  | "spectroscopy-dicom"
-  | "anatomical-nifti"
-  | "map-nifti"
-  | "spectra-nifti"
-  | "grid-sidecar"
-  | "meta-json"
-  | "ignored";
+  | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
+  | "map-dicom"          // EnhancedMRImage of a metabolite map / CRLB / ratio
+  | "spectroscopy-dicom" // MRSpectroscopy SOP (Spectra/Fits/Baselines [+window/walinet/L2])
+  | "anatomical-nifti"   // *.nii(.gz) matching anatomical naming
+  | "map-nifti"          // *.nii(.gz) matching map naming
+  | "spectra-nifti"      // *.nii(.gz) matching spectra naming
+  | "grid-sidecar"       // *.grid.json
+  | "meta-json"          // meta.json at the study root
+  | "ignored";           // .ima / .IceHead / .evp / .IRIS / .dat / non-DICOM rubbish
 
 export interface ClassifiedFile {
   file: File;
   category: FileCategory;
-  // For DICOMs once parsed:
+  /** Logical array name without the per-instance number, e.g. "NAA_walinet",
+   *  "Spectra_walinet", "PrescanImage_hom". For NIfTI this is the stem; for
+   *  DICOM it is derived from the filename. */
+  arrayName?: string;
+  /** Only populated for DICOMs when we needed to read the header. */
   sopClassUid?: string;
+  /** Only populated for DICOMs when we needed to read the header. */
   seriesDescription?: string;
-  // For NIfTIs:
-  arrayName?: string; // e.g. "NAA_walinet", "Spectra_walinet", "prescan_hom"
 }
 
-export function classify(_files: File[]): ClassifiedFile[] {
-  throw new Error("classify(): not implemented");
+// SOP Class UIDs we care about — DICOM Part 4 + Siemens.
+const SOP_ENHANCED_MR_IMAGE = "1.2.840.10008.5.1.4.1.1.4.1";
+const SOP_MR_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2";
+
+// Filename patterns. Carbon exports look like:
+//   EnhancedMRImage_<protocol>_<ArrayName>_<NNNNN>.dcm
+//   MRSpectroscopy_<protocol>_<ArrayName>_<NNNNN>.dcm
+// where <ArrayName> may itself contain underscores (e.g. NAA_walinet_crlb).
+const ENHANCED_PREFIX = /^EnhancedMRImage_[^_]+(?:_[^_]+)*?_/;
+const SPECTRO_PREFIX = /^MRSpectroscopy_[^_]+(?:_[^_]+)*?_/;
+const TRAILING_NUMBER = /_\d{1,6}\.dcm$/i;
+
+const ANATOMICAL_NAME_TOKENS = [
+  "PrescanImage",
+  "PatrefImage",
+  "musical",
+  "prescan",
+  "T1",
+  "MPRAGE",
+  "MP2RAGE",
+  "anatomical",
+];
+
+const IGNORED_EXTENSIONS = new Set([
+  ".ima",
+  ".IceHead",
+  ".evp",
+  ".IRIS",
+  ".dat",
+]);
+
+export async function classify(files: File[]): Promise<ClassifiedFile[]> {
+  return Promise.all(files.map(classifyOne));
+}
+
+async function classifyOne(file: File): Promise<ClassifiedFile> {
+  const ext = extension(file.name);
+  if (IGNORED_EXTENSIONS.has(ext)) {
+    return { file, category: "ignored" };
+  }
+
+  // Special sidecars
+  if (file.name === "meta.json") return { file, category: "meta-json" };
+  if (file.name.endsWith(".grid.json")) {
+    return {
+      file,
+      category: "grid-sidecar",
+      arrayName: file.name.slice(0, -".grid.json".length),
+    };
+  }
+
+  // NIfTI by extension + filename pattern
+  if (file.name.endsWith(".nii") || file.name.endsWith(".nii.gz")) {
+    return classifyNifti(file);
+  }
+
+  // DICOM: name-based fast path, then magic byte + SOP fallback.
+  if (file.name.endsWith(".dcm")) {
+    const byName = classifyDicomByName(file);
+    if (byName) return byName;
+  }
+  return classifyDicomByHeader(file);
+}
+
+function classifyNifti(file: File): ClassifiedFile {
+  const stem = stripNiftiSuffix(file.name);
+  if (ANATOMICAL_NAME_TOKENS.some((t) => stem.includes(t))) {
+    return { file, category: "anatomical-nifti", arrayName: stem };
+  }
+  if (stem.startsWith("Spectra") || stem.startsWith("Fits") || stem.startsWith("Baselines")) {
+    return { file, category: "spectra-nifti", arrayName: stem };
+  }
+  return { file, category: "map-nifti", arrayName: stem };
+}
+
+function classifyDicomByName(file: File): ClassifiedFile | null {
+  let arrayName: string | null = null;
+  let category: FileCategory | null = null;
+
+  if (file.name.startsWith("EnhancedMRImage_")) {
+    arrayName = file.name.replace(ENHANCED_PREFIX, "").replace(TRAILING_NUMBER, "");
+    category = ANATOMICAL_NAME_TOKENS.some((t) => arrayName!.includes(t))
+      ? "anatomical-dicom"
+      : "map-dicom";
+  } else if (file.name.startsWith("MRSpectroscopy_")) {
+    arrayName = file.name.replace(SPECTRO_PREFIX, "").replace(TRAILING_NUMBER, "");
+    category = "spectroscopy-dicom";
+  }
+
+  if (category && arrayName) return { file, category, arrayName };
+  return null;
+}
+
+async function classifyDicomByHeader(file: File): Promise<ClassifiedFile> {
+  const header = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+  if (!isDicom(header)) return { file, category: "ignored" };
+
+  let sopClassUid = "";
+  let seriesDescription = "";
+  try {
+    const ds = dicomParser.parseDicom(header, { untilTag: "x0020000e" });
+    sopClassUid = ds.string("x00080016") ?? "";
+    seriesDescription = ds.string("x0008103e") ?? "";
+  } catch {
+    // Partial parse may fail if the header window is too small — fall through.
+  }
+
+  if (sopClassUid === SOP_MR_SPECTROSCOPY) {
+    return {
+      file,
+      category: "spectroscopy-dicom",
+      arrayName: seriesDescription || undefined,
+      sopClassUid,
+      seriesDescription,
+    };
+  }
+  if (sopClassUid === SOP_ENHANCED_MR_IMAGE) {
+    const isAnatomical = ANATOMICAL_NAME_TOKENS.some((t) =>
+      seriesDescription.includes(t),
+    );
+    return {
+      file,
+      category: isAnatomical ? "anatomical-dicom" : "map-dicom",
+      arrayName: seriesDescription || undefined,
+      sopClassUid,
+      seriesDescription,
+    };
+  }
+  return { file, category: "ignored", sopClassUid, seriesDescription };
+}
+
+function isDicom(header: Uint8Array): boolean {
+  if (header.length < 132) return false;
+  return (
+    header[128] === 0x44 && // 'D'
+    header[129] === 0x49 && // 'I'
+    header[130] === 0x43 && // 'C'
+    header[131] === 0x4d    // 'M'
+  );
+}
+
+function extension(name: string): string {
+  const idx = name.lastIndexOf(".");
+  return idx < 0 ? "" : name.slice(idx);
+}
+
+function stripNiftiSuffix(name: string): string {
+  if (name.endsWith(".nii.gz")) return name.slice(0, -".nii.gz".length);
+  if (name.endsWith(".nii")) return name.slice(0, -".nii".length);
+  return name;
+}
+
+// ----- Grouping helpers ------------------------------------------------------
+
+/** Bucket classified files by category for convenient consumption by the UI. */
+export interface ClassifiedStudy {
+  anatomicals: Map<string, ClassifiedFile[]>; // arrayName -> file(s)
+  maps: Map<string, ClassifiedFile[]>;
+  spectra: Map<string, ClassifiedFile[]>;
+  gridSidecars: Map<string, ClassifiedFile>; // arrayName -> sidecar
+  metaJson: ClassifiedFile | null;
+  ignored: number;
+}
+
+export function group(classified: ClassifiedFile[]): ClassifiedStudy {
+  const study: ClassifiedStudy = {
+    anatomicals: new Map(),
+    maps: new Map(),
+    spectra: new Map(),
+    gridSidecars: new Map(),
+    metaJson: null,
+    ignored: 0,
+  };
+  for (const cf of classified) {
+    switch (cf.category) {
+      case "anatomical-dicom":
+      case "anatomical-nifti":
+        pushTo(study.anatomicals, cf.arrayName ?? "anatomical", cf);
+        break;
+      case "map-dicom":
+      case "map-nifti":
+        pushTo(study.maps, cf.arrayName ?? "map", cf);
+        break;
+      case "spectroscopy-dicom":
+      case "spectra-nifti":
+        pushTo(study.spectra, cf.arrayName ?? "spectra", cf);
+        break;
+      case "grid-sidecar":
+        if (cf.arrayName) study.gridSidecars.set(cf.arrayName, cf);
+        break;
+      case "meta-json":
+        study.metaJson = cf;
+        break;
+      case "ignored":
+        study.ignored++;
+        break;
+    }
+  }
+  return study;
+}
+
+function pushTo<K, V>(m: Map<K, V[]>, k: K, v: V): void {
+  const arr = m.get(k);
+  if (arr) arr.push(v);
+  else m.set(k, [v]);
 }
