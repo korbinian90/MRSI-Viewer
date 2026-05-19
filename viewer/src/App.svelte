@@ -1,11 +1,27 @@
 <script lang="ts">
   // Top-level shell. Folder pick -> classify -> render anatomical + optional
-  // metabolite-map overlay. Spectrum panel is wired in the next commit.
-  import { classify, group, type ClassifiedStudy, type ClassifiedFile } from "./ingest/classify";
+  // metabolite-map overlay. Crosshair click -> spectrum + fit + baseline at
+  // that voxel.
+  import {
+    classify,
+    commonPrefix,
+    group,
+    stripPrefix,
+    type ClassifiedStudy,
+    type ClassifiedFile,
+  } from "./ingest/classify";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import { loadMap, type MetaboliteMap } from "./ingest/map";
-  import BrainView from "./ui/BrainView.svelte";
+  import {
+    loadSpectraCube,
+    ppmAxis,
+    voxelSpectrum,
+    anatomicalVoxelToCube,
+    type SpectraCube,
+  } from "./ingest/spectra";
+  import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
+  import Spectrum from "./ui/Spectrum.svelte";
 
   let folderName = $state<string | null>(null);
   let studyGroup = $state<ClassifiedStudy | null>(null);
@@ -13,10 +29,23 @@
   let selectedMapName = $state<string | null>(null);
   let activeMap = $state<MetaboliteMap | null>(null);
   let overlayOpacity = $state(0.5);
+  let pickedVoxel = $state<{ x: number; y: number; z: number } | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
 
-  // Cache of already-converted maps so switching is instant once loaded.
+  // Loaded spectra cubes, keyed by canonical array name (Spectra_walinet, …).
+  let spectraCubes = $state<Map<string, SpectraCube>>(new Map());
+  let activeVariant = $state<"walinet" | "L2" | "raw">("walinet");
+
+  // Display labels for maps with the common protocol prefix stripped.
+  let mapDisplayNames = $state<Map<string, string>>(new Map());
+
+  // Spectrum-panel data.
+  let ppm = $state<Float32Array | null>(null);
+  let spectrumTrace = $state<Float32Array | null>(null);
+  let fitTrace = $state<Float32Array | null>(null);
+  let baselineTrace = $state<Float32Array | null>(null);
+
   const mapCache = new Map<string, MetaboliteMap>();
 
   async function onPick(event: Event) {
@@ -29,6 +58,13 @@
     anatomical = null;
     selectedMapName = null;
     activeMap = null;
+    pickedVoxel = null;
+    ppm = null;
+    spectrumTrace = null;
+    fitTrace = null;
+    baselineTrace = null;
+    spectraCubes = new Map();
+    mapDisplayNames = new Map();
     mapCache.clear();
     error = null;
     loading = true;
@@ -38,6 +74,10 @@
       const g = group(classified);
       studyGroup = g;
 
+      const mapKeys = [...g.maps.keys()];
+      const prefix = commonPrefix(mapKeys);
+      mapDisplayNames = new Map(mapKeys.map((n) => [n, stripPrefix(n, prefix)]));
+
       const preferred = pickPreferredAnatomical(g);
       if (!preferred) {
         error = "No anatomical volume found in this folder.";
@@ -45,6 +85,23 @@
       }
       const [name, fileList] = preferred;
       anatomical = await loadAnatomical(fileList.map((cf) => cf.file), name);
+
+      // Load all spectroscopy series in parallel.
+      const entries = [...g.spectra.entries()];
+      const results = await Promise.all(
+        entries.map(([sname, files]) =>
+          loadSpectraCube(files[0].file, sname)
+            .then((cube): [string, SpectraCube] => [sname, cube])
+            .catch((e: unknown) => {
+              console.warn(`spectra load failed for ${sname}:`, e);
+              return null;
+            }),
+        ),
+      );
+      const loaded = new Map<string, SpectraCube>();
+      for (const r of results) if (r) loaded.set(r[0], r[1]);
+      spectraCubes = loaded;
+      activeVariant = pickPreferredVariant(loaded);
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -52,7 +109,7 @@
     }
   }
 
-  // Reactively load the chosen map when the picker changes.
+  // Load the chosen map when the picker changes.
   $effect(() => {
     if (!studyGroup || !selectedMapName) {
       activeMap = null;
@@ -69,7 +126,6 @@
     loadMap(cls.map((cf) => cf.file), name)
       .then((m) => {
         mapCache.set(name, m);
-        // Only assign if the user hasn't changed their mind in the meantime.
         if (selectedMapName === name) activeMap = m;
       })
       .catch((e: unknown) => {
@@ -77,8 +133,49 @@
       });
   });
 
-  // Prefer the bias-corrected highres anatomical if present; fall back to
-  // any prescan, then to the MUSICAL low-res, then to the first thing we have.
+  function handleVoxelPick(picked: PickedVoxel) {
+    pickedVoxel = { x: picked.voxel[0], y: picked.voxel[1], z: picked.voxel[2] };
+    updateSpectrumPanel(picked);
+  }
+
+  function updateSpectrumPanel(picked: PickedVoxel) {
+    const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
+    const fitCube = spectraCubes.get(`Fits${suffix}`);
+    const baselineCube = spectraCubes.get(`Baselines${suffix}`);
+    // Prefer the windowed series when fit+baseline are present so the axes
+    // line up; fall back to the full-FID series otherwise.
+    const spectrumCube =
+      (fitCube ? spectraCubes.get(`Spectra_window${suffix}`) : undefined) ??
+      spectraCubes.get(`Spectra${suffix}`);
+
+    if (!spectrumCube) {
+      ppm = null;
+      spectrumTrace = null;
+      fitTrace = null;
+      baselineTrace = null;
+      return;
+    }
+
+    const cubeIdx = anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
+    if (!cubeIdx) return;
+    const [sx, sy, sz] = cubeIdx;
+
+    ppm = ppmAxis(spectrumCube);
+    spectrumTrace = voxelSpectrum(spectrumCube, sx, sy, sz).real;
+    fitTrace = fitCube ? voxelSpectrum(fitCube, sx, sy, sz).real : null;
+    baselineTrace = baselineCube
+      ? voxelSpectrum(baselineCube, sx, sy, sz).real
+      : null;
+  }
+
+  function pickPreferredVariant(
+    cubes: Map<string, SpectraCube>,
+  ): "walinet" | "L2" | "raw" {
+    if (cubes.has("Spectra_walinet") || cubes.has("Fits_walinet")) return "walinet";
+    if (cubes.has("Spectra_L2") || cubes.has("Fits_L2")) return "L2";
+    return "raw";
+  }
+
   function pickPreferredAnatomical(
     g: ClassifiedStudy,
   ): [string, ClassifiedFile[]] | null {
@@ -99,6 +196,11 @@
     const first = g.anatomicals.entries().next().value;
     return first ? [first[0], first[1]] : null;
   }
+
+  // List of map names with display labels for the picker.
+  const pickerNames = $derived(
+    studyGroup ? [...studyGroup.maps.keys()] : [],
+  );
 </script>
 
 <main>
@@ -127,8 +229,15 @@
       <h2>Manifest</h2>
       <ul>
         <li>{studyGroup.anatomicals.size} anatomical series</li>
-        <li>{studyGroup.maps.size} metabolite map series</li>
-        <li>{studyGroup.spectra.size} spectroscopy series</li>
+        <li>
+          {studyGroup.maps.size} metabolite map series
+        </li>
+        <li>
+          {spectraCubes.size}/{studyGroup.spectra.size} spectroscopy cubes loaded
+          {#if spectraCubes.size > 0}
+            (active variant: <code>{activeVariant}</code>)
+          {/if}
+        </li>
         {#if studyGroup.gridSidecars.size > 0}
           <li>{studyGroup.gridSidecars.size} grid.json sidecars</li>
         {/if}
@@ -140,7 +249,8 @@
     </section>
 
     <MapPicker
-      names={[...studyGroup.maps.keys()]}
+      names={pickerNames}
+      displayNames={mapDisplayNames}
       bind:selected={selectedMapName}
       bind:opacity={overlayOpacity}
     />
@@ -148,9 +258,24 @@
 
   <section class="layout">
     <div class="panel">
-      <BrainView volume={anatomical} overlay={activeMap} {overlayOpacity} />
+      <BrainView
+        volume={anatomical}
+        overlay={activeMap}
+        {overlayOpacity}
+        onVoxelPick={handleVoxelPick}
+      />
     </div>
-    <div class="panel placeholder">Spectrum panel (TBD)</div>
+    <div class="panel">
+      <Spectrum
+        {ppm}
+        traces={{
+          spectrum: spectrumTrace ?? undefined,
+          fit: fitTrace ?? undefined,
+          baseline: baselineTrace ?? undefined,
+        }}
+        voxel={pickedVoxel}
+      />
+    </div>
   </section>
 </main>
 
@@ -162,7 +287,7 @@
     font-family: system-ui, sans-serif;
   }
   main {
-    max-width: 1200px;
+    max-width: 1400px;
     margin: 0 auto;
     padding: 1.5rem;
   }
@@ -197,11 +322,5 @@
     background: #1a1a1a;
     border-radius: 8px;
     min-height: 400px;
-  }
-  .panel.placeholder {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: #555;
   }
 </style>

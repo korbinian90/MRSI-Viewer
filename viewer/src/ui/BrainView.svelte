@@ -1,29 +1,45 @@
 <script lang="ts">
   // NiiVue WebGL2 canvas. Loads / replaces the anatomical volume when the
   // `volume` prop changes; layers an optional metabolite-map `overlay` on
-  // top with the given opacity + colormap. WebGL2 backend chosen explicitly
-  // for compatibility with browsers without WebGPU.
+  // top with the given opacity + colormap. Reports voxel coordinates (in
+  // *anatomical* RAS-voxel space and in *world* mm) back to the parent via
+  // an `onVoxelPick` callback whenever the user clicks on a slice.
+  //
+  // WebGL2 backend chosen explicitly for compatibility with
+  // browsers without WebGPU.
   import { onMount } from "svelte";
   import NiiVueGPU from "@niivue/niivue/webgl2";
+  import type { NVExtensionContext } from "@niivue/niivue";
   import type { AnatomicalVolume } from "../ingest/anatomical";
   import type { MetaboliteMap } from "../ingest/map";
   import { suggestColormap } from "../ingest/map";
+
+  export interface PickedVoxel {
+    /** RAS voxel indices in the anatomical's grid (integer, nearest neighbour). */
+    voxel: [number, number, number];
+    /** World mm coordinates of the clicked point. */
+    mm: [number, number, number];
+    /** Anatomical reference dimensions at the time of the pick. */
+    dims: [number, number, number];
+  }
 
   let {
     volume = null,
     overlay = null,
     overlayOpacity = 0.5,
+    onVoxelPick = undefined,
   }: {
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
     overlayOpacity: number;
+    onVoxelPick?: (v: PickedVoxel) => void;
   } = $props();
 
   let canvas: HTMLCanvasElement;
   let nv: InstanceType<typeof NiiVueGPU> | null = null;
+  let ctx: NVExtensionContext | null = null;
   let ready = $state(false);
 
-  // Track what's currently loaded so we don't re-fetch when only opacity changes.
   let loadedAnatomicalKey: string | null = null;
   let loadedOverlayKey: string | null = null;
 
@@ -34,8 +50,25 @@
       is3DCrosshairVisible: true,
     });
     nv.attachToCanvas(canvas).then(() => {
+      ctx = nv!.createExtensionContext();
+      ctx.on("slicePointerUp", (event) => {
+        const bg = ctx?.backgroundVolume;
+        const dims: [number, number, number] = bg
+          ? [bg.dims.dimX, bg.dims.dimY, bg.dims.dimZ]
+          : [0, 0, 0];
+        onVoxelPick?.({
+          voxel: event.detail.voxel,
+          mm: event.detail.mm,
+          dims,
+        });
+      });
       ready = true;
     });
+
+    return () => {
+      ctx?.dispose();
+      ctx = null;
+    };
   });
 
   $effect(() => {

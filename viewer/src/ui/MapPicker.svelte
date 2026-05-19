@@ -5,10 +5,13 @@
 
   let {
     names = [],
+    displayNames = new Map(),
     selected = $bindable(null),
     opacity = $bindable(0.5),
   }: {
     names: string[];
+    /** Optional mapping from canonical name -> display label. */
+    displayNames?: Map<string, string>;
     selected: string | null;
     opacity: number;
   } = $props();
@@ -16,6 +19,10 @@
   const NONE = "(none)";
 
   const sortedNames = $derived([...names].sort((a, b) => a.localeCompare(b)));
+
+  function display(name: string): string {
+    return displayNames.get(name) ?? name;
+  }
 
   function onChange(e: Event) {
     const v = (e.target as HTMLSelectElement).value;
@@ -42,7 +49,7 @@
     <select onchange={onChange} value={selected ?? NONE}>
       <option value={NONE}>{NONE}</option>
       {#each sortedNames as name}
-        <option value={name}>{name}{variantBadge(name)}</option>
+        <option value={name}>{display(name)}{variantBadge(name)}</option>
       {/each}
     </select>
   </label>

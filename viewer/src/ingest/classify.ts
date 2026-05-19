@@ -38,10 +38,17 @@ const SOP_MR_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2";
 // Filename patterns. Carbon exports look like:
 //   EnhancedMRImage_<protocol>_<ArrayName>_<NNNNN>.dcm
 //   MRSpectroscopy_<protocol>_<ArrayName>_<NNNNN>.dcm
-// where <ArrayName> may itself contain underscores (e.g. NAA_walinet_crlb).
-const ENHANCED_PREFIX = /^EnhancedMRImage_[^_]+(?:_[^_]+)*?_/;
-const SPECTRO_PREFIX = /^MRSpectroscopy_[^_]+(?:_[^_]+)*?_/;
+// where <protocol> AND <ArrayName> may both contain underscores.
+//
+// For MRSpectroscopy files the array name comes from a known suffix vocabulary
+// (Spectra[_window][_walinet|_L2] / Fits[_walinet|_L2] / Baselines[_walinet|_L2]),
+// so we anchor at the right. For EnhancedMRImage we cannot disambiguate
+// without the SeriesDescription tag, so we keep the full middle as the array
+// name — display layer can collapse the common protocol prefix.
+const ENHANCED_PREFIX = /^EnhancedMRImage_/;
+const SPECTRO_PREFIX = /^MRSpectroscopy_/;
 const TRAILING_NUMBER = /_\d{1,6}\.dcm$/i;
+const SPECTRO_SUFFIX = /(?:^|_)(Spectra(?:_window)?|Fits|Baselines)(_walinet|_L2)?$/;
 
 const ANATOMICAL_NAME_TOKENS = [
   "PrescanImage",
@@ -107,21 +114,47 @@ function classifyNifti(file: File): ClassifiedFile {
 }
 
 function classifyDicomByName(file: File): ClassifiedFile | null {
-  let arrayName: string | null = null;
-  let category: FileCategory | null = null;
-
   if (file.name.startsWith("EnhancedMRImage_")) {
-    arrayName = file.name.replace(ENHANCED_PREFIX, "").replace(TRAILING_NUMBER, "");
-    category = ANATOMICAL_NAME_TOKENS.some((t) => arrayName!.includes(t))
+    const arrayName = file.name
+      .replace(ENHANCED_PREFIX, "")
+      .replace(TRAILING_NUMBER, "");
+    const category: FileCategory = ANATOMICAL_NAME_TOKENS.some((t) =>
+      arrayName.includes(t),
+    )
       ? "anatomical-dicom"
       : "map-dicom";
-  } else if (file.name.startsWith("MRSpectroscopy_")) {
-    arrayName = file.name.replace(SPECTRO_PREFIX, "").replace(TRAILING_NUMBER, "");
-    category = "spectroscopy-dicom";
+    return { file, category, arrayName };
   }
-
-  if (category && arrayName) return { file, category, arrayName };
+  if (file.name.startsWith("MRSpectroscopy_")) {
+    const stem = file.name
+      .replace(SPECTRO_PREFIX, "")
+      .replace(TRAILING_NUMBER, "");
+    // Pin to the known suffix vocabulary so callers get "Spectra_walinet",
+    // not "csi_fid_SampleCrt_v1_Dev_Spectra_walinet".
+    const m = stem.match(SPECTRO_SUFFIX);
+    const arrayName = m ? m[1] + (m[2] ?? "") : stem;
+    return { file, category: "spectroscopy-dicom", arrayName };
+  }
   return null;
+}
+
+/** Find the longest common prefix shared by a list of names (token-aware). */
+export function commonPrefix(names: string[]): string {
+  if (names.length === 0) return "";
+  const tokens = names.map((n) => n.split("_"));
+  const first = tokens[0];
+  let i = 0;
+  outer: for (; i < first.length; i++) {
+    for (let j = 1; j < tokens.length; j++) {
+      if (tokens[j][i] !== first[i]) break outer;
+    }
+  }
+  return first.slice(0, i).join("_") + (i > 0 ? "_" : "");
+}
+
+/** Strip a common prefix for display. No-op if prefix isn't present. */
+export function stripPrefix(name: string, prefix: string): string {
+  return prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
 }
 
 async function classifyDicomByHeader(file: File): Promise<ClassifiedFile> {
