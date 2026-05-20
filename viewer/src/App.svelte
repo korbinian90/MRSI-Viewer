@@ -47,8 +47,6 @@
   // at the same voxel from the new cubes.
   let lastPick = $state<PickedVoxel | null>(null);
 
-  // Display labels for maps with the common protocol prefix stripped.
-  let mapDisplayNames = $state<Map<string, string>>(new Map());
 
   // Spectrum-panel data.
   let ppm = $state<Float32Array | null>(null);
@@ -149,7 +147,7 @@
     baselineRe = null;
     baselineIm = null;
     spectraCubes = new Map();
-    mapDisplayNames = new Map();
+    mapPrefix = "";
     mapCache.clear();
     voxelCache.clear();
     activePpmRange = null;
@@ -162,8 +160,7 @@
       studyGroup = g;
 
       const mapKeys = [...g.maps.keys()];
-      const prefix = commonPrefix(mapKeys);
-      mapDisplayNames = new Map(mapKeys.map((n) => [n, stripPrefix(n, prefix)]));
+      mapPrefix = commonPrefix(mapKeys);
 
       const preferred = pickPreferredAnatomical(g);
       if (!preferred) {
@@ -373,10 +370,67 @@
     return first ? [first[0], first[1]] : null;
   }
 
-  // List of map names with display labels for the picker.
-  const pickerNames = $derived(
-    studyGroup ? [...studyGroup.maps.keys()] : [],
-  );
+  /** Common protocol prefix shared by all map names — stripped from display
+   *  labels. Computed once per study load (see onPick). */
+  let mapPrefix = $state("");
+
+  /** Maps visible in the picker for the currently-selected variant, with
+   *  pretty short labels (variant suffix stripped, CRLB upper-cased). */
+  const pickerEntries = $derived.by(() => {
+    if (!studyGroup) return [] as { name: string; label: string }[];
+    const all = [...studyGroup.maps.keys()];
+    const v = activeVariant;
+    const matchesVariant = (s: string) =>
+      v === "walinet"
+        ? s.includes("_walinet")
+        : v === "L2"
+          ? s.includes("_L2")
+          : !s.includes("_walinet") && !s.includes("_L2");
+    const stripVariant = (s: string) =>
+      v === "walinet"
+        ? s.replace(/_walinet/g, "")
+        : v === "L2"
+          ? s.replace(/_L2/g, "")
+          : s;
+    return all
+      .filter((n) => matchesVariant(stripPrefix(n, mapPrefix)))
+      .map((n) => {
+        const base = stripPrefix(n, mapPrefix);
+        let label = stripVariant(base)
+          .replace(/^_+|_+$/g, "")        // tidy leading / trailing underscores
+          .replace(/_crlb/i, "_CRLB");    // emphasise the uncertainty marker
+        if (!label) label = base;          // safety net
+        return { name: n, label };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label));
+  });
+
+  const pickerNames = $derived(pickerEntries.map((e) => e.name));
+  const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
+
+  /** Last short label the user actively chose. Lets us preserve the picker
+   *  selection across suppression-variant switches when the same metabolite
+   *  exists in both — e.g. "NAA" stays "NAA" when going WALINET → L2. */
+  let lastChosenLabel: string | null = null;
+
+  $effect(() => {
+    if (!selectedMapName) return;
+    const lbl = pickerLabels.get(selectedMapName);
+    if (lbl) lastChosenLabel = lbl;
+  });
+
+  $effect(() => {
+    // When the available entries change (variant switch, or first load),
+    // re-bind to the same label if possible; otherwise clear.
+    const entries = pickerEntries;
+    if (!lastChosenLabel) return;
+    if (
+      selectedMapName &&
+      pickerLabels.get(selectedMapName) === lastChosenLabel
+    ) return;
+    const match = entries.find((e) => e.label === lastChosenLabel);
+    selectedMapName = match ? match.name : null;
+  });
 </script>
 
 <main>
@@ -436,7 +490,7 @@
         >SMOOTH</button>
         <MapPicker
           names={pickerNames}
-          displayNames={mapDisplayNames}
+          displayNames={pickerLabels}
           bind:selected={selectedMapName}
           bind:opacity={overlayOpacity}
         />
