@@ -150,6 +150,7 @@
     mapPrefix = "";
     mapCache.clear();
     voxelCache.clear();
+    smooth = false;
     activePpmRange = null;
     error = null;
     loading = true;
