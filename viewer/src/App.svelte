@@ -68,8 +68,12 @@
   /** Stable y-axis mode. When true, the plot's y-range is fixed to
    *  [-max(|·|), +max(|·|)] computed from the complex traces — phase-
    *  invariant, so rotating the dial / switching voxels doesn't move the
-   *  axis. When false, the axis autoscales with 10% padding. */
-  let stableAxis = $state(false);
+   *  axis. When false, the axis autoscales with 10% padding. Defaults on
+   *  because that's what you want for figure-quality output. */
+  let stableAxis = $state(true);
+  /** Light theme — white background, dark text, palette tuned for paper
+   *  figures. Defaults off (dark theme matches the viewer's overall UI). */
+  let lightTheme = $state(false);
 
   function rotatedReal(
     re: Float32Array | null,
@@ -610,6 +614,14 @@
           onclick={() => (stableAxis = !stableAxis)}
           title="Fix y-axis to [-max(|·|), +max(|·|)] — phase-invariant, so the axis doesn't jump while rotating phase or hopping voxels."
         >STABLE-AXIS</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={lightTheme}
+          aria-pressed={lightTheme}
+          onclick={() => (lightTheme = !lightTheme)}
+          title="Light theme for figure export — white background, dark labels, print-friendly palette."
+        >LIGHT</button>
       </div>
     </div>
   {/if}
@@ -635,6 +647,7 @@
         voxel={pickedVoxel}
         ppmRange={activePpmRange ?? undefined}
         yRange={stableYRange}
+        theme={lightTheme ? "light" : "dark"}
       />
     </div>
   </section>

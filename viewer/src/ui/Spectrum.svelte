@@ -11,6 +11,7 @@
     voxel = null,
     ppmRange = [4.2, 0.5] as [number, number],
     yRange = null,
+    theme = "dark",
   }: {
     ppm: Float32Array | null;
     traces: { spectrum?: Float32Array; fit?: Float32Array; baseline?: Float32Array; residual?: Float32Array };
@@ -20,19 +21,32 @@
      *  — used by the "stable-axis" toggle to keep the axis from moving while
      *  phase / voxel changes. */
     yRange?: [number, number] | null;
+    /** "dark" matches the viewer UI; "light" swaps to a white-background,
+     *  print-friendly palette suitable for figure export. */
+    theme?: "dark" | "light";
   } = $props();
 
   let container: HTMLDivElement;
   let plot: uPlot | null = null;
 
-  const COLORS = {
-    spectrum: "#eeeeee",
-    fit:      "#4cc9f0",
-    baseline: "#f9844a",
-    residual: "#888888",
-  };
+  /** Two palettes: dark matches the rest of the viewer UI, light is tuned
+   *  for paper figures (high contrast on white, common publication colours).
+   *  Each entry is `[dark, light]`. */
+  const PALETTE = {
+    spectrum: ["#eeeeee", "#000000"],
+    fit:      ["#4cc9f0", "#1f77b4"],
+    baseline: ["#f9844a", "#d62728"],
+    residual: ["#888888", "#7f7f7f"],
+  } as const;
+
+  function colour(key: keyof typeof PALETTE, t: "dark" | "light"): string {
+    return PALETTE[key][t === "light" ? 1 : 0];
+  }
 
   function buildOptions(width: number, height: number): Options {
+    const t = theme;
+    const axisStroke = t === "light" ? "#222" : "#999";
+    const gridStroke = t === "light" ? "#dddddd" : "#222";
     return {
       width,
       height,
@@ -72,15 +86,15 @@
       },
       axes: [
         {
-          stroke: "#999",
-          grid: { stroke: "#222", width: 1 },
+          stroke: axisStroke,
+          grid: { stroke: gridStroke, width: 1 },
           values: (_u, splits) => splits.map((v) => v.toFixed(1)),
           label: "Chemical shift (ppm)",
           labelSize: 24,
         },
         {
-          stroke: "#999",
-          grid: { stroke: "#222", width: 1 },
+          stroke: axisStroke,
+          grid: { stroke: gridStroke, width: 1 },
           values: (_u, splits) => splits.map(formatSignal),
           label: "Signal (a.u.)",
           labelSize: 44,
@@ -89,10 +103,10 @@
       ],
       series: [
         { label: "ppm", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },
-        { label: "spectrum", stroke: COLORS.spectrum, width: 1, scale: "y", value: formatLegendVal },
-        { label: "fit",      stroke: COLORS.fit,      width: 1.25, scale: "y", value: formatLegendVal },
-        { label: "baseline", stroke: COLORS.baseline, width: 1, scale: "y", value: formatLegendVal },
-        { label: "residual", stroke: COLORS.residual, width: 0.75, scale: "y", value: formatLegendVal },
+        { label: "spectrum", stroke: colour("spectrum", t), width: 1.25, scale: "y", value: formatLegendVal },
+        { label: "fit",      stroke: colour("fit", t),      width: 1.25, scale: "y", value: formatLegendVal },
+        { label: "baseline", stroke: colour("baseline", t), width: 1,    scale: "y", value: formatLegendVal },
+        { label: "residual", stroke: colour("residual", t), width: 0.75, scale: "y", value: formatLegendVal },
       ],
       legend: { show: true, live: true },
       padding: [12, 8, 8, 8],
@@ -154,6 +168,32 @@
     );
   }
 
+  /** Snapshot the uPlot canvas to a PNG download. We composite the plot
+   *  canvas onto a solid background matching the current theme so the
+   *  exported figure has the same look as on screen (uPlot's canvas is
+   *  transparent by default). */
+  function savePng(): void {
+    if (!plot) return;
+    const src = container.querySelector("canvas") as HTMLCanvasElement | null;
+    if (!src) return;
+    const out = document.createElement("canvas");
+    out.width = src.width;
+    out.height = src.height;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+    ctx.fillStyle = theme === "light" ? "#ffffff" : "#1a1a1a";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(src, 0, 0);
+    const url = out.toDataURL("image/png");
+    const a = document.createElement("a");
+    a.href = url;
+    const v = voxel ? `_x${voxel.x}_y${voxel.y}_z${voxel.z}` : "";
+    a.download = `spectrum${v}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   onMount(() => {
     const ro = new ResizeObserver(() => {
       if (!plot || !container) return;
@@ -172,11 +212,12 @@
   });
 
   $effect(() => {
-    // Force the effect to subscribe to ppmRange + yRange — buildOptions reads
-    // them via closure but Svelte 5 only tracks state read directly inside
-    // the effect.
+    // Force the effect to subscribe to ppmRange + yRange + theme —
+    // buildOptions reads them via closure but Svelte 5 only tracks state
+    // read directly inside the effect.
     void ppmRange[0]; void ppmRange[1];
     void (yRange && (yRange[0] + yRange[1]));
+    void theme;
     const haveAnyTrace = !!(traces.spectrum ?? traces.fit ?? traces.baseline ?? traces.residual);
     if (!ppm || !haveAnyTrace) {
       // No real data — keep showing the placeholder axis frame.
@@ -192,7 +233,7 @@
   });
 </script>
 
-<div class="spectrum">
+<div class="spectrum" class:light={theme === "light"}>
   <div class="header">
     <span class="label">Spectrum</span>
     {#if voxel}
@@ -200,6 +241,14 @@
     {:else}
       <span class="hint">click a voxel on the brain</span>
     {/if}
+    <button
+      type="button"
+      class="save"
+      onclick={savePng}
+      disabled={!ppm}
+      title="Save the current plot as PNG (high-DPI canvas snapshot)."
+      aria-label="Save plot as PNG"
+    >SAVE PNG</button>
   </div>
   <div bind:this={container} class="plot"></div>
 </div>
@@ -215,6 +264,32 @@
     position: relative;
     overflow: hidden;
   }
+  /* Light theme: white panel for paper-figure export. Mirrors the
+   * palette switch in Spectrum.svelte so what you see is what saves. */
+  .spectrum.light {
+    background: #ffffff;
+    color: #222;
+  }
+  .spectrum.light .label { color: #222; }
+  .spectrum.light .voxel { color: #1f77b4; }
+  .spectrum.light .hint  { color: #777; }
+  .spectrum.light .save {
+    background: #fff;
+    border-color: #bbb;
+    color: #222;
+  }
+  .spectrum.light .save:hover:not(:disabled) {
+    border-color: #555;
+    color: #000;
+  }
+  /* Light-mode uPlot tweaks — legend text + markers visible on white. */
+  .spectrum.light :global(.uplot .u-legend) {
+    color: #222 !important;
+  }
+  .spectrum.light :global(.uplot .u-title),
+  .spectrum.light :global(.uplot .u-label) {
+    color: #222 !important;
+  }
   .header {
     flex: 0 0 auto;
     display: flex;
@@ -222,10 +297,27 @@
     align-items: baseline;
     padding: 0 0.5rem 0.25rem;
     font-size: 0.85rem;
+    gap: 0.5rem;
   }
   .label { color: #ccc; font-weight: 600; }
   .voxel { color: #6bd; font-family: ui-monospace, monospace; }
   .hint  { color: #666; }
+  .save {
+    margin-left: auto;
+    background: #222;
+    color: #bbb;
+    border: 1px solid #333;
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.72rem;
+    line-height: 1.1;
+    padding: 0.2rem 0.55rem;
+    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .save:hover:not(:disabled) { color: #fff; border-color: #555; }
+  .save:disabled { opacity: 0.4; cursor: default; }
   .plot {
     flex: 1 1 0;
     min-height: 0;
@@ -236,8 +328,19 @@
   :global(.uplot .u-legend) {
     color: #bbb !important;
     background: transparent !important;
+    font-size: 0.85rem !important;
   }
+  /* Thicker color border on the marker boxes makes them read as a
+   * scientific colour-key from a distance (uPlot's default 2px outline is
+   * too thin on white). The inline border-color is set by uPlot from each
+   * series stroke, so we only override geometry, not colour. */
   :global(.uplot .u-legend .u-marker) {
     border-radius: 2px;
+    border-width: 4px !important;
+    width: 14px !important;
+    height: 14px !important;
+  }
+  :global(.uplot .u-legend tr) {
+    cursor: pointer; /* uPlot: click a row to toggle series visibility */
   }
 </style>
