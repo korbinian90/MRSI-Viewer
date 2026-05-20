@@ -10,11 +10,16 @@
     traces = {},
     voxel = null,
     ppmRange = [4.2, 0.5] as [number, number],
+    yRange = null,
   }: {
     ppm: Float32Array | null;
     traces: { spectrum?: Float32Array; fit?: Float32Array; baseline?: Float32Array; residual?: Float32Array };
     voxel: { x: number; y: number; z: number } | null;
     ppmRange?: [number, number]; // [hi, lo] — inverted per MRS convention
+    /** Fixed y-axis range. When non-null, overrides the data-driven autoscale
+     *  — used by the "stable-axis" toggle to keep the axis from moving while
+     *  phase / voxel changes. */
+    yRange?: [number, number] | null;
   } = $props();
 
   let container: HTMLDivElement;
@@ -47,18 +52,22 @@
           ],
         },
         y: {
-          auto: true,
-          // Auto with 10% padding when real data is present; tidy [-1, 1]
-          // fallback when the plot is in its empty placeholder state.
-          range: (_u, dataMin, dataMax) => {
-            if (dataMin == null || dataMax == null) return [-1, 1];
-            if (dataMin === dataMax) {
-              const d = Math.abs(dataMin) || 1;
-              return [dataMin - d, dataMax + d];
-            }
-            const pad = (dataMax - dataMin) * 0.1;
-            return [dataMin - pad, dataMax + pad];
-          },
+          auto: yRange == null,
+          // Stable-axis mode: caller-supplied fixed range (no padding,
+          // already includes whatever margin the caller wants). Otherwise
+          // auto-scale with 10% padding when data is present; tidy [-1, 1]
+          // fallback for the empty placeholder.
+          range: yRange != null
+            ? () => [yRange[0], yRange[1]]
+            : (_u, dataMin, dataMax) => {
+                if (dataMin == null || dataMax == null) return [-1, 1];
+                if (dataMin === dataMax) {
+                  const d = Math.abs(dataMin) || 1;
+                  return [dataMin - d, dataMax + d];
+                }
+                const pad = (dataMax - dataMin) * 0.1;
+                return [dataMin - pad, dataMax + pad];
+              },
         },
       },
       axes: [
@@ -163,9 +172,11 @@
   });
 
   $effect(() => {
-    // Force the effect to subscribe to ppmRange — buildOptions reads it via
-    // closure but Svelte 5 only tracks state read directly inside the effect.
+    // Force the effect to subscribe to ppmRange + yRange — buildOptions reads
+    // them via closure but Svelte 5 only tracks state read directly inside
+    // the effect.
     void ppmRange[0]; void ppmRange[1];
+    void (yRange && (yRange[0] + yRange[1]));
     const haveAnyTrace = !!(traces.spectrum ?? traces.fit ?? traces.baseline ?? traces.residual);
     if (!ppm || !haveAnyTrace) {
       // No real data — keep showing the placeholder axis frame.

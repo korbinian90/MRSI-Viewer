@@ -16,16 +16,26 @@ import { runDcm2niix } from "@niivue/nv-ext-dcm2niix";
 export type MapVariant = "raw" | "walinet" | "L2" | "crlb" | "tCr";
 
 export interface MetaboliteMap {
-  /** Full array name as stored on disk, e.g. "NAA_walinet_crlb". */
+  /** Full array name as stored on disk, e.g.
+   *  "csi_fid_SampleCrt_proto_NAA_walinet_crlb". Used as the
+   *  identity key (BrainView's reload-detection compares names) and as
+   *  the lookup back into the study's map manifest. */
   name: string;
-  /** Display label, e.g. "NAA · walinet · CRLB". */
+  /** Short human-friendly label without the sequence prefix or variant
+   *  suffix, e.g. "NAA_CRLB". This is what NiiVue and any other UI
+   *  should display. Caller-provided when available; otherwise derived
+   *  from `name`. */
   label: string;
   variant: MapVariant;
   /** NIfTI File ready for NiiVue.loadVolumes as an overlay layer. */
   niftiFile: File;
 }
 
-export async function loadMap(files: File[], name: string): Promise<MetaboliteMap> {
+export async function loadMap(
+  files: File[],
+  name: string,
+  displayLabel?: string,
+): Promise<MetaboliteMap> {
   if (files.length === 0) {
     throw new Error(`loadMap(${name}): no files provided`);
   }
@@ -46,7 +56,12 @@ export async function loadMap(files: File[], name: string): Promise<MetaboliteMa
   }
 
   const variant = inferVariant(name);
-  return { name, label: formatLabel(name), variant, niftiFile };
+  return {
+    name,
+    label: displayLabel ?? fallbackLabel(name),
+    variant,
+    niftiFile,
+  };
 }
 
 function inferVariant(name: string): MapVariant {
@@ -57,13 +72,19 @@ function inferVariant(name: string): MapVariant {
   return "raw";
 }
 
-function formatLabel(name: string): string {
-  // "NAA_walinet_crlb" -> "NAA · walinet · CRLB"
-  return name
-    .split("_")
-    .map((part) => (part === "crlb" ? "CRLB" : part === "tCr" ? "/tCr" : part))
-    .join(" · ")
-    .replace(" · /tCr", " / tCr");
+/** Last-resort label derivation when the caller didn't pass one in. Takes
+ *  the last 1-3 underscore tokens of the array name (the metabolite +
+ *  optional qualifier) and prettifies CRLB. */
+function fallbackLabel(name: string): string {
+  const parts = name.split("_");
+  // Drop the suppression variant suffix if it's the last token.
+  let tail = parts.slice();
+  if (tail.length > 1 && (tail[tail.length - 1] === "walinet" || tail[tail.length - 1] === "L2")) {
+    tail = tail.slice(0, -1);
+  }
+  // Take last up-to-3 tokens for the label (metabolite + qualifier).
+  const short = tail.slice(-3).join("_");
+  return short.replace(/_crlb/i, "_CRLB");
 }
 
 /** Suggest a NiiVue colormap for a given map variant. */

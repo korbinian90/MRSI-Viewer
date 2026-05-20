@@ -4,9 +4,7 @@
   // that voxel.
   import {
     classify,
-    commonPrefix,
     group,
-    stripPrefix,
     type ClassifiedStudy,
     type ClassifiedFile,
   } from "./ingest/classify";
@@ -67,6 +65,11 @@
   /** Zero-order phase, radians, [0, 2π). Only affects "real" mode (and is
    *  the dial that produces Real ↔ Imag at θ=0 ↔ π/2). */
   let phaseRad = $state(0);
+  /** Stable y-axis mode. When true, the plot's y-range is fixed to
+   *  [-max(|·|), +max(|·|)] computed from the complex traces — phase-
+   *  invariant, so rotating the dial / switching voxels doesn't move the
+   *  axis. When false, the axis autoscales with 10% padding. */
+  let stableAxis = $state(false);
 
   function rotatedReal(
     re: Float32Array | null,
@@ -92,6 +95,37 @@
   const spectrumTrace = $derived(rotatedReal(spectrumRe, spectrumIm, displayMode, phaseRad));
   const fitTrace = $derived(rotatedReal(fitRe, fitIm, displayMode, phaseRad));
   const baselineTrace = $derived(rotatedReal(baselineRe, baselineIm, displayMode, phaseRad));
+
+  /** Phase-invariant max magnitude across all complex traces — feeds the
+   *  stable-axis range. Returns 0 when no traces are present. */
+  function maxComplexMagnitude(): number {
+    let m = 0;
+    const scan = (re: Float32Array | null, im: Float32Array | null) => {
+      if (!re || !im) return;
+      const n = re.length;
+      for (let i = 0; i < n; i++) {
+        const v = Math.hypot(re[i], im[i]);
+        if (v > m) m = v;
+      }
+    };
+    scan(spectrumRe, spectrumIm);
+    scan(fitRe, fitIm);
+    scan(baselineRe, baselineIm);
+    return m;
+  }
+
+  /** Y-range passed to Spectrum.svelte when stable-axis is on. Null lets
+   *  the spectrum component fall back to its autoscaling behaviour. */
+  const stableYRange = $derived.by<[number, number] | null>(() => {
+    if (!stableAxis) return null;
+    // Re-read traces so this derived recomputes when they change.
+    void spectrumRe; void spectrumIm;
+    void fitRe; void fitIm;
+    void baselineRe; void baselineIm;
+    const m = maxComplexMagnitude();
+    if (!Number.isFinite(m) || m === 0) return null;
+    return [-m, m];
+  });
 
   const mapCache = new Map<string, MetaboliteMap>();
 
@@ -147,7 +181,6 @@
     baselineRe = null;
     baselineIm = null;
     spectraCubes = new Map();
-    mapPrefix = "";
     mapCache.clear();
     voxelCache.clear();
     smooth = false;
@@ -159,9 +192,6 @@
       const classified = await classify(files);
       const g = group(classified);
       studyGroup = g;
-
-      const mapKeys = [...g.maps.keys()];
-      mapPrefix = commonPrefix(mapKeys);
 
       const preferred = pickPreferredAnatomical(g);
       if (!preferred) {
@@ -208,7 +238,11 @@
     }
     const cls = studyGroup.maps.get(name);
     if (!cls) return;
-    loadMap(cls.map((cf) => cf.file), name)
+    // Pass the pretty short label (e.g. "NAA_CRLB") to loadMap so the
+    // MetaboliteMap.label matches what the picker shows — NiiVue gets the
+    // same short name as its layer label.
+    const shortLabel = pickerLabels.get(name);
+    loadMap(cls.map((cf) => cf.file), name, shortLabel)
       .then((m) => {
         mapCache.set(name, m);
         if (selectedMapName === name) activeMap = m;
@@ -371,12 +405,59 @@
     return first ? [first[0], first[1]] : null;
   }
 
-  /** Common protocol prefix shared by all map names — stripped from display
-   *  labels. Computed once per study load (see onPick). */
-  let mapPrefix = $state("");
+  /** Longest run of consecutive underscore-separated tokens that occurs (in
+   *  the same order) in every input name. Returned as a list of tokens so we
+   *  can match it positionally inside each name regardless of what comes
+   *  before. Empty when the names have no common embedded token sequence.
+   *
+   *  This handles datasets where most maps are `<seq>_<metabolite>` but a
+   *  few outliers prefix the sequence with `fft_MRSpectroscopy_` or similar:
+   *  the longest run that is *embedded* in every name is the sequence name. */
+  function longestCommonTokenRun(names: string[]): string[] {
+    if (names.length < 2) return [];
+    const tokenArrays = names.map((n) => n.split("_"));
+    const first = tokenArrays[0];
+    let bestStart = 0;
+    let bestLen = 0;
+    for (let i = 0; i < first.length; i++) {
+      for (let len = first.length - i; len > bestLen; len--) {
+        const ok = tokenArrays.every((tokens) => {
+          if (tokens.length < len) return false;
+          outer: for (let k = 0; k <= tokens.length - len; k++) {
+            for (let m = 0; m < len; m++) {
+              if (tokens[k + m] !== first[i + m]) continue outer;
+            }
+            return true;
+          }
+          return false;
+        });
+        if (ok) {
+          bestStart = i;
+          bestLen = len;
+          break;
+        }
+      }
+    }
+    return first.slice(bestStart, bestStart + bestLen);
+  }
+
+  /** Drop everything up to (and including) the first occurrence of `run`
+   *  inside `name`. No-op when the run is empty or absent. */
+  function stripSequenceRun(name: string, run: string[]): string {
+    if (run.length === 0) return name;
+    const tokens = name.split("_");
+    outer: for (let k = 0; k <= tokens.length - run.length; k++) {
+      for (let m = 0; m < run.length; m++) {
+        if (tokens[k + m] !== run[m]) continue outer;
+      }
+      return tokens.slice(k + run.length).join("_");
+    }
+    return name;
+  }
 
   /** Maps visible in the picker for the currently-selected variant, with
-   *  pretty short labels (variant suffix stripped, CRLB upper-cased). */
+   *  pretty short labels (sequence prefix stripped, variant suffix stripped,
+   *  CRLB upper-cased). */
   const pickerEntries = $derived.by(() => {
     if (!studyGroup) return [] as { name: string; label: string }[];
     const all = [...studyGroup.maps.keys()];
@@ -393,12 +474,18 @@
         : v === "L2"
           ? s.replace(/_L2/g, "")
           : s;
-    return all
-      .filter((n) => matchesVariant(stripPrefix(n, mapPrefix)))
-      .map((n) => {
-        const base = stripPrefix(n, mapPrefix);
-        let label = stripVariant(base)
+    const filtered = all.filter(matchesVariant);
+    // Strip variant suffix first so the sequence-run search ignores it.
+    const cleaned = filtered.map((n) =>
+      stripVariant(n).replace(/^_+|_+$/g, ""),
+    );
+    const sequenceRun = longestCommonTokenRun(cleaned);
+    return filtered
+      .map((n, i) => {
+        const base = cleaned[i];
+        let label = stripSequenceRun(base, sequenceRun)
           .replace(/^_+|_+$/g, "")        // tidy leading / trailing underscores
+          .replace(/_(\d{1,6})$/, "")     // drop trailing instance number
           .replace(/_crlb/i, "_CRLB");    // emphasise the uncertainty marker
         if (!label) label = base;          // safety net
         return { name: n, label };
@@ -515,6 +602,14 @@
           {/each}
         </div>
         <PhaseDial bind:angle={phaseRad} disabled={displayMode === "abs"} />
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={stableAxis}
+          aria-pressed={stableAxis}
+          onclick={() => (stableAxis = !stableAxis)}
+          title="Fix y-axis to [-max(|·|), +max(|·|)] — phase-invariant, so the axis doesn't jump while rotating phase or hopping voxels."
+        >STABLE-AXIS</button>
       </div>
     </div>
   {/if}
@@ -539,6 +634,7 @@
         }}
         voxel={pickedVoxel}
         ppmRange={activePpmRange ?? undefined}
+        yRange={stableYRange}
       />
     </div>
   </section>

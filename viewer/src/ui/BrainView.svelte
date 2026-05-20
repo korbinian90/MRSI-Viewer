@@ -94,7 +94,10 @@
       if (overlay) {
         layers.push({
           url: overlay.niftiFile,
-          name: overlay.name,
+          // Use the short label (e.g. "NAA_CRLB") rather than the full
+          // sequence-prefixed array name — that's what surfaces in NiiVue
+          // tooltips / colorbars.
+          name: overlay.label,
           colormap: suggestColormap(overlay.variant),
           opacity: overlayOpacity,
         });
