@@ -13,6 +13,14 @@
     ppmRange = [4.2, 0.5] as [number, number],
     yRange = null,
     theme = "dark",
+    title = "",
+    showLegend = true,
+    showRefs = false,
+    showZeroLine = true,
+    lineWidth = 1,
+    fontSize = 11,
+    traceVis = { spectrum: true, fit: true, baseline: true, residual: false },
+    pngScale = 2,
   }: {
     ppm: Float32Array | null;
     traces: { spectrum?: Float32Array; fit?: Float32Array; baseline?: Float32Array; residual?: Float32Array };
@@ -25,7 +33,47 @@
     /** "dark" matches the viewer UI; "light" swaps to a white-background,
      *  print-friendly palette suitable for figure export. */
     theme?: "dark" | "light";
+    /** Plot title (overrides the default "voxel (x,y,z)" header). */
+    title?: string;
+    /** Show the in-plot legend swatches. */
+    showLegend?: boolean;
+    /** Draw vertical reference lines at common 1H metabolite ppm shifts. */
+    showRefs?: boolean;
+    /** Draw a horizontal y = 0 reference line. */
+    showZeroLine?: boolean;
+    /** Multiplier on the base series stroke widths. */
+    lineWidth?: number;
+    /** Axis-label / tick / legend font size in px. */
+    fontSize?: number;
+    /** Per-trace visibility flags. Series hidden here are skipped both on
+     *  screen and in every export (PNG, SVG, PDF). */
+    traceVis?: { spectrum: boolean; fit: boolean; baseline: boolean; residual: boolean };
+    /** Multiplier on the PNG export canvas size for high-DPI output. */
+    pngScale?: number;
   } = $props();
+
+  /** Common 1H MRS reference shifts at ~3T. Sources: standard MRS texts.
+   *  Pairs hi-resolution multiplet centres so the line lands roughly on
+   *  the peak the user is looking for. */
+  const METABOLITE_REFS = [
+    { ppm: 2.01, label: "NAA" },
+    { ppm: 2.35, label: "Glx" },
+    { ppm: 3.03, label: "Cr" },
+    { ppm: 3.20, label: "Cho" },
+    { ppm: 3.56, label: "mI" },
+    { ppm: 1.33, label: "Lac" },
+  ];
+
+  /** Filtered traces — only the ones the user wants visible. Mutates a fresh
+   *  object so uPlot reactivity stays clean. */
+  function visibleTraces(): typeof traces {
+    return {
+      spectrum: traceVis.spectrum ? traces.spectrum : undefined,
+      fit:      traceVis.fit      ? traces.fit      : undefined,
+      baseline: traceVis.baseline ? traces.baseline : undefined,
+      residual: traceVis.residual ? traces.residual : undefined,
+    };
+  }
 
   let container: HTMLDivElement;
   let plot: uPlot | null = null;
@@ -91,27 +139,87 @@
           grid: { stroke: gridStroke, width: 1 },
           values: (_u, splits) => splits.map((v) => v.toFixed(1)),
           label: "Chemical shift (ppm)",
-          labelSize: 24,
+          labelSize: Math.round(fontSize * 2),
+          font: `${fontSize}px system-ui, sans-serif`,
+          labelFont: `${fontSize + 1}px system-ui, sans-serif`,
         },
         {
           stroke: axisStroke,
           grid: { stroke: gridStroke, width: 1 },
           values: (_u, splits) => splits.map(formatSignal),
           label: "Signal (a.u.)",
-          labelSize: 44,
+          labelSize: Math.round(fontSize * 3.5),
           size: 60,
+          font: `${fontSize}px system-ui, sans-serif`,
+          labelFont: `${fontSize + 1}px system-ui, sans-serif`,
         },
       ],
       series: [
         { label: "ppm", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },
-        { label: "spectrum", stroke: colour("spectrum", t), width: 1.25, scale: "y", value: formatLegendVal },
-        { label: "fit",      stroke: colour("fit", t),      width: 1.25, scale: "y", value: formatLegendVal },
-        { label: "baseline", stroke: colour("baseline", t), width: 1,    scale: "y", value: formatLegendVal },
-        { label: "residual", stroke: colour("residual", t), width: 0.75, scale: "y", value: formatLegendVal },
+        { label: "spectrum", stroke: colour("spectrum", t), width: 1.25 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.spectrum },
+        { label: "fit",      stroke: colour("fit", t),      width: 1.25 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.fit },
+        { label: "baseline", stroke: colour("baseline", t), width: 1.0  * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.baseline },
+        { label: "residual", stroke: colour("residual", t), width: 0.75 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.residual },
       ],
-      legend: { show: true, live: true },
+      legend: { show: showLegend, live: true },
       padding: [12, 8, 8, 8],
+      hooks: {
+        draw: [(u: uPlot) => drawAnnotations(u, t)],
+      },
     };
+  }
+
+  /** Canvas-side draw hook: optional zero-line and metabolite reference
+   *  lines. Runs after uPlot finishes painting the axes + series so the
+   *  annotations sit on top without affecting the y-scale autofit. */
+  function drawAnnotations(u: uPlot, t: "dark" | "light"): void {
+    const ctx = u.ctx;
+    if (!ctx) return;
+    const refColor = t === "light" ? "#888" : "#555";
+    const zeroColor = t === "light" ? "#aaa" : "#666";
+    const labelColor = t === "light" ? "#444" : "#aaa";
+    const plotLeft = u.bbox.left;
+    const plotTop = u.bbox.top;
+    const plotW = u.bbox.width;
+    const plotH = u.bbox.height;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plotLeft, plotTop, plotW, plotH);
+    ctx.clip();
+
+    if (showZeroLine) {
+      const y0 = u.valToPos(0, "y", true);
+      if (Number.isFinite(y0) && y0 >= plotTop && y0 <= plotTop + plotH) {
+        ctx.strokeStyle = zeroColor;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(plotLeft, y0);
+        ctx.lineTo(plotLeft + plotW, y0);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    if (showRefs) {
+      ctx.strokeStyle = refColor;
+      ctx.fillStyle = labelColor;
+      ctx.lineWidth = 0.75;
+      ctx.setLineDash([2, 2]);
+      ctx.font = `${Math.max(9, fontSize - 1)}px system-ui, sans-serif`;
+      for (const ref of METABOLITE_REFS) {
+        const xv = u.valToPos(ref.ppm, "x", true);
+        if (xv < plotLeft || xv > plotLeft + plotW) continue;
+        ctx.beginPath();
+        ctx.moveTo(xv, plotTop);
+        ctx.lineTo(xv, plotTop + plotH);
+        ctx.stroke();
+        ctx.fillText(ref.label, xv + 3, plotTop + 12);
+      }
+      ctx.setLineDash([]);
+    }
+
+    ctx.restore();
   }
 
   function formatSignal(v: number | null | undefined): string {
@@ -191,21 +299,66 @@
   }
 
   /** Snapshot the uPlot canvas as a PNG. Composites onto a solid theme
-   *  background — uPlot's canvas is transparent by default. */
+   *  background (uPlot's canvas is transparent), and optionally upscales
+   *  by `pngScale` for high-DPI exports. To stay sharp we rebuild the plot
+   *  into a temporary container at scaled dimensions, capture, then
+   *  rebuild at the live size. */
   function savePng(): void {
-    if (!plot) return;
-    const src = container.querySelector("canvas") as HTMLCanvasElement | null;
-    if (!src) return;
+    if (!ppm || !container) return;
+    const baseW = container.clientWidth || 600;
+    const baseH = container.clientHeight || 300;
+    const scale = Math.max(1, Math.min(8, pngScale));
+
+    if (scale === 1) {
+      // Cheap path: copy the live canvas as-is.
+      const src = container.querySelector("canvas") as HTMLCanvasElement | null;
+      if (!src) return;
+      const out = document.createElement("canvas");
+      out.width = src.width;
+      out.height = src.height;
+      const ctx = out.getContext("2d");
+      if (!ctx) return;
+      ctx.fillStyle = theme === "light" ? "#ffffff" : "#1a1a1a";
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(src, 0, 0);
+      out.toBlob((b) => { if (b) downloadBlob(b, `${baseFilename()}.png`); }, "image/png");
+      return;
+    }
+
+    // High-DPI path: render a one-shot uPlot off-screen at scaled size,
+    // grab its canvas, dispose. Keeps the on-screen plot untouched.
+    const off = document.createElement("div");
+    off.style.position = "fixed";
+    off.style.left = "-99999px";
+    off.style.top = "-99999px";
+    off.style.width = `${baseW * scale}px`;
+    off.style.height = `${baseH * scale}px`;
+    document.body.appendChild(off);
+    const vis = visibleTraces();
+    const tmpOpts = buildOptions(baseW * scale, baseH * scale);
+    const tmp = new uPlot(tmpOpts, dataArrays(ppm, vis) as unknown as uPlot.AlignedData, off);
+    const src = off.querySelector("canvas") as HTMLCanvasElement | null;
+    if (!src) {
+      tmp.destroy();
+      off.remove();
+      return;
+    }
     const out = document.createElement("canvas");
     out.width = src.width;
     out.height = src.height;
     const ctx = out.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) {
+      tmp.destroy();
+      off.remove();
+      return;
+    }
     ctx.fillStyle = theme === "light" ? "#ffffff" : "#1a1a1a";
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
-    out.toBlob((blob) => {
-      if (blob) downloadBlob(blob, `${baseFilename()}.png`);
+    out.toBlob((b) => {
+      if (b) downloadBlob(b, `${baseFilename()}.png`);
+      tmp.destroy();
+      off.remove();
     }, "image/png");
   }
 
@@ -225,16 +378,23 @@
         yHi = s.max as number;
       }
     }
+    const vis = visibleTraces();
     return renderSpectrumSvg({
       ppm,
-      spectrum: traces.spectrum,
-      fit: traces.fit,
-      baseline: traces.baseline,
-      residual: traces.residual,
+      spectrum: vis.spectrum,
+      fit: vis.fit,
+      baseline: vis.baseline,
+      residual: vis.residual,
       ppmRange,
       yRange: [yLo, yHi],
       voxel,
       theme,
+      title,
+      showLegend,
+      showRefs,
+      showZeroLine,
+      lineWidth,
+      fontSize,
     });
   }
 
@@ -297,13 +457,17 @@
   });
 
   $effect(() => {
-    // Force the effect to subscribe to ppmRange + yRange + theme —
-    // buildOptions reads them via closure but Svelte 5 only tracks state
-    // read directly inside the effect.
+    // Force the effect to subscribe to every figure option that's read
+    // inside buildOptions / drawAnnotations via closure — Svelte 5 only
+    // tracks state read directly inside the effect body.
     void ppmRange[0]; void ppmRange[1];
     void (yRange && (yRange[0] + yRange[1]));
     void theme;
-    const haveAnyTrace = !!(traces.spectrum ?? traces.fit ?? traces.baseline ?? traces.residual);
+    void showLegend; void showRefs; void showZeroLine;
+    void lineWidth; void fontSize;
+    void traceVis.spectrum; void traceVis.fit; void traceVis.baseline; void traceVis.residual;
+    const vis = visibleTraces();
+    const haveAnyTrace = !!(vis.spectrum ?? vis.fit ?? vis.baseline ?? vis.residual);
     if (!ppm || !haveAnyTrace) {
       // No real data — keep showing the placeholder axis frame.
       // (We don't rebuild here on every ppmRange change while empty — it'd
@@ -314,14 +478,16 @@
     // Real data — rebuild with the actual traces. We always rebuild rather
     // than setData because uPlot's y-axis can get stuck in `u-off` state
     // when transitioning from all-null traces.
-    buildPlot(dataArrays(ppm, traces) as unknown as uPlot.AlignedData);
+    buildPlot(dataArrays(ppm, vis) as unknown as uPlot.AlignedData);
   });
 </script>
 
 <div class="spectrum" class:light={theme === "light"}>
   <div class="header">
     <span class="label">Spectrum</span>
-    {#if voxel}
+    {#if title && title.trim()}
+      <span class="title">{title}</span>
+    {:else if voxel}
       <span class="voxel">voxel ({voxel.x}, {voxel.y}, {voxel.z})</span>
     {:else}
       <span class="hint">click a voxel on the brain</span>
@@ -338,7 +504,9 @@
       >SAVE ▾</button>
       {#if menuOpen}
         <div class="save-menu" role="menu">
-          <button type="button" role="menuitem" onclick={() => onSave("png")}>PNG</button>
+          <button type="button" role="menuitem" onclick={() => onSave("png")}>
+            PNG <span class="meta">{pngScale}× DPI</span>
+          </button>
           <button type="button" role="menuitem" onclick={() => onSave("svg")}>SVG <span class="meta">vector</span></button>
           <button type="button" role="menuitem" onclick={() => onSave("pdf")}>PDF <span class="meta">via print</span></button>
         </div>
@@ -406,6 +574,8 @@
   }
   .label { color: #ccc; font-weight: 600; }
   .voxel { color: #6bd; font-family: ui-monospace, monospace; }
+  .title { color: #eee; font-weight: 600; }
+  .spectrum.light .title { color: #111; }
   .hint  { color: #666; }
   .save-wrap {
     margin-left: auto;

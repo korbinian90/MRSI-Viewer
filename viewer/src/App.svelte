@@ -74,6 +74,32 @@
   /** Light theme — white background, dark text, palette tuned for paper
    *  figures. Defaults off (dark theme matches the viewer's overall UI). */
   let lightTheme = $state(false);
+  // -------- figure-mode options ---------------------------------------
+  let showLegend = $state(true);
+  /** Vertical guides at well-known 1H metabolite chemical shifts. */
+  let showRefs = $state(false);
+  let showZeroLine = $state(true);
+  /** Plot title (free text — embedded in SVG/PDF/PNG export and rendered
+   *  above the plot). Empty string suppresses the title. */
+  let plotTitle = $state("");
+  /** Manual ppm window. When both numbers are finite, this overrides the
+   *  auto-cropped activePpmRange. Lets the user pin the same x-axis across
+   *  multiple voxel figures. */
+  let ppmHiInput = $state<number | null>(null);
+  let ppmLoInput = $state<number | null>(null);
+  let lineWidth = $state(1.0);    // multiplier on the base widths
+  let fontSize = $state(11);       // px — affects axis labels + legend
+  /** Per-trace visibility. residual is OFF by default — most figures don't
+   *  show it. */
+  let traceVis = $state({
+    spectrum: true,
+    fit: true,
+    baseline: true,
+    residual: false,
+  });
+  /** Multiplier on canvas dimensions when exporting PNG. 1 = current viewport
+   *  resolution; 2-4 makes slide- and paper-suitable bitmaps. */
+  let pngScale = $state(2);
 
   function rotatedReal(
     re: Float32Array | null,
@@ -117,6 +143,21 @@
     scan(baselineRe, baselineIm);
     return m;
   }
+
+  /** Effective ppm window — manual hi/lo numbers win over the auto-cropped
+   *  fit window. Both must be finite for the override to apply. */
+  const effectivePpmRange = $derived.by<[number, number] | undefined>(() => {
+    if (
+      ppmHiInput != null && ppmLoInput != null &&
+      Number.isFinite(ppmHiInput) && Number.isFinite(ppmLoInput) &&
+      ppmHiInput !== ppmLoInput
+    ) {
+      const hi = Math.max(ppmHiInput, ppmLoInput);
+      const lo = Math.min(ppmHiInput, ppmLoInput);
+      return [hi, lo];
+    }
+    return activePpmRange ?? undefined;
+  });
 
   /** Y-range passed to Spectrum.svelte when stable-axis is on. Null lets
    *  the spectrum component fall back to its autoscaling behaviour. */
@@ -622,7 +663,98 @@
           onclick={() => (lightTheme = !lightTheme)}
           title="Light theme for figure export — white background, dark labels, print-friendly palette."
         >LIGHT</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={showLegend}
+          aria-pressed={showLegend}
+          onclick={() => (showLegend = !showLegend)}
+          title="Show / hide the in-plot legend."
+        >LEGEND</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={showRefs}
+          aria-pressed={showRefs}
+          onclick={() => (showRefs = !showRefs)}
+          title="Vertical reference lines at common 1H metabolite ppm positions (NAA, Cr, Cho, mI, Glx, Lac)."
+        >REFS</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={showZeroLine}
+          aria-pressed={showZeroLine}
+          onclick={() => (showZeroLine = !showZeroLine)}
+          title="Horizontal line at y = 0 — useful when stable-axis is on."
+        >ZERO</button>
       </div>
+    </div>
+
+    <div class="figure-row">
+      <label class="title-input">
+        Title
+        <input
+          type="text"
+          bind:value={plotTitle}
+          placeholder="(voxel coordinates)"
+          maxlength="120"
+        />
+      </label>
+      <label class="num-input">
+        ppm hi
+        <input
+          type="number"
+          step="0.1"
+          bind:value={ppmHiInput}
+          placeholder="auto"
+        />
+      </label>
+      <label class="num-input">
+        ppm lo
+        <input
+          type="number"
+          step="0.1"
+          bind:value={ppmLoInput}
+          placeholder="auto"
+        />
+      </label>
+      <label class="slider-input">
+        Line ×
+        <input type="range" min="0.5" max="3" step="0.25" bind:value={lineWidth} />
+        <span class="value">{lineWidth.toFixed(2)}</span>
+      </label>
+      <label class="slider-input">
+        Font
+        <input type="range" min="8" max="20" step="1" bind:value={fontSize} />
+        <span class="value">{fontSize}</span>
+      </label>
+      <span class="trace-vis">
+        Show:
+        {#each [
+          { key: "spectrum", label: "spec" },
+          { key: "fit", label: "fit" },
+          { key: "baseline", label: "base" },
+          { key: "residual", label: "resid" },
+        ] as t (t.key)}
+          <label>
+            <input
+              type="checkbox"
+              checked={traceVis[t.key as keyof typeof traceVis]}
+              onchange={(e) => (traceVis = { ...traceVis, [t.key]: (e.currentTarget as HTMLInputElement).checked })}
+            />
+            {t.label}
+          </label>
+        {/each}
+      </span>
+      <label class="dpi-input">
+        PNG ×
+        <select bind:value={pngScale}>
+          <option value={1}>1</option>
+          <option value={2}>2</option>
+          <option value={3}>3</option>
+          <option value={4}>4</option>
+        </select>
+      </label>
     </div>
   {/if}
 
@@ -645,9 +777,17 @@
           baseline: baselineTrace ?? undefined,
         }}
         voxel={pickedVoxel}
-        ppmRange={activePpmRange ?? undefined}
+        ppmRange={effectivePpmRange}
         yRange={stableYRange}
         theme={lightTheme ? "light" : "dark"}
+        title={plotTitle}
+        {showLegend}
+        {showRefs}
+        {showZeroLine}
+        {lineWidth}
+        {fontSize}
+        {traceVis}
+        {pngScale}
       />
     </div>
   </section>
@@ -748,6 +888,68 @@
     font-size: 0.85rem;
   }
   .mode-group .lbl { margin-right: 0.25rem; }
+
+  /* Second row of spectrum controls — figure-export-specific options
+     (title, ppm window, line/font sliders, trace visibility). Sits flush
+     under .spectrum-controls so the brain-controls column doesn't stretch. */
+  .figure-row {
+    grid-column: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.9rem;
+    align-items: center;
+    background: #1a1a1a;
+    border-radius: 6px;
+    padding: 0.4rem 0.75rem;
+    margin-top: -0.25rem;
+    margin-bottom: 0.5rem;
+    color: #aaa;
+    font-size: 0.78rem;
+  }
+  @media (max-width: 1100px) {
+    .figure-row { grid-column: 1; }
+  }
+  .figure-row input[type="text"],
+  .figure-row input[type="number"] {
+    background: #222;
+    color: #eee;
+    border: 1px solid #333;
+    border-radius: 4px;
+    font: inherit;
+    padding: 0.15rem 0.4rem;
+  }
+  .figure-row input[type="text"] { width: 14rem; }
+  .figure-row input[type="number"] { width: 4.5rem; }
+  .figure-row input[type="range"] { width: 5rem; vertical-align: middle; }
+  .figure-row label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .figure-row .value {
+    font-variant-numeric: tabular-nums;
+    color: #ccc;
+    min-width: 1.8rem;
+    text-align: right;
+  }
+  .figure-row .trace-vis {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .figure-row .trace-vis label {
+    gap: 0.2rem;
+    color: #ccc;
+  }
+  .figure-row .trace-vis input[type="checkbox"] { accent-color: #5a86c2; }
+  .figure-row select {
+    background: #222;
+    color: #eee;
+    border: 1px solid #333;
+    border-radius: 4px;
+    font: inherit;
+    padding: 0.1rem 0.3rem;
+  }
 
   .layout {
     display: grid;
