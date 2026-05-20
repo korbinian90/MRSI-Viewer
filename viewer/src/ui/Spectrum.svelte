@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import uPlot, { type Options } from "uplot";
   import "uplot/dist/uPlot.min.css";
+  import { renderSpectrumSvg } from "./spectrumSvg";
 
   let {
     ppm = null,
@@ -168,10 +169,29 @@
     );
   }
 
-  /** Snapshot the uPlot canvas to a PNG download. We composite the plot
-   *  canvas onto a solid background matching the current theme so the
-   *  exported figure has the same look as on screen (uPlot's canvas is
-   *  transparent by default). */
+  let menuOpen = $state(false);
+
+  function baseFilename(): string {
+    const v = voxel ? `_x${voxel.x}_y${voxel.y}_z${voxel.z}` : "";
+    return `spectrum${v}`;
+  }
+
+  function downloadBlob(data: Blob | string, filename: string, mime?: string): void {
+    const blob = typeof data === "string"
+      ? new Blob([data], { type: mime ?? "text/plain" })
+      : data;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  /** Snapshot the uPlot canvas as a PNG. Composites onto a solid theme
+   *  background — uPlot's canvas is transparent by default. */
   function savePng(): void {
     if (!plot) return;
     const src = container.querySelector("canvas") as HTMLCanvasElement | null;
@@ -184,14 +204,79 @@
     ctx.fillStyle = theme === "light" ? "#ffffff" : "#1a1a1a";
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
-    const url = out.toDataURL("image/png");
-    const a = document.createElement("a");
-    a.href = url;
-    const v = voxel ? `_x${voxel.x}_y${voxel.y}_z${voxel.z}` : "";
-    a.download = `spectrum${v}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    out.toBlob((blob) => {
+      if (blob) downloadBlob(blob, `${baseFilename()}.png`);
+    }, "image/png");
+  }
+
+  function buildSvg(): string | null {
+    if (!ppm) return null;
+    // Mirror what's currently showing on screen: same ppm window, same y
+    // window (auto-fitted if no fixed yRange), same theme.
+    let yLo = -1;
+    let yHi = 1;
+    if (yRange) {
+      [yLo, yHi] = yRange;
+    } else if (plot) {
+      // Borrow the live y scale uPlot is using so the SVG matches.
+      const s = plot.scales.y;
+      if (s && Number.isFinite(s.min!) && Number.isFinite(s.max!)) {
+        yLo = s.min as number;
+        yHi = s.max as number;
+      }
+    }
+    return renderSpectrumSvg({
+      ppm,
+      spectrum: traces.spectrum,
+      fit: traces.fit,
+      baseline: traces.baseline,
+      residual: traces.residual,
+      ppmRange,
+      yRange: [yLo, yHi],
+      voxel,
+      theme,
+    });
+  }
+
+  function saveSvg(): void {
+    const svg = buildSvg();
+    if (!svg) return;
+    downloadBlob(svg, `${baseFilename()}.svg`, "image/svg+xml");
+  }
+
+  /** Open a print-friendly window containing the rendered SVG and trigger
+   *  the browser's print dialog so the user can "Save as PDF". Zero new
+   *  deps and stays fully vector through the print pipeline. */
+  function savePdf(): void {
+    const svg = buildSvg();
+    if (!svg) return;
+    const win = window.open("", "_blank");
+    if (!win) {
+      // Popup blocked — fall back to SVG download.
+      saveSvg();
+      return;
+    }
+    const fname = baseFilename();
+    win.document.write(`<!DOCTYPE html>
+<html><head><title>${fname}</title>
+<style>
+  @page { size: auto; margin: 12mm; }
+  html, body { margin: 0; padding: 0; background: ${theme === "light" ? "#fff" : "#fff"}; }
+  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+  svg { max-width: 100%; height: auto; }
+  @media print { body { display: block; } svg { width: 100%; height: auto; } }
+</style></head>
+<body>${svg}
+<script>window.addEventListener('load', () => setTimeout(() => window.print(), 50));<\/script>
+</body></html>`);
+    win.document.close();
+  }
+
+  function onSave(format: "png" | "svg" | "pdf"): void {
+    menuOpen = false;
+    if (format === "png") savePng();
+    else if (format === "svg") saveSvg();
+    else savePdf();
   }
 
   onMount(() => {
@@ -241,17 +326,37 @@
     {:else}
       <span class="hint">click a voxel on the brain</span>
     {/if}
-    <button
-      type="button"
-      class="save"
-      onclick={savePng}
-      disabled={!ppm}
-      title="Save the current plot as PNG (high-DPI canvas snapshot)."
-      aria-label="Save plot as PNG"
-    >SAVE PNG</button>
+    <div class="save-wrap">
+      <button
+        type="button"
+        class="save"
+        onclick={() => (menuOpen = !menuOpen)}
+        disabled={!ppm}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        title="Download the current spectrum as PNG / SVG / PDF"
+      >SAVE ▾</button>
+      {#if menuOpen}
+        <div class="save-menu" role="menu">
+          <button type="button" role="menuitem" onclick={() => onSave("png")}>PNG</button>
+          <button type="button" role="menuitem" onclick={() => onSave("svg")}>SVG <span class="meta">vector</span></button>
+          <button type="button" role="menuitem" onclick={() => onSave("pdf")}>PDF <span class="meta">via print</span></button>
+        </div>
+      {/if}
+    </div>
   </div>
   <div bind:this={container} class="plot"></div>
 </div>
+
+<!-- Close the menu when the user clicks anywhere else. Svelte 5 lets us
+     attach this with a class:checked-style binding; using onclick on the
+     wrapping div keeps the handler scope tight. -->
+<svelte:window onclick={(e) => {
+  if (!menuOpen) return;
+  const target = e.target as HTMLElement | null;
+  if (target && target.closest('.save-wrap')) return;
+  menuOpen = false;
+}} />
 
 <style>
   .spectrum {
@@ -302,8 +407,11 @@
   .label { color: #ccc; font-weight: 600; }
   .voxel { color: #6bd; font-family: ui-monospace, monospace; }
   .hint  { color: #666; }
-  .save {
+  .save-wrap {
     margin-left: auto;
+    position: relative;
+  }
+  .save {
     background: #222;
     color: #bbb;
     border: 1px solid #333;
@@ -318,6 +426,48 @@
   }
   .save:hover:not(:disabled) { color: #fff; border-color: #555; }
   .save:disabled { opacity: 0.4; cursor: default; }
+  /* Dropdown menu — absolutely positioned under the SAVE button. Pinned
+   * to the right so it doesn't escape the panel on narrow layouts. */
+  .save-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 10;
+    min-width: 9rem;
+    background: #1f1f1f;
+    border: 1px solid #333;
+    border-radius: 4px;
+    padding: 0.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.4);
+  }
+  .save-menu button {
+    background: transparent;
+    color: #ddd;
+    border: 0;
+    padding: 0.35rem 0.6rem;
+    border-radius: 3px;
+    text-align: left;
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+  .save-menu button:hover { background: #2d2d2d; color: #fff; }
+  .save-menu .meta { color: #777; font-size: 0.7rem; }
+  .spectrum.light .save-menu {
+    background: #fff;
+    border-color: #bbb;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.18);
+  }
+  .spectrum.light .save-menu button { color: #222; }
+  .spectrum.light .save-menu button:hover { background: #eee; color: #000; }
+  .spectrum.light .save-menu .meta { color: #888; }
   .plot {
     flex: 1 1 0;
     min-height: 0;
