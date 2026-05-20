@@ -424,34 +424,43 @@
       </ul>
     </section>
 
-    <div class="control-row">
-      <label class="smooth-toggle" title="Trilinear interpolation in NiiVue (off = crisp per-voxel blocks)">
-        <input type="checkbox" bind:checked={smooth} />
-        smooth
-      </label>
-      <MapPicker
-        names={pickerNames}
-        displayNames={mapDisplayNames}
-        bind:selected={selectedMapName}
-        bind:opacity={overlayOpacity}
-      />
-      <VariantPicker available={variants} bind:selected={activeVariant} />
-
-      <div class="mode-group" role="group" aria-label="Spectrum display mode">
-        <span class="lbl">Display</span>
-        {#each (["abs", "real", "imag"] as const) as m}
-          <button
-            class:active={displayMode === m}
-            onclick={() => {
-              displayMode = m;
-              if (m === "real") phaseRad = 0;
-              else if (m === "imag") phaseRad = 0;
-            }}
-            title={m === "abs" ? "Absolute value |·| (magnitude)" : m === "real" ? "Re{· · e^iθ}" : "Im{·} (= Re at θ + π/2)"}
-          >{m}</button>
-        {/each}
+    <div class="controls">
+      <div class="brain-controls">
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={smooth}
+          aria-pressed={smooth}
+          onclick={() => (smooth = !smooth)}
+          title="Trilinear interpolation in NiiVue (off = crisp per-voxel blocks)"
+        >SMOOTH</button>
+        <MapPicker
+          names={pickerNames}
+          displayNames={mapDisplayNames}
+          bind:selected={selectedMapName}
+          bind:opacity={overlayOpacity}
+        />
       </div>
-      <PhaseDial bind:angle={phaseRad} disabled={displayMode === "abs"} />
+
+      <div class="spectrum-controls">
+        <VariantPicker available={variants} bind:selected={activeVariant} />
+        <div class="mode-group" role="group" aria-label="Spectrum display mode">
+          <span class="lbl">Display</span>
+          {#each (["abs", "real", "imag"] as const) as m}
+            <button
+              type="button"
+              class="toggle-btn"
+              class:active={displayMode === m}
+              onclick={() => {
+                displayMode = m;
+                if (m === "real" || m === "imag") phaseRad = 0;
+              }}
+              title={m === "abs" ? "Absolute value |·| (magnitude)" : m === "real" ? "Re{· · e^iθ}" : "Im{·} (= Re at θ + π/2)"}
+            >{m.toUpperCase()}</button>
+          {/each}
+        </div>
+        <PhaseDial bind:angle={phaseRad} disabled={displayMode === "abs"} />
+      </div>
     </div>
   {/if}
 
@@ -514,33 +523,59 @@
   .manifest h2 { margin: 0 0 0.5rem; font-size: 1rem; }
   .manifest ul { margin: 0; padding-left: 1.5rem; }
   .manifest .muted { color: #777; }
-  .control-row {
+  /* Controls grid mirrors the brain | spectrum layout below, so each set
+     sits visually above the panel it affects. Same breakpoint as .layout. */
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+  }
+  .brain-controls,
+  .spectrum-controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem 1rem;
+    gap: 0.75rem 0.75rem;
     align-items: center;
     background: #1a1a1a;
     border-radius: 6px;
     padding: 0.5rem 0.75rem;
-    margin-bottom: 0.5rem;
+    min-height: 2.75rem;
   }
-  /* MapPicker already styles itself as a row with its own background; suppress
-     when nested inside the control-row container. */
-  .control-row :global(.map-picker) {
+  /* MapPicker styles itself as a row with its own background; flatten when
+     nested. */
+  .brain-controls :global(.map-picker) {
     margin: 0;
     background: transparent;
     padding: 0;
   }
-  .smooth-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    color: #aaa;
-    font-size: 0.85rem;
+
+  /* Unified pill-button styling — matches VariantPicker's segmented look. */
+  .toggle-btn {
+    background: #222;
+    color: #bbb;
+    border: 1px solid #333;
+    padding: 0.25rem 0.6rem;
+    border-radius: 4px;
+    font: inherit;
     cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.72rem;
+    line-height: 1.1;
     user-select: none;
   }
-  .smooth-toggle input { margin: 0; cursor: pointer; }
+  .toggle-btn:hover { color: #fff; border-color: #555; }
+  .toggle-btn.active {
+    background: #335;
+    color: #fff;
+    border-color: #5a86c2;
+  }
+  .toggle-btn:focus-visible {
+    outline: 1px solid #5a86c2;
+    outline-offset: 1px;
+  }
+
   .mode-group {
     display: inline-flex;
     align-items: center;
@@ -549,28 +584,20 @@
     font-size: 0.85rem;
   }
   .mode-group .lbl { margin-right: 0.25rem; }
-  .mode-group button {
-    background: #222;
-    color: #bbb;
-    border: 1px solid #333;
-    padding: 0.2rem 0.55rem;
-    border-radius: 4px;
-    font: inherit;
-    cursor: pointer;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    font-size: 0.7rem;
-  }
-  .mode-group button:hover { color: #fff; border-color: #555; }
-  .mode-group button.active {
-    background: #2d3b58;
-    color: #fff;
-    border-color: #5a86c2;
-  }
+
   .layout {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 1rem;
+  }
+
+  /* Stack everything vertically on narrow screens. Same breakpoint for
+     controls + layout so they always line up. */
+  @media (max-width: 1100px) {
+    .controls,
+    .layout {
+      grid-template-columns: 1fr;
+    }
   }
   .panel {
     background: #1a1a1a;
