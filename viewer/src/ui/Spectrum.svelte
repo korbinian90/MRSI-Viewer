@@ -46,7 +46,20 @@
             Math.max(ppmRange[0], ppmRange[1]),
           ],
         },
-        y: { auto: true },
+        y: {
+          auto: true,
+          // Auto with 10% padding when real data is present; tidy [-1, 1]
+          // fallback when the plot is in its empty placeholder state.
+          range: (_u, dataMin, dataMax) => {
+            if (dataMin == null || dataMax == null) return [-1, 1];
+            if (dataMin === dataMax) {
+              const d = Math.abs(dataMin) || 1;
+              return [dataMin - d, dataMax + d];
+            }
+            const pad = (dataMax - dataMin) * 0.1;
+            return [dataMin - pad, dataMax + pad];
+          },
+        },
       },
       axes: [
         {
@@ -107,6 +120,31 @@
     return [x, rev(t.spectrum), rev(t.fit), rev(t.baseline), rev(t.residual)];
   }
 
+  /** Two-point placeholder so the empty plot still draws axes + grid. All
+   *  traces are null — the y.range fallback in buildOptions gives a neutral
+   *  [-1, 1] view until real data arrives. */
+  function placeholderData(): uPlot.AlignedData {
+    const lo = Math.min(ppmRange[0], ppmRange[1]);
+    const hi = Math.max(ppmRange[0], ppmRange[1]);
+    return [
+      [lo, hi],
+      [null, null],
+      [null, null],
+      [null, null],
+      [null, null],
+    ] as unknown as uPlot.AlignedData;
+  }
+
+  function buildPlot(data: uPlot.AlignedData) {
+    plot?.destroy();
+    const { clientWidth, clientHeight } = container;
+    plot = new uPlot(
+      buildOptions(clientWidth || 600, clientHeight || 300),
+      data,
+      container,
+    );
+  }
+
   onMount(() => {
     const ro = new ResizeObserver(() => {
       if (!plot || !container) return;
@@ -114,6 +152,9 @@
       plot.setSize({ width: clientWidth, height: clientHeight });
     });
     ro.observe(container);
+    // Mount an empty plot so the panel shows an axis frame from the start
+    // (matches how NiiVue mounts a blank canvas before any volume loads).
+    buildPlot(placeholderData());
     return () => {
       ro.disconnect();
       plot?.destroy();
@@ -122,29 +163,21 @@
   });
 
   $effect(() => {
-    if (!ppm) {
-      plot?.destroy();
-      plot = null;
-      return;
-    }
-    // Only render once we actually have at least one trace — otherwise uPlot
-    // creates the y-axis with all-null data and freezes it as `u-off`, even
-    // after we feed real numbers in via setData.
-    const haveAnyTrace = !!(traces.spectrum ?? traces.fit ?? traces.baseline ?? traces.residual);
-    if (!haveAnyTrace) return;
     // Force the effect to subscribe to ppmRange — buildOptions reads it via
     // closure but Svelte 5 only tracks state read directly inside the effect.
     void ppmRange[0]; void ppmRange[1];
-    const data = dataArrays(ppm, traces);
-    // Always rebuild for now — cheap with our small grids and avoids subtle
-    // setData/axis-state bugs.
-    plot?.destroy();
-    const { clientWidth, clientHeight } = container;
-    plot = new uPlot(
-      buildOptions(clientWidth || 600, clientHeight || 300),
-      data as unknown as uPlot.AlignedData,
-      container,
-    );
+    const haveAnyTrace = !!(traces.spectrum ?? traces.fit ?? traces.baseline ?? traces.residual);
+    if (!ppm || !haveAnyTrace) {
+      // No real data — keep showing the placeholder axis frame.
+      // (We don't rebuild here on every ppmRange change while empty — it'd
+      // be wasted work and the placeholder ppm spans the full default range
+      // anyway.)
+      return;
+    }
+    // Real data — rebuild with the actual traces. We always rebuild rather
+    // than setData because uPlot's y-axis can get stuck in `u-off` state
+    // when transitioning from all-null traces.
+    buildPlot(dataArrays(ppm, traces) as unknown as uPlot.AlignedData);
   });
 </script>
 
@@ -158,9 +191,6 @@
     {/if}
   </div>
   <div bind:this={container} class="plot"></div>
-  {#if !ppm}
-    <div class="empty">No spectra loaded yet.</div>
-  {/if}
 </div>
 
 <style>
@@ -191,15 +221,6 @@
     width: 100%;
     overflow: hidden;
     position: relative;
-  }
-  .empty {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: #555;
-    pointer-events: none;
   }
   :global(.uplot .u-legend) {
     color: #bbb !important;
