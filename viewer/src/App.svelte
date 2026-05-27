@@ -5,8 +5,10 @@
   import {
     classify,
     group,
+    groupFilesByStudy,
     type ClassifiedStudy,
     type ClassifiedFile,
+    type StudyPackage,
   } from "./ingest/classify";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import { loadMap, type MetaboliteMap } from "./ingest/map";
@@ -25,7 +27,10 @@
   import VariantPicker, { type Variant } from "./ui/VariantPicker.svelte";
 
   let folderName = $state<string | null>(null);
-  let studyGroup = $state<ClassifiedStudy | null>(null);
+  let studies = $state<StudyPackage[]>([]);
+  let selectedStudyIndex = $state<number>(0);
+  const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
+  const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
   let anatomical = $state<AnatomicalVolume | null>(null);
   let selectedMapName = $state<string | null>(null);
   let activeMap = $state<MetaboliteMap | null>(null);
@@ -125,6 +130,15 @@
   const spectrumTrace = $derived(rotatedReal(spectrumRe, spectrumIm, displayMode, phaseRad));
   const fitTrace = $derived(rotatedReal(fitRe, fitIm, displayMode, phaseRad));
   const baselineTrace = $derived(rotatedReal(baselineRe, baselineIm, displayMode, phaseRad));
+  const residualTrace = $derived.by(() => {
+    if (!spectrumTrace || !fitTrace) return null;
+    const n = spectrumTrace.length;
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      out[i] = spectrumTrace[i] - fitTrace[i];
+    }
+    return out;
+  });
 
   /** Phase-invariant max magnitude across all complex traces — feeds the
    *  stable-axis range. Returns 0 when no traces are present. */
@@ -212,7 +226,8 @@
     if (files.length === 0) return;
 
     folderName = files[0].webkitRelativePath.split("/")[0] ?? "(root)";
-    studyGroup = null;
+    studies = [];
+    selectedStudyIndex = 0;
     anatomical = null;
     selectedMapName = null;
     activeMap = null;
@@ -235,39 +250,78 @@
 
     try {
       const classified = await classify(files);
-      const g = group(classified);
-      studyGroup = g;
-
-      const preferred = pickPreferredAnatomical(g);
-      if (!preferred) {
-        error = "No anatomical volume found in this folder.";
-        return;
+      const pkgs = groupFilesByStudy(classified);
+      if (pkgs.length === 0) {
+        throw new Error("No studies found in the selected folder.");
       }
-      const [name, fileList] = preferred;
-      anatomical = await loadAnatomical(fileList.map((cf) => cf.file), name);
-
-      // Load all spectroscopy series in parallel.
-      const entries = [...g.spectra.entries()];
-      const results = await Promise.all(
-        entries.map(([sname, files]) =>
-          loadSpectraCube(files[0].file, sname)
-            .then((cube): [string, SpectraCube] => [sname, cube])
-            .catch((e: unknown) => {
-              console.warn(`spectra load failed for ${sname}:`, e);
-              return null;
-            }),
-        ),
-      );
-      const loaded = new Map<string, SpectraCube>();
-      for (const r of results) if (r) loaded.set(r[0], r[1]);
-      spectraCubes = loaded;
-      activeVariant = pickPreferredVariantFromAvailable(availableVariants(loaded));
+      studies = pkgs;
+      selectedStudyIndex = 0;
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
-    } finally {
       loading = false;
     }
   }
+
+  // Load the active study's anatomical and spectra when selection changes.
+  $effect(() => {
+    if (!activeStudy || !studyGroup) {
+      anatomical = null;
+      spectraCubes = new Map();
+      return;
+    }
+
+    loading = true;
+    error = null;
+
+    // Reset study-specific display states
+    selectedMapName = null;
+    activeMap = null;
+    pickedVoxel = null;
+    lastPick = null;
+    ppm = null;
+    spectrumRe = null;
+    spectrumIm = null;
+    fitRe = null;
+    fitIm = null;
+    baselineRe = null;
+    baselineIm = null;
+    mapCache.clear();
+    voxelCache.clear();
+
+    (async () => {
+      try {
+        const preferred = pickPreferredAnatomical(studyGroup);
+        if (!preferred) {
+          error = "No anatomical volume found in this study.";
+          loading = false;
+          return;
+        }
+        const [name, fileList] = preferred;
+        anatomical = await loadAnatomical(fileList.map((cf) => cf.file), name);
+
+        // Load all spectroscopy series in parallel.
+        const entries = [...studyGroup.spectra.entries()];
+        const results = await Promise.all(
+          entries.map(([sname, files]) =>
+            loadSpectraCube(files.map((cf) => cf.file), sname)
+              .then((cube): [string, SpectraCube] => [sname, cube])
+              .catch((e: unknown) => {
+                console.warn(`spectra load failed for ${sname}:`, e);
+                return null;
+              }),
+          ),
+        );
+        const loaded = new Map<string, SpectraCube>();
+        for (const r of results) if (r) loaded.set(r[0], r[1]);
+        spectraCubes = loaded;
+        activeVariant = pickPreferredVariantFromAvailable(availableVariants(loaded));
+      } catch (e: unknown) {
+        error = e instanceof Error ? e.message : String(e);
+      } finally {
+        loading = false;
+      }
+    })();
+  });
 
   // Load the chosen map when the picker changes.
   $effect(() => {
@@ -413,10 +467,28 @@
     // zeros so this cut-off is generous.
     const threshold = maxAbs * 1e-3;
     let s = 0;
-    while (s < probe.length && Math.abs(probe[s]) <= threshold) s++;
-    if (s >= probe.length) return null;
+    while (s < probe.length - 2) {
+      if (
+        Math.abs(probe[s]) > threshold &&
+        Math.abs(probe[s + 1]) > threshold &&
+        Math.abs(probe[s + 2]) > threshold
+      ) {
+        break;
+      }
+      s++;
+    }
+    if (s >= probe.length - 2) return null;
     let e = probe.length - 1;
-    while (e > s && Math.abs(probe[e]) <= threshold) e--;
+    while (e > s + 2) {
+      if (
+        Math.abs(probe[e]) > threshold &&
+        Math.abs(probe[e - 1]) > threshold &&
+        Math.abs(probe[e - 2]) > threshold
+      ) {
+        break;
+      }
+      e--;
+    }
     // ppm axis is descending (ax[0] = high ppm, ax[last] = low ppm), so the
     // earlier index gives the higher ppm — return [hi, lo].
     const a = ax[s];
@@ -568,7 +640,19 @@
 
 <main>
   <header>
-    <h1>VoxelSpectrum Viewer</h1>
+    <div class="header-title-row">
+      <h1>VoxelSpectrum Viewer</h1>
+      {#if studies.length > 1}
+        <div class="study-select-container">
+          <label for="study-select">Active Study:</label>
+          <select id="study-select" bind:value={selectedStudyIndex}>
+            {#each studies as study, idx}
+              <option value={idx}>{study.name}</option>
+            {/each}
+          </select>
+        </div>
+      {/if}
+    </div>
     <p class="tagline">
       Drag an MRSI study folder to begin.
       Everything happens locally — no upload.
@@ -640,13 +724,17 @@
               class:active={displayMode === m}
               onclick={() => {
                 displayMode = m;
-                if (m === "real" || m === "imag") phaseRad = 0;
+                if (m === "real" || m === "imag") {
+                  phaseRad = 0;
+                } else if (m === "abs") {
+                  stableAxis = false;
+                }
               }}
               title={m === "abs" ? "Absolute value |·| (magnitude)" : m === "real" ? "Re{· · e^iθ}" : "Im{·} (= Re at θ + π/2)"}
             >{m.toUpperCase()}</button>
           {/each}
         </div>
-        <PhaseDial bind:angle={phaseRad} disabled={displayMode === "abs"} />
+        <PhaseDial bind:angle={phaseRad} disabled={displayMode === "abs"} oninteraction={() => (stableAxis = true)} />
         <button
           type="button"
           class="toggle-btn"
@@ -775,6 +863,7 @@
           spectrum: spectrumTrace ?? undefined,
           fit: fitTrace ?? undefined,
           baseline: baselineTrace ?? undefined,
+          residual: residualTrace ?? undefined,
         }}
         voxel={pickedVoxel}
         ppmRange={effectivePpmRange}
@@ -786,7 +875,7 @@
         {showZeroLine}
         {lineWidth}
         {fontSize}
-        {traceVis}
+        bind:traceVis={traceVis}
         {pngScale}
       />
     </div>
@@ -806,6 +895,44 @@
     padding: 1.5rem;
   }
   header h1 { margin: 0 0 0.25rem; }
+  .header-title-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+  .study-select-container {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #1a1a1a;
+    padding: 0.35rem 0.75rem;
+    border-radius: 6px;
+    border: 1px solid #333;
+  }
+  .study-select-container label {
+    font-size: 0.85rem;
+    color: #aaa;
+  }
+  .study-select-container select {
+    background: #222;
+    color: #eee;
+    border: 1px solid #444;
+    border-radius: 4px;
+    font: inherit;
+    padding: 0.25rem 0.5rem;
+    cursor: pointer;
+    outline: none;
+    max-width: 300px;
+    text-overflow: ellipsis;
+  }
+  .study-select-container select:hover {
+    border-color: #555;
+  }
+  .study-select-container select:focus {
+    border-color: #5a86c2;
+  }
   .tagline { color: #888; margin-top: 0; }
   .dropzone {
     border: 1px dashed #444;

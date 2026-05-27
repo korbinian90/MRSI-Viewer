@@ -50,6 +50,10 @@ export interface SpectraCube {
   file: File;
   /** Byte offset of the (5600,0020) value in the file. */
   dataOffset: number;
+  /** For multi-file series, the list of sorted slice files. */
+  files?: File[];
+  /** For multi-file series, the data offsets corresponding to each file in `files`. */
+  dataOffsets?: number[];
 }
 
 const SOP_MR_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2";
@@ -63,92 +67,392 @@ const SOP_MR_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2";
  * Memory cost: a few KB per cube (metadata + parsed per-frame items),
  * down from 1-3 GB previously.
  */
-export async function loadSpectraCube(file: File, name?: string): Promise<SpectraCube> {
-  // 16 MB is enough for any FIRE-pipeline header we've seen (even with 35
-  // per-frame items, headers are <100 KB). The buffer is released as soon
-  // as this function returns.
-  const HEAD_BYTES = Math.min(file.size, 16 * 1024 * 1024);
-  const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
+interface CsaElement {
+  name: string;
+  vr: string;
+  vm: number;
+  items: string[];
+}
 
-  // Parse stops AT (5600,0020) — we don't need the giant data block parsed,
-  // we just need everything before it (shape tags, per-frame geometry,
-  // SDI private XML for the Window* quartet).
-  let ds: DataSet;
+function parseCsaHeader(buf: Uint8Array): Map<string, CsaElement> {
+  const out = new Map<string, CsaElement>();
+  if (buf.length < 16) return out;
+
+  // Check magic "SV10\x04\x03\x02\x01"
+  if (
+    buf[0] !== 0x53 || buf[1] !== 0x56 || buf[2] !== 0x31 || buf[3] !== 0x30 ||
+    buf[4] !== 0x04 || buf[5] !== 0x03 || buf[6] !== 0x02 || buf[7] !== 0x01
+  ) {
+    return out;
+  }
+
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const numElements = view.getUint32(8, true);
+  
+  let pos = 16;
+  const decoder = new TextDecoder("ascii");
+
+  for (let i = 0; i < numElements; i++) {
+    if (pos + 84 > buf.length) break;
+
+    // element name (64 bytes)
+    let nameLen = 0;
+    while (nameLen < 64 && buf[pos + nameLen] !== 0) {
+      nameLen++;
+    }
+    const name = decoder.decode(buf.subarray(pos, pos + nameLen));
+    
+    // vm (4 bytes)
+    const vm = view.getUint32(pos + 64, true);
+    
+    // vr (4 bytes)
+    let vrLen = 0;
+    while (vrLen < 4 && buf[pos + 68 + vrLen] !== 0) {
+      vrLen++;
+    }
+    const vr = decoder.decode(buf.subarray(pos + 68, pos + 68 + vrLen));
+    
+    // syngo_type (4 bytes)
+    // num_items (4 bytes)
+    const numItems = view.getUint32(pos + 76, true);
+    
+    pos += 84;
+
+    const items: string[] = [];
+    for (let j = 0; j < numItems; j++) {
+      if (pos + 16 > buf.length) break;
+      
+      const itemLen = view.getUint32(pos, true);
+      pos += 16;
+
+      if (pos + itemLen > buf.length) break;
+
+      let valBytes = buf.subarray(pos, pos + itemLen);
+      let nullIdx = valBytes.indexOf(0);
+      if (nullIdx !== -1) {
+        valBytes = valBytes.subarray(0, nullIdx);
+      }
+      const val = decoder.decode(valBytes).trim();
+      items.push(val);
+
+      const padLen = Math.ceil(itemLen / 4) * 4;
+      pos += padLen;
+    }
+
+    out.set(name, { name, vr, vm, items });
+  }
+
+  return out;
+}
+
+function findCsaDataOffset(buf: Uint8Array): number {
+  const start = 4096;
+  const end = buf.length - 12;
+  for (let i = start; i < end; i++) {
+    if (
+      buf[i] === 0xe1 &&
+      buf[i + 1] === 0x7f &&
+      buf[i + 2] === 0x10 &&
+      buf[i + 3] === 0x10 &&
+      buf[i + 4] === 0x4f &&
+      buf[i + 5] === 0x42
+    ) {
+      return i + 12;
+    }
+  }
+  return -1;
+}
+
+export async function loadSpectraCube(filesOrFile: File | File[], name?: string): Promise<SpectraCube> {
+  const files = Array.isArray(filesOrFile) ? filesOrFile : [filesOrFile];
+  if (files.length === 0) {
+    throw new Error("loadSpectraCube: no files provided");
+  }
+
+  const firstFile = files[0];
+  const HEAD_BYTES = Math.min(firstFile.size, 16 * 1024 * 1024);
+  const head = new Uint8Array(await firstFile.slice(0, HEAD_BYTES).arrayBuffer());
+
+  // Quick parse to get SOP Class UID
+  let sopClass = "";
   try {
-    ds = dicomParser.parseDicom(head, { untilTag: "x56000020" });
-  } catch (e: unknown) {
-    // parseDicom can throw when it encounters data it can't fully parse,
-    // but typically still populates ds via the thrown object.
-    const maybe = (e as { dataSet?: DataSet }).dataSet;
-    if (!maybe) throw e;
-    ds = maybe;
+    const earlyDs = dicomParser.parseDicom(head, { untilTag: "x00080018" });
+    sopClass = earlyDs.string("x00080016") ?? "";
+  } catch (e: any) {
+    const maybe = e.dataSet;
+    if (maybe) {
+      sopClass = maybe.string("x00080016") ?? "";
+    }
   }
 
-  const sopClass = ds.string("x00080016") ?? "";
-  if (sopClass !== SOP_MR_SPECTROSCOPY) {
-    throw new Error(
-      `loadSpectraCube(${file.name}): SOP class ${sopClass} is not MRSpectroscopy`,
+  const isCsa = sopClass === "1.3.12.2.1107.5.9.1";
+
+  if (isCsa) {
+    let ds: DataSet;
+    try {
+      ds = dicomParser.parseDicom(head, { untilTag: "x7fe11010" });
+    } catch (e: unknown) {
+      const maybe = (e as { dataSet?: DataSet }).dataSet;
+      if (!maybe) throw e;
+      ds = maybe;
+    }
+
+    const csaEl = ds.elements["x00291110"];
+    if (!csaEl) {
+      throw new Error(`loadSpectraCube(${firstFile.name}): Siemens CSA Series Header tag (0029, 1110) not found`);
+    }
+
+    const csaBytes = head.subarray(csaEl.dataOffset, csaEl.dataOffset + csaEl.length);
+    const csa = parseCsaHeader(csaBytes);
+
+    const X = parseInt(csa.get("Columns")?.items[0] || csa.get("SpectroscopyAcquisitionPhaseColumns")?.items[0] || "64", 10);
+    const Y = parseInt(csa.get("Rows")?.items[0] || csa.get("SpectroscopyAcquisitionPhaseRows")?.items[0] || "64", 10);
+    const T = parseInt(csa.get("DataPointColumns")?.items[0] || csa.get("SpectroscopyAcquisitionDataColumns")?.items[0] || "1024", 10);
+    
+    let Z = files.length;
+    if (Z === 1) {
+      const numFramesStr = csa.get("NumberOfFrames")?.items[0];
+      Z = numFramesStr ? parseInt(numFramesStr, 10) : 1;
+    }
+
+    const dwelltime_ns = parseInt(csa.get("RealDwellTime")?.items[0] || "360000", 10);
+    const spectralWidthHz = 1e9 / dwelltime_ns;
+    const spectrometerFrequencyMhz = parseFloat(csa.get("ImagingFrequency")?.items[0] || "297.143617");
+    const referencePpm = 4.7;
+    const signalDomain = (csa.get("SignalDomainColumns")?.items[0] || "").trim().toUpperCase();
+    const isTimeDomain = signalDomain === "TIME";
+
+    let voxelToRasMm: Float64Array | null = null;
+    let rasMmToVoxel: Float64Array | null = null;
+    let sortedFiles: File[] | undefined;
+    let sortedOffsets: number[] | undefined;
+
+    // Parse all files to get slice positions & offsets
+    const parsedSlices = await Promise.all(
+      files.map(async (file) => {
+        const H = Math.min(file.size, 256 * 1024);
+        const buf = new Uint8Array(await file.slice(0, H).arrayBuffer());
+        let sliceDs: DataSet;
+        try {
+          sliceDs = dicomParser.parseDicom(buf, { untilTag: "x7fe11010" });
+        } catch (e: any) {
+          sliceDs = e.dataSet;
+        }
+        if (!sliceDs) {
+          throw new Error(`Failed to parse DICOM for slice file: ${file.name}`);
+        }
+
+        // Prefer standard DICOM tags (0020,0032) / (0020,0037) for geometry —
+        // CSA Image Header (0029,1120) may use a different format that our
+        // parseCsaHeader doesn't cover, but the standard tags are always present.
+        const parseDS = (s: string | undefined): number[] =>
+          s
+            ? s
+                .split("\\")
+                .map((v) => parseFloat(v.trim()))
+                .filter((v) => Number.isFinite(v))
+            : [];
+
+        let ipp = parseDS(sliceDs.string("x00200032"));
+        let iop = parseDS(sliceDs.string("x00200037"));
+
+        // Fall back to CSA Image Header (0029,1120) if standard tags missing.
+        if ((ipp.length < 3 || iop.length < 6) && sliceDs.elements["x00291120"]) {
+          const el = sliceDs.elements["x00291120"];
+          const sliceCsaBytes = buf.subarray(el.dataOffset, el.dataOffset + el.length);
+          const sliceCsa = parseCsaHeader(sliceCsaBytes);
+          if (ipp.length < 3) {
+            const v = sliceCsa.get("ImagePositionPatient")?.items ?? [];
+            ipp = v.slice(0, 3).map((x) => parseFloat(x)).filter((v) => Number.isFinite(v));
+          }
+          if (iop.length < 6) {
+            const v = sliceCsa.get("ImageOrientationPatient")?.items ?? [];
+            iop = v.slice(0, 6).map((x) => parseFloat(x)).filter((v) => Number.isFinite(v));
+          }
+        }
+
+        // Read PixelSpacing / SliceThickness from standard DICOM tags too.
+        const psStd = parseDS(sliceDs.string("x00280030"));
+        const stStd = parseDS(sliceDs.string("x00180050"));
+
+        // Also read per-slice CSA Series header for pixel spacing fallback.
+        const sliceCsaEl = sliceDs.elements["x00291110"];
+        const sliceCsa = sliceCsaEl
+          ? parseCsaHeader(buf.subarray(sliceCsaEl.dataOffset, sliceCsaEl.dataOffset + sliceCsaEl.length))
+          : new Map<string, CsaElement>();
+
+        const dataOffset = findCsaDataOffset(buf);
+        if (dataOffset < 0) {
+          throw new Error(`Could not find (7FE1, 1010) in slice file: ${file.name}`);
+        }
+
+        return { file, ipp, iop, psStd, stStd, dataOffset, csa: sliceCsa };
+      })
     );
+
+    if (parsedSlices.length > 1) {
+      const iop = parsedSlices[0].iop;
+      if (iop.length >= 6) {
+        const r = [iop[0], iop[1], iop[2]];
+        const c = [iop[3], iop[4], iop[5]];
+        const normal = [
+          r[1] * c[2] - r[2] * c[1],
+          r[2] * c[0] - r[0] * c[2],
+          r[0] * c[1] - r[1] * c[0],
+        ];
+        
+        parsedSlices.sort((a, b) => {
+          const projA = a.ipp[0] * normal[0] + a.ipp[1] * normal[1] + a.ipp[2] * normal[2];
+          const projB = b.ipp[0] * normal[0] + b.ipp[1] * normal[1] + b.ipp[2] * normal[2];
+          return projA - projB;
+        });
+      }
+    }
+
+    sortedFiles = parsedSlices.map((s) => s.file);
+    sortedOffsets = parsedSlices.map((s) => s.dataOffset);
+
+    const slice0 = parsedSlices[0];
+    const sliceLast = parsedSlices[parsedSlices.length - 1];
+    
+    const iop = slice0.iop;
+    const ipp0 = slice0.ipp;
+    const ippLast = sliceLast.ipp;
+    
+    const psStr = slice0.csa.get("PixelSpacing")?.items || [];
+    const psCsa = psStr.slice(0, 2).map((v) => parseFloat(v)).filter((v) => Number.isFinite(v));
+    const ps = psCsa.length >= 2 ? psCsa : slice0.psStd;
+
+    const stStr = slice0.csa.get("SliceThickness")?.items || [];
+    const stCsa = stStr[0] ? parseFloat(stStr[0]) : NaN;
+    const st = Number.isFinite(stCsa) ? stCsa : (slice0.stStd[0] ?? NaN);
+
+    if (iop.length >= 6 && ipp0.length >= 3 && ps.length >= 2 && !isNaN(st)) {
+      let zStep: [number, number, number];
+      if (parsedSlices.length > 1) {
+        zStep = [
+          (ippLast[0] - ipp0[0]) / (Z - 1),
+          (ippLast[1] - ipp0[1]) / (Z - 1),
+          (ippLast[2] - ipp0[2]) / (Z - 1),
+        ];
+      } else {
+        zStep = crossProductStep(iop, st);
+      }
+
+      const xStep = [iop[0] * ps[1], iop[1] * ps[1], iop[2] * ps[1]];
+      const yStep = [iop[3] * ps[0], iop[4] * ps[0], iop[5] * ps[0]];
+
+      const lps = new Float64Array([
+        xStep[0], yStep[0], zStep[0], ipp0[0],
+        xStep[1], yStep[1], zStep[1], ipp0[1],
+        xStep[2], yStep[2], zStep[2], ipp0[2],
+        0, 0, 0, 1,
+      ]);
+
+      const fwd = new Float64Array(lps);
+      for (let j = 0; j < 4; j++) {
+        fwd[0 * 4 + j] = -lps[0 * 4 + j];
+        fwd[1 * 4 + j] = -lps[1 * 4 + j];
+      }
+      const inv = invertAffine4(fwd);
+      if (inv) {
+        voxelToRasMm = fwd;
+        rasMmToVoxel = inv;
+      }
+    }
+
+    const grid = {
+      signal_length: T,
+      dwelltime_ns,
+      interval_a: 0,
+      interval_b: T,
+    };
+
+    return {
+      name: name ?? deriveName(ds, firstFile.name),
+      shape: [X, Y, Z, T],
+      grid,
+      spectrometerFrequencyMhz,
+      referencePpm,
+      spectralWidthHz,
+      isTimeDomain,
+      voxelToRasMm,
+      rasMmToVoxel,
+      file: sortedFiles[0],
+      dataOffset: sortedOffsets[0],
+      files: files.length > 1 ? sortedFiles : undefined,
+      dataOffsets: files.length > 1 ? sortedOffsets : undefined,
+    };
+  } else {
+    // ---------------- Standard XA Enhanced MR Spectroscopy path ----------------
+    let ds: DataSet;
+    try {
+      ds = dicomParser.parseDicom(head, { untilTag: "x56000020" });
+    } catch (e: unknown) {
+      const maybe = (e as { dataSet?: DataSet }).dataSet;
+      if (!maybe) throw e;
+      ds = maybe;
+    }
+
+    const sopClass = ds.string("x00080016") ?? "";
+    if (sopClass !== SOP_MR_SPECTROSCOPY) {
+      throw new Error(
+        `loadSpectraCube(${firstFile.name}): SOP class ${sopClass} is not MRSpectroscopy`,
+      );
+    }
+
+    const X = ds.uint16("x00280011");
+    const Y = ds.uint16("x00280010");
+    const Zstr = ds.string("x00280008");
+    const T = ds.uint32("x00289002");
+    if (X == null || Y == null || Zstr == null || T == null) {
+      throw new Error(`loadSpectraCube(${firstFile.name}): missing shape tags`);
+    }
+    const Z = parseInt(Zstr, 10);
+
+    const spectralWidthHz = ds.double("x00189052") ?? NaN;
+    const spectrometerFrequencyMhz = ds.double("x00189098") ?? NaN;
+    const referencePpm = ds.double("x00189053") ?? 4.7;
+    const signalDomain = (ds.string("x00289003") ?? "").trim().toUpperCase();
+    const isTimeDomain = signalDomain === "TIME";
+
+    const dataOffset = findSpectroscopyDataOffset(head);
+    if (dataOffset < 0) {
+      throw new Error(
+        `loadSpectraCube(${firstFile.name}): could not locate (5600,0020) within first ${HEAD_BYTES} bytes`,
+      );
+    }
+    const expectedBytes = X * Y * Z * T * 8;
+    if (dataOffset + expectedBytes > firstFile.size) {
+      throw new Error(
+        `loadSpectraCube(${firstFile.name}): SpectroscopyData would overflow file ` +
+          `(${dataOffset} + ${expectedBytes} > ${firstFile.size})`,
+      );
+    }
+
+    const grid = readWindowMeta(ds) ?? {
+      signal_length: T,
+      dwelltime_ns: Math.round(1e9 / spectralWidthHz),
+      interval_a: 0,
+      interval_b: T,
+    };
+
+    const aff = readVoxelToRasAffine(ds, Z);
+
+    return {
+      name: name ?? deriveName(ds, firstFile.name),
+      shape: [X, Y, Z, T],
+      grid,
+      spectrometerFrequencyMhz,
+      referencePpm,
+      spectralWidthHz,
+      isTimeDomain,
+      voxelToRasMm: aff?.fwd ?? null,
+      rasMmToVoxel: aff?.inv ?? null,
+      file: firstFile,
+      dataOffset,
+    };
   }
-
-  const X = ds.uint16("x00280011");
-  const Y = ds.uint16("x00280010");
-  const Zstr = ds.string("x00280008");
-  const T = ds.uint32("x00289002");
-  if (X == null || Y == null || Zstr == null || T == null) {
-    throw new Error(`loadSpectraCube(${file.name}): missing shape tags`);
-  }
-  const Z = parseInt(Zstr, 10);
-
-  const spectralWidthHz = ds.double("x00189052") ?? NaN;
-  const spectrometerFrequencyMhz = ds.double("x00189098") ?? NaN;
-  const referencePpm = ds.double("x00189053") ?? 4.7;
-  const signalDomain = (ds.string("x00289003") ?? "").trim().toUpperCase();
-  const isTimeDomain = signalDomain === "TIME";
-
-  // ---- Locate (5600,0020) SpectroscopyData -------------------------------
-  // dicom-parser doesn't fully populate the element when untilTag stops at
-  // it, so we scan for the tag bytes in the header buffer.
-  //   group 0x5600 LE = 00 56,  element 0x0020 LE = 20 00,  VR "OF" = 4F 46
-  // The data starts 12 bytes after the start of the tag (tag 4 + VR 2 +
-  // reserved 2 + length 4).
-  const dataOffset = findSpectroscopyDataOffset(head);
-  if (dataOffset < 0) {
-    throw new Error(
-      `loadSpectraCube(${file.name}): could not locate (5600,0020) within first ${HEAD_BYTES} bytes`,
-    );
-  }
-  const expectedBytes = X * Y * Z * T * 8;
-  if (dataOffset + expectedBytes > file.size) {
-    throw new Error(
-      `loadSpectraCube(${file.name}): SpectroscopyData would overflow file ` +
-        `(${dataOffset} + ${expectedBytes} > ${file.size})`,
-    );
-  }
-
-  // ---- Window* metadata (FIRE-injected per-frame XML, best-effort) -------
-  const grid = readWindowMeta(ds) ?? {
-    signal_length: T,
-    dwelltime_ns: Math.round(1e9 / spectralWidthHz),
-    interval_a: 0,
-    interval_b: T,
-  };
-
-  const aff = readVoxelToRasAffine(ds, Z);
-
-  return {
-    name: name ?? deriveName(ds, file.name),
-    shape: [X, Y, Z, T],
-    grid,
-    spectrometerFrequencyMhz,
-    referencePpm,
-    spectralWidthHz,
-    isTimeDomain,
-    voxelToRasMm: aff?.fwd ?? null,
-    rasMmToVoxel: aff?.inv ?? null,
-    file,
-    dataOffset,
-  };
 }
 
 /** Flat-byte-offset (within SpectroscopyData) for voxel (x, y, z, 0). */
@@ -190,9 +494,14 @@ export async function voxelSpectrum(
   if (x < 0 || x >= X || y < 0 || y >= Y || z < 0 || z >= Z) {
     throw new RangeError(`voxelSpectrum: (${x},${y},${z}) outside ${X}×${Y}×${Z}`);
   }
-  const start = cube.dataOffset + voxelByteOffset(cube.shape, x, y, z);
+  let fileToRead = cube.file;
+  let start = cube.dataOffset + voxelByteOffset(cube.shape, x, y, z);
+  if (cube.files && cube.dataOffsets) {
+    fileToRead = cube.files[z];
+    start = cube.dataOffsets[z] + (y * X + x) * T * 8;
+  }
   const end = start + T * 8;
-  const ab = await cube.file.slice(start, end).arrayBuffer();
+  const ab = await fileToRead.slice(start, end).arrayBuffer();
   const dv = new DataView(ab);
   const re = new Float32Array(T);
   const im = new Float32Array(T);
