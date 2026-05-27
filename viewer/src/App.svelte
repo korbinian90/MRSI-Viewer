@@ -816,24 +816,7 @@
         <input type="range" min="8" max="20" step="1" bind:value={fontSize} />
         <span class="value">{fontSize}</span>
       </label>
-      <span class="trace-vis">
-        Show:
-        {#each [
-          { key: "spectrum", label: "spec" },
-          { key: "fit", label: "fit" },
-          { key: "baseline", label: "base" },
-          { key: "residual", label: "resid" },
-        ] as t (t.key)}
-          <label>
-            <input
-              type="checkbox"
-              checked={traceVis[t.key as keyof typeof traceVis]}
-              onchange={(e) => (traceVis = { ...traceVis, [t.key]: (e.currentTarget as HTMLInputElement).checked })}
-            />
-            {t.label}
-          </label>
-        {/each}
-      </span>
+
       <label class="dpi-input">
         PNG ×
         <select bind:value={pngScale}>
@@ -1059,16 +1042,7 @@
     min-width: 1.8rem;
     text-align: right;
   }
-  .figure-row .trace-vis {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.6rem;
-  }
-  .figure-row .trace-vis label {
-    gap: 0.2rem;
-    color: #ccc;
-  }
-  .figure-row .trace-vis input[type="checkbox"] { accent-color: #5a86c2; }
+
   .figure-row select {
     background: #222;
     color: #eee;
