@@ -52,6 +52,8 @@
    *  (the default — closer to the underlying-voxel ground truth), it uses
    *  nearest-neighbour, which is usually what you want for low-res MRSI grids. */
   let smooth = $state(false);
+  /** Toggles the NiiVue keyboard/mouse shortcuts overlay on the brain view. */
+  let showShortcuts = $state(false);
   /** The picked voxel expressed in the SPECTRAL grid (cube indices), which is
    *  what the spectrum panel labels — not the displayed anatomical's grid. */
   let cubeVoxel = $state<{ x: number; y: number; z: number } | null>(null);
@@ -139,10 +141,11 @@
       for (let i = 0; i < n; i++) out[i] = Math.hypot(re[i], im[i]);
       return out;
     }
-    // "imag" is "real" rotated by an extra +π/2.
-    const t = mode === "imag" ? theta + Math.PI / 2 : theta;
-    const c = Math.cos(t);
-    const s = Math.sin(t);
+    // Both "real" and "imag" show the real projection Re{·e^(iθ)}; the only
+    // difference is the phase the buttons preset (0° vs 90°), so the phase dial
+    // stays the single source of truth for the rotation angle.
+    const c = Math.cos(theta);
+    const s = Math.sin(theta);
     for (let i = 0; i < n; i++) out[i] = re[i] * c - im[i] * s;
     return out;
   }
@@ -821,6 +824,14 @@
           onclick={() => (smooth = !smooth)}
           title="Trilinear interpolation in NiiVue (off = crisp per-voxel blocks)"
         >SMOOTH</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={showShortcuts}
+          aria-pressed={showShortcuts}
+          onclick={() => (showShortcuts = !showShortcuts)}
+          title="Show / hide the NiiVue mouse + keyboard shortcuts"
+        >KEYS</button>
         <MapPicker
           names={pickerNames}
           displayNames={pickerLabels}
@@ -849,8 +860,10 @@
               class:active={displayMode === m}
               onclick={() => {
                 displayMode = m;
-                if (m === "real" || m === "imag") {
+                if (m === "real") {
                   phaseRad = 0;
+                } else if (m === "imag") {
+                  phaseRad = Math.PI / 2;
                 } else if (m === "abs") {
                   stableAxis = false;
                 }
@@ -965,6 +978,27 @@
         onVoxelPick={handleVoxelPick}
         onColormaps={(names) => (availableColormaps = [...names].sort())}
       />
+      {#if showShortcuts}
+        <div class="shortcuts" role="note">
+          <div class="sc-head">
+            <span>Shortcuts</span>
+            <button type="button" class="sc-close" onclick={() => (showShortcuts = false)} aria-label="Close shortcuts">×</button>
+          </div>
+          <table>
+            <tbody>
+              <tr><th colspan="2">Mouse</th></tr>
+              <tr><td>Scroll wheel</td><td>move through slices</td></tr>
+              <tr><td>Left-click</td><td>set voxel (updates spectrum)</td></tr>
+              <tr><td>Left-drag</td><td>move the crosshair</td></tr>
+              <tr><td>Right-drag</td><td>brightness / contrast</td></tr>
+              <tr><th colspan="2">Keyboard (hover the image first)</th></tr>
+              <tr><td><kbd>H</kbd> / <kbd>L</kbd></td><td>crosshair left / right</td></tr>
+              <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>crosshair down / up</td></tr>
+              <tr><td><kbd>Ctrl</kbd>+<kbd>U</kbd> / <kbd>Ctrl</kbd>+<kbd>D</kbd></td><td>slice up / down</td></tr>
+            </tbody>
+          </table>
+        </div>
+      {/if}
     </div>
     <div class="panel">
       <Spectrum
@@ -1222,5 +1256,60 @@
     /* fixed height so uPlot's auto-resize can't push the page to 16000px */
     height: 520px;
     overflow: hidden;
+    position: relative;
+  }
+
+  .shortcuts {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    z-index: 5;
+    background: rgba(20, 20, 24, 0.92);
+    border: 1px solid #3a3a44;
+    border-radius: 6px;
+    padding: 0.5rem 0.6rem;
+    font-size: 0.74rem;
+    color: #cfcfd6;
+    max-width: 17rem;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  }
+  .shortcuts .sc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    font-size: 0.72rem;
+    color: #fff;
+    margin-bottom: 0.35rem;
+  }
+  .shortcuts .sc-close {
+    background: none;
+    border: none;
+    color: #aaa;
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 0.2rem;
+  }
+  .shortcuts .sc-close:hover { color: #fff; }
+  .shortcuts table { border-collapse: collapse; width: 100%; }
+  .shortcuts th {
+    text-align: left;
+    color: #8ab4f8;
+    font-size: 0.68rem;
+    padding: 0.3rem 0 0.1rem;
+    font-weight: 600;
+  }
+  .shortcuts td { padding: 0.08rem 0.5rem 0.08rem 0; vertical-align: top; }
+  .shortcuts td:first-child { white-space: nowrap; color: #fff; }
+  .shortcuts kbd {
+    background: #2a2a32;
+    border: 1px solid #44444f;
+    border-radius: 3px;
+    padding: 0 0.3rem;
+    font-family: inherit;
+    font-size: 0.7rem;
   }
 </style>
