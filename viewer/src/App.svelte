@@ -35,14 +35,25 @@
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
   let anatomical = $state<AnatomicalVolume | null>(null);
+  /** Which anatomical series is shown as the NiiVue base image. The pick->cube
+   *  mapping always goes through the PatrefImage grid, so the base image is a
+   *  free choice (PatrefImage, PrescanImage variants, an MPRAGE, …). */
+  let selectedAnatomicalName = $state<string | null>(null);
   let selectedMapName = $state<string | null>(null);
   let activeMap = $state<MetaboliteMap | null>(null);
   let overlayOpacity = $state(0.5);
+  /** NiiVue colormap for the metabolite-map overlay. Empty string = auto
+   *  (suggested per map variant). */
+  let mapColormap = $state<string>("");
+  /** Available NiiVue colormaps for the overlay dropdown. */
+  const COLORMAPS = ["warm", "hot", "gray", "cool", "winter", "viridis", "plasma", "inferno", "magma", "jet", "turbo", "redyell"];
   /** When true, NiiVue uses trilinear interpolation (smooth). When false
    *  (the default — closer to the underlying-voxel ground truth), it uses
    *  nearest-neighbour, which is usually what you want for low-res MRSI grids. */
   let smooth = $state(false);
-  let pickedVoxel = $state<{ x: number; y: number; z: number } | null>(null);
+  /** The picked voxel expressed in the SPECTRAL grid (cube indices), which is
+   *  what the spectrum panel labels — not the displayed anatomical's grid. */
+  let cubeVoxel = $state<{ x: number; y: number; z: number } | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
 
@@ -237,9 +248,10 @@
     studies = [];
     selectedStudyIndex = 0;
     anatomical = null;
+    selectedAnatomicalName = null;
     selectedMapName = null;
     activeMap = null;
-    pickedVoxel = null;
+    cubeVoxel = null;
     lastPick = null;
     ppm = null;
     spectrumRe = null;
@@ -284,7 +296,6 @@
     // Reset study-specific display states
     selectedMapName = null;
     activeMap = null;
-    pickedVoxel = null;
     lastPick = null;
     ppm = null;
     spectrumRe = null;
@@ -293,6 +304,7 @@
     fitIm = null;
     baselineRe = null;
     baselineIm = null;
+    cubeVoxel = null;
     gridGeom = null;
     mapCache.clear();
     voxelCache.clear();
@@ -305,8 +317,9 @@
           loading = false;
           return;
         }
-        const [name, fileList] = preferred;
-        anatomical = await loadAnatomical(fileList.map((cf) => cf.file), name);
+        // Pick the default base image; the separate effect below loads it (and
+        // reloads when the user changes the base-image dropdown).
+        selectedAnatomicalName = preferred[0];
 
         // Load all spectroscopy series in parallel.
         const entries = [...studyGroup.spectra.entries()];
@@ -339,6 +352,32 @@
     })();
   });
 
+  // Load the selected base anatomical (and reload when the dropdown changes).
+  // The pick->cube mapping is unaffected: it always uses the PatrefImage grid.
+  $effect(() => {
+    const name = selectedAnatomicalName;
+    if (!studyGroup || !name) {
+      anatomical = null;
+      return;
+    }
+    const files = studyGroup.anatomicals.get(name);
+    if (!files) {
+      anatomical = null;
+      return;
+    }
+    let cancelled = false;
+    loadAnatomical(files.map((cf) => cf.file), name)
+      .then((a) => {
+        if (!cancelled) anatomical = a;
+      })
+      .catch((e: unknown) => {
+        error = `Failed to load anatomical ${name}: ${e instanceof Error ? e.message : String(e)}`;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
   // Load the chosen map when the picker changes.
   $effect(() => {
     if (!studyGroup || !selectedMapName) {
@@ -369,7 +408,6 @@
 
   function handleVoxelPick(picked: PickedVoxel) {
     lastPick = picked;
-    pickedVoxel = { x: picked.voxel[0], y: picked.voxel[1], z: picked.voxel[2] };
     updateSpectrumPanel(picked);
   }
 
@@ -447,9 +485,11 @@
       fitIm = null;
       baselineRe = null;
       baselineIm = null;
+      cubeVoxel = null;
       return;
     }
     const [sx, sy, sz] = cubeIdx;
+    cubeVoxel = { x: sx, y: sy, z: sz };
 
     try {
       const [spec, fit, base] = await Promise.all([
@@ -572,6 +612,21 @@
       }
     }
     return null;
+  }
+
+  /** Short label for an anatomical series in the base-image dropdown: drop the
+   *  sequence-name prefix, keeping the recognisable suffix (PrescanImage_hom,
+   *  PatrefImage, musical, MPRAGE, …). Falls back to the full key. */
+  function anatLabel(name: string): string {
+    const known = [
+      "PrescanImage_hom", "PrescanImage_bet", "PrescanImage",
+      "PatrefImage", "musical", "MPRAGE", "mprage", "prescan",
+    ];
+    for (const kw of known) {
+      const i = name.indexOf(kw);
+      if (i >= 0) return name.slice(i);
+    }
+    return name;
   }
 
   /** Longest run of consecutive underscore-separated tokens that occurs (in
@@ -749,6 +804,14 @@
 
     <div class="controls">
       <div class="brain-controls">
+        <label class="base-picker">
+          Base
+          <select bind:value={selectedAnatomicalName}>
+            {#each [...studyGroup.anatomicals.keys()] as name}
+              <option value={name}>{anatLabel(name)}</option>
+            {/each}
+          </select>
+        </label>
         <button
           type="button"
           class="toggle-btn"
@@ -763,6 +826,15 @@
           bind:selected={selectedMapName}
           bind:opacity={overlayOpacity}
         />
+        <label class="cmap-picker">
+          Colormap
+          <select bind:value={mapColormap} disabled={selectedMapName === null}>
+            <option value="">(auto)</option>
+            {#each COLORMAPS as cm}
+              <option value={cm}>{cm}</option>
+            {/each}
+          </select>
+        </label>
       </div>
 
       <div class="spectrum-controls">
@@ -828,9 +900,8 @@
           title="Horizontal line at y = 0 — useful when stable-axis is on."
         >ZERO</button>
       </div>
-    </div>
 
-    <div class="figure-row">
+      <div class="figure-row">
       <label class="title-input">
         Title
         <input
@@ -878,6 +949,7 @@
           <option value={4}>4</option>
         </select>
       </label>
+      </div>
     </div>
   {/if}
 
@@ -887,6 +959,7 @@
         volume={anatomical}
         overlay={activeMap}
         {overlayOpacity}
+        colormap={mapColormap}
         {smooth}
         onVoxelPick={handleVoxelPick}
       />
@@ -900,7 +973,7 @@
           baseline: baselineTrace ?? undefined,
           residual: residualTrace ?? undefined,
         }}
-        voxel={pickedVoxel}
+        voxel={cubeVoxel}
         ppmRange={effectivePpmRange}
         yRange={stableYRange}
         theme={lightTheme ? "light" : "dark"}
@@ -1014,6 +1087,29 @@
     margin: 0;
     background: transparent;
     padding: 0;
+  }
+  .base-picker,
+  .cmap-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: #aaa;
+    font-size: 0.85rem;
+  }
+  .base-picker select,
+  .cmap-picker select {
+    background: #222;
+    color: #eee;
+    border: 1px solid #333;
+    border-radius: 4px;
+    padding: 0.25rem 0.5rem;
+    font: inherit;
+    max-width: 12rem;
+    cursor: pointer;
+  }
+  .cmap-picker select:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   /* Unified pill-button styling — matches VariantPicker's segmented look. */

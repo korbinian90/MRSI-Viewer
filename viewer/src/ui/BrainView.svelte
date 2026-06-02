@@ -27,6 +27,9 @@
     volume = null,
     overlay = null,
     overlayOpacity = 0.5,
+    /** NiiVue colormap for the overlay. Empty string = auto (per-variant
+     *  suggestion). */
+    colormap = "",
     /** When true, NiiVue interpolates trilinearly (smooth). When false (our
      *  default for MRSI grids), it uses nearest-neighbour — crisp per-voxel
      *  blocks that match the underlying spectroscopy grid 1:1. */
@@ -36,9 +39,15 @@
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
     overlayOpacity: number;
+    colormap?: string;
     smooth?: boolean;
     onVoxelPick?: (v: PickedVoxel) => void;
   } = $props();
+
+  /** Resolve the overlay colormap: explicit choice wins, else per-variant. */
+  function overlayColormap(): string {
+    return colormap || (overlay ? suggestColormap(overlay.variant) : "warm");
+  }
 
   let canvas: HTMLCanvasElement;
   let nv: InstanceType<typeof NiiVueGPU> | null = null;
@@ -98,7 +107,7 @@
           // sequence-prefixed array name — that's what surfaces in NiiVue
           // tooltips / colorbars.
           name: overlay.label,
-          colormap: suggestColormap(overlay.variant),
+          colormap: overlayColormap(),
           opacity: overlayOpacity,
         });
       }
@@ -123,6 +132,16 @@
       nv.volumeIsNearestInterpolation = !smooth;
       nv.drawScene?.();
     }
+  });
+
+  // Update the overlay colormap in place when the selection (or overlay)
+  // changes, without reloading the volumes.
+  $effect(() => {
+    const cm = overlayColormap(); // tracks `colormap` and `overlay`
+    if (!nv || !ready || nv.volumes.length < 2) return;
+    nv.setVolume(1, { colormap: cm }).catch(
+      (err: unknown) => console.error("setVolume(colormap) failed:", err),
+    );
   });
 </script>
 

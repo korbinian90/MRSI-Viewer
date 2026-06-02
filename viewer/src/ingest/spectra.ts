@@ -36,6 +36,14 @@ export interface SpectraCube {
   /** True if the DICOM declared `SignalDomainColumns = "TIME"` (FID). */
   isTimeDomain: boolean;
   /**
+   * Sign of the imaginary part when unpacking the complex FID. The XA Enhanced
+   * export uses the spec2nii conjugate convention (`complex = real - 1j*imag`);
+   * the classic Siemens CSA (VE) export uses the opposite sign, which mirrors
+   * the spectrum about the carrier if applied wrongly. `-1` = conjugate (XA),
+   * `+1` = as-stored (CSA/VE).
+   */
+  imagSign: 1 | -1;
+  /**
    * 4x4 row-major affine: voxel index (X, Y, Z, 1) -> world mm (RAS, 1).
    * Null if the DICOM didn't carry usable geometry.
    */
@@ -376,6 +384,8 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
       referencePpm,
       spectralWidthHz,
       isTimeDomain,
+      // Classic Siemens CSA (VE) stores the FID without the XA conjugate.
+      imagSign: 1,
       voxelToRasMm,
       rasMmToVoxel,
       file: sortedFiles[0],
@@ -447,6 +457,8 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
       referencePpm,
       spectralWidthHz,
       isTimeDomain,
+      // XA spec2nii convention: complex = real - 1j*imag.
+      imagSign: -1,
       voxelToRasMm: aff?.fwd ?? null,
       rasMmToVoxel: aff?.inv ?? null,
       file: firstFile,
@@ -505,13 +517,20 @@ export async function voxelSpectrum(
   const dv = new DataView(ab);
   const re = new Float32Array(T);
   const im = new Float32Array(T);
+  const s = cube.imagSign;
   for (let i = 0; i < T; i++) {
-    re[i] =  dv.getFloat32(i * 8,     true);
-    // XA spec2nii convention: complex = real - 1j*imag (sign-flip imag).
-    im[i] = -dv.getFloat32(i * 8 + 4, true);
+    re[i] = dv.getFloat32(i * 8, true);
+    // Conjugate convention is format-specific (see SpectraCube.imagSign):
+    // XA = -1 (complex = real - 1j*imag), classic CSA/VE = +1.
+    im[i] = s * dv.getFloat32(i * 8 + 4, true);
   }
   if (cube.isTimeDomain) {
     fft1dInPlace(re, im);
+    // Centre DC (the carrier) so the spectrum runs from -sw/2 to +sw/2 and the
+    // ppm axis built by ppmAxis() is monotonic. Without this, the negative-
+    // frequency half (bins > T/2) would be labelled as large negative ppm.
+    fftshiftInPlace(re);
+    fftshiftInPlace(im);
   }
   return { real: re, imag: im };
 }
@@ -558,14 +577,27 @@ function fft1dInPlace(re: Float32Array, im: Float32Array): void {
   }
 }
 
+/** In-place fftshift (swap halves) for an even-length real array. Moves the
+ *  DC bin from index 0 to index T/2, so the spectrum runs -sw/2 .. +sw/2. */
+function fftshiftInPlace(a: Float32Array): void {
+  const n = a.length;
+  const h = n >> 1;
+  for (let i = 0; i < h; i++) {
+    const t = a[i];
+    a[i] = a[i + h];
+    a[i + h] = t;
+  }
+}
 
 /**
- * Build the ppm axis for the *full* FFT output (length T = DataPointColumns).
+ * Build the ppm axis for the fftshift-ed FFT output (length T).
  *
- * In unshifted-FFT coordinates with the XA conj convention used at parse
- * time, frequency bin k corresponds to a chemical shift of
- *   ppm[k] = ref - k * (sw / T) / f0
- * (positive k -> lower ppm; k=0 is DC = water carrier ≈ 4.7 ppm).
+ * After {@link voxelSpectrum} centres DC at index T/2, bin k sits at frequency
+ * `(k - T/2) * sw/T`, so the chemical shift is
+ *   ppm[k] = ref - (k - T/2) * (sw / T) / f0
+ * with the carrier (DC) at index T/2 mapping to `ref` (≈ 4.7 ppm, water).
+ * Positive frequencies (k > T/2) map below ref, negative ones above, giving a
+ * monotonic descending axis suitable for the inverted MRS plot.
  */
 export function ppmAxis(cube: SpectraCube): Float32Array {
   const [, , , T] = cube.shape;
@@ -573,8 +605,9 @@ export function ppmAxis(cube: SpectraCube): Float32Array {
   const f0 = cube.spectrometerFrequencyMhz;
   const ref = cube.referencePpm;
   const step = sw / (T * f0);
+  const half = T >> 1;
   const out = new Float32Array(T);
-  for (let k = 0; k < T; k++) out[k] = ref - k * step;
+  for (let k = 0; k < T; k++) out[k] = ref - (k - half) * step;
   return out;
 }
 
