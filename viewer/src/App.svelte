@@ -45,8 +45,9 @@
   /** NiiVue colormap for the metabolite-map overlay. Empty string = auto
    *  (suggested per map variant). */
   let mapColormap = $state<string>("");
-  /** Available NiiVue colormaps for the overlay dropdown. */
-  const COLORMAPS = ["warm", "hot", "gray", "cool", "winter", "viridis", "plasma", "inferno", "magma", "jet", "turbo", "redyell"];
+  /** Every colormap NiiVue defines, reported by BrainView once initialised
+   *  (sorted for the dropdown). Empty until the canvas mounts. */
+  let availableColormaps = $state<string[]>([]);
   /** When true, NiiVue uses trilinear interpolation (smooth). When false
    *  (the default — closer to the underlying-voxel ground truth), it uses
    *  nearest-neighbour, which is usually what you want for low-res MRSI grids. */
@@ -830,7 +831,7 @@
           Colormap
           <select bind:value={mapColormap} disabled={selectedMapName === null}>
             <option value="">(auto)</option>
-            {#each COLORMAPS as cm}
+            {#each availableColormaps as cm}
               <option value={cm}>{cm}</option>
             {/each}
           </select>
@@ -962,6 +963,7 @@
         colormap={mapColormap}
         {smooth}
         onVoxelPick={handleVoxelPick}
+        onColormaps={(names) => (availableColormaps = [...names].sort())}
       />
     </div>
     <div class="panel">
