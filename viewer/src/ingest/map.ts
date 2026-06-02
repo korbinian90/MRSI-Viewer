@@ -11,7 +11,7 @@
 //   *_L2    -> L2 lipid suppression
 //   (no suffix) -> raw amplitude
 
-import { runDcm2niix } from "@niivue/nv-ext-dcm2niix";
+import { runDcm2niix } from "./dcm2niix_custom";
 
 export type MapVariant = "raw" | "walinet" | "L2" | "crlb" | "tCr";
 

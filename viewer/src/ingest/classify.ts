@@ -29,11 +29,16 @@ export interface ClassifiedFile {
   sopClassUid?: string;
   /** Only populated for DICOMs when we needed to read the header. */
   seriesDescription?: string;
+  studyInstanceUid?: string;
+  seriesInstanceUid?: string;
+  patientName?: string;
 }
 
 // SOP Class UIDs we care about — DICOM Part 4 + Siemens.
 const SOP_ENHANCED_MR_IMAGE = "1.2.840.10008.5.1.4.1.1.4.1";
 const SOP_MR_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2";
+const SOP_MR_IMAGE = "1.2.840.10008.5.1.4.1.1.4";
+const SOP_SIEMENS_CSA_NON_IMAGE = "1.3.12.2.1107.5.9.1";
 
 // Filename patterns. Carbon exports look like:
 //   EnhancedMRImage_<protocol>_<ArrayName>_<NNNNN>.dcm
@@ -62,10 +67,9 @@ const ANATOMICAL_NAME_TOKENS = [
 ];
 
 const IGNORED_EXTENSIONS = new Set([
-  ".ima",
-  ".IceHead",
+  ".icehead",
   ".evp",
-  ".IRIS",
+  ".iris",
   ".dat",
 ]);
 
@@ -74,7 +78,7 @@ export async function classify(files: File[]): Promise<ClassifiedFile[]> {
 }
 
 async function classifyOne(file: File): Promise<ClassifiedFile> {
-  const ext = extension(file.name);
+  const ext = extension(file.name).toLowerCase();
   if (IGNORED_EXTENSIONS.has(ext)) {
     return { file, category: "ignored" };
   }
@@ -163,36 +167,78 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile> {
 
   let sopClassUid = "";
   let seriesDescription = "";
+  let patientName = "";
+  let studyInstanceUid = "";
+  let seriesInstanceUid = "";
   try {
-    const ds = dicomParser.parseDicom(header, { untilTag: "x0020000e" });
+    const ds = dicomParser.parseDicom(header, { untilTag: "x00200010" });
     sopClassUid = ds.string("x00080016") ?? "";
     seriesDescription = ds.string("x0008103e") ?? "";
-  } catch {
-    // Partial parse may fail if the header window is too small — fall through.
+    patientName = ds.string("x00100010") ?? "";
+    studyInstanceUid = ds.string("x0020000d") ?? "";
+    seriesInstanceUid = ds.string("x0020000e") ?? "";
+  } catch (e: any) {
+    const ds = e.dataSet;
+    if (ds) {
+      sopClassUid = ds.string("x00080016") ?? "";
+      seriesDescription = ds.string("x0008103e") ?? "";
+      patientName = ds.string("x00100010") ?? "";
+      studyInstanceUid = ds.string("x0020000d") ?? "";
+      seriesInstanceUid = ds.string("x0020000e") ?? "";
+    }
   }
 
-  if (sopClassUid === SOP_MR_SPECTROSCOPY) {
+  // Use the parent directory name from webkitRelativePath as a fallback array name
+  let parentDir = "";
+  if (file.webkitRelativePath) {
+    const parts = file.webkitRelativePath.split("/");
+    if (parts.length >= 2) {
+      parentDir = parts[parts.length - 2];
+    }
+  }
+  const desc = seriesDescription || parentDir || "";
+  const lowDesc = desc.toLowerCase();
+
+  if (sopClassUid === SOP_MR_SPECTROSCOPY || sopClassUid === SOP_SIEMENS_CSA_NON_IMAGE) {
+    // Normalize to the short vocabulary ("Spectra_walinet", "Fits_walinet", etc.)
+    // so spectraCubes keys match what updateSpectrumPanel looks up.
+    const specMatch = desc.match(SPECTRO_SUFFIX);
+    const shortName = specMatch ? specMatch[1] + (specMatch[2] ?? "") : desc;
     return {
       file,
       category: "spectroscopy-dicom",
-      arrayName: seriesDescription || undefined,
+      arrayName: shortName || undefined,
       sopClassUid,
-      seriesDescription,
+      seriesDescription: desc,
+      studyInstanceUid,
+      seriesInstanceUid,
+      patientName,
     };
   }
-  if (sopClassUid === SOP_ENHANCED_MR_IMAGE) {
+  if (sopClassUid === SOP_ENHANCED_MR_IMAGE || sopClassUid === SOP_MR_IMAGE) {
     const isAnatomical = ANATOMICAL_NAME_TOKENS.some((t) =>
-      seriesDescription.includes(t),
+      lowDesc.includes(t.toLowerCase()),
     );
     return {
       file,
       category: isAnatomical ? "anatomical-dicom" : "map-dicom",
-      arrayName: seriesDescription || undefined,
+      arrayName: desc || undefined,
       sopClassUid,
-      seriesDescription,
+      seriesDescription: desc,
+      studyInstanceUid,
+      seriesInstanceUid,
+      patientName,
     };
   }
-  return { file, category: "ignored", sopClassUid, seriesDescription };
+  return {
+    file,
+    category: "ignored",
+    sopClassUid,
+    seriesDescription: desc,
+    studyInstanceUid,
+    seriesInstanceUid,
+    patientName,
+  };
 }
 
 function isDicom(header: Uint8Array): boolean {
@@ -269,4 +315,94 @@ function pushTo<K, V>(m: Map<K, V[]>, k: K, v: V): void {
   const arr = m.get(k);
   if (arr) arr.push(v);
   else m.set(k, [v]);
+}
+
+export interface StudyPackage {
+  id: string;
+  name: string;
+  files: ClassifiedFile[];
+}
+
+export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] {
+  // 1. Build a map of studyDir -> studyInstanceUid
+  const dirToUid = new Map<string, string>();
+  for (const cf of classified) {
+    if (cf.studyInstanceUid) {
+      const dir = getStudyDir(cf.file);
+      if (dir) {
+        dirToUid.set(dir, cf.studyInstanceUid);
+      }
+    }
+  }
+
+  // 2. Group files by study key
+  const groups = new Map<string, ClassifiedFile[]>();
+  const keyToDir = new Map<string, string>();
+
+  for (const cf of classified) {
+    const dir = getStudyDir(cf.file);
+    const uid = cf.studyInstanceUid || (dir ? dirToUid.get(dir) : undefined);
+    const key = uid || dir || "unknown_study";
+
+    if (dir) {
+      keyToDir.set(key, dir);
+    }
+
+    let list = groups.get(key);
+    if (!list) {
+      list = [];
+      groups.set(key, list);
+    }
+    list.push(cf);
+  }
+
+  // 3. Formulate the StudyPackage objects
+  const packages: StudyPackage[] = [];
+  for (const [key, files] of groups.entries()) {
+    const dir = keyToDir.get(key) || "";
+
+    // Find unique patient names
+    const patientNames = new Set<string>();
+    for (const cf of files) {
+      if (cf.patientName) {
+        patientNames.add(cf.patientName);
+      }
+    }
+
+    let name = "";
+    const pNamesStr = Array.from(patientNames).join(", ");
+    if (dir && pNamesStr) {
+      name = `${dir} (${pNamesStr})`;
+    } else if (dir) {
+      name = dir;
+    } else if (pNamesStr) {
+      name = pNamesStr;
+    } else {
+      name = key.startsWith("1.") ? `Study ${key.slice(-8)}` : key;
+    }
+
+    packages.push({
+      id: key,
+      name,
+      files,
+    });
+  }
+
+  return packages;
+}
+
+function getStudyDir(file: File): string {
+  if (!file.webkitRelativePath) return "";
+  const parts = file.webkitRelativePath.split("/");
+  const dicomIdx = parts.indexOf("DICOM");
+  if (dicomIdx !== -1 && dicomIdx + 1 < parts.length) {
+    return parts[dicomIdx + 1];
+  }
+  if (parts.length >= 3) {
+    return parts[parts.length - 3];
+  }
+  if (parts.length >= 2) {
+    return parts[0];
+  }
+  return "";
 }

@@ -19,7 +19,7 @@
     showZeroLine = true,
     lineWidth = 1,
     fontSize = 11,
-    traceVis = { spectrum: true, fit: true, baseline: true, residual: false },
+    traceVis = $bindable({ spectrum: true, fit: true, baseline: true, residual: false }),
     pngScale = 2,
   }: {
     ppm: Float32Array | null;
@@ -161,7 +161,7 @@
         { label: "baseline", stroke: colour("baseline", t), width: 1.0  * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.baseline },
         { label: "residual", stroke: colour("residual", t), width: 0.75 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.residual },
       ],
-      legend: { show: showLegend, live: true },
+      legend: { show: false },
       padding: [12, 8, 8, 8],
       hooks: {
         draw: [(u: uPlot) => drawAnnotations(u, t)],
@@ -277,6 +277,30 @@
     );
   }
 
+  const legendSeries = $derived.by(() => {
+    const list: { key: keyof typeof traceVis; label: string; color: string }[] = [];
+    if (traces.spectrum) {
+      list.push({ key: "spectrum", label: "Spectrum", color: colour("spectrum", theme) });
+    }
+    if (traces.fit) {
+      list.push({ key: "fit", label: "Fit", color: colour("fit", theme) });
+    }
+    if (traces.baseline) {
+      list.push({ key: "baseline", label: "Baseline", color: colour("baseline", theme) });
+    }
+    if (traces.residual) {
+      list.push({ key: "residual", label: "Residual", color: colour("residual", theme) });
+    }
+    return list;
+  });
+
+  const hasMultipleTraces = $derived(legendSeries.length > 1);
+  const actualShowLegend = $derived(showLegend && hasMultipleTraces);
+
+  function toggleSeries(key: keyof typeof traceVis) {
+    traceVis[key] = !traceVis[key];
+  }
+
   let menuOpen = $state(false);
 
   function baseFilename(): string {
@@ -390,7 +414,7 @@
       voxel,
       theme,
       title,
-      showLegend,
+      showLegend: actualShowLegend,
       showRefs,
       showZeroLine,
       lineWidth,
@@ -463,7 +487,7 @@
     void ppmRange[0]; void ppmRange[1];
     void (yRange && (yRange[0] + yRange[1]));
     void theme;
-    void showLegend; void showRefs; void showZeroLine;
+    void showRefs; void showZeroLine;
     void lineWidth; void fontSize;
     void traceVis.spectrum; void traceVis.fit; void traceVis.baseline; void traceVis.residual;
     const vis = visibleTraces();
@@ -513,6 +537,22 @@
       {/if}
     </div>
   </div>
+  {#if actualShowLegend}
+    <div class="custom-legend">
+      {#each legendSeries as s}
+        <button
+          type="button"
+          class="legend-item"
+          class:off={!traceVis[s.key]}
+          onclick={() => toggleSeries(s.key)}
+          title={`Toggle ${s.label} visibility`}
+        >
+          <span class="legend-marker" style="background-color: {s.color}"></span>
+          <span class="legend-label">{s.label}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
   <div bind:this={container} class="plot"></div>
 </div>
 
@@ -555,10 +595,7 @@
     border-color: #555;
     color: #000;
   }
-  /* Light-mode uPlot tweaks — legend text + markers visible on white. */
-  .spectrum.light :global(.uplot .u-legend) {
-    color: #222 !important;
-  }
+  /* (Removed old light-theme legend overrides) */
   .spectrum.light :global(.uplot .u-title),
   .spectrum.light :global(.uplot .u-label) {
     color: #222 !important;
@@ -645,22 +682,45 @@
     overflow: hidden;
     position: relative;
   }
-  :global(.uplot .u-legend) {
-    color: #bbb !important;
-    background: transparent !important;
-    font-size: 0.85rem !important;
+  .custom-legend {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    padding: 0.5rem 0.5rem 0.25rem 0.5rem;
+    background: transparent;
+    font-size: 0.8rem;
+    user-select: none;
   }
-  /* Thicker color border on the marker boxes makes them read as a
-   * scientific colour-key from a distance (uPlot's default 2px outline is
-   * too thin on white). The inline border-color is set by uPlot from each
-   * series stroke, so we only override geometry, not colour. */
-  :global(.uplot .u-legend .u-marker) {
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: transparent;
+    border: none;
+    color: #eee;
+    cursor: pointer;
+    font: inherit;
+    padding: 0.2rem 0.5rem;
+    border-radius: 4px;
+    transition: background 0.15s ease, opacity 0.15s ease;
+  }
+  .legend-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .legend-item.off {
+    opacity: 0.35;
+  }
+  .legend-marker {
+    width: 12px;
+    height: 12px;
     border-radius: 2px;
-    border-width: 4px !important;
-    width: 14px !important;
-    height: 14px !important;
+    display: inline-block;
   }
-  :global(.uplot .u-legend tr) {
-    cursor: pointer; /* uPlot: click a row to toggle series visibility */
+  .spectrum.light .legend-item {
+    color: #222;
+  }
+  .spectrum.light .legend-item:hover {
+    background: rgba(0, 0, 0, 0.05);
   }
 </style>

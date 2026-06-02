@@ -4,7 +4,7 @@
 // extension (wraps the dcm2niix WASM build).
 // NIfTI path: pass the file through directly.
 
-import { runDcm2niix } from "@niivue/nv-ext-dcm2niix";
+import { runDcm2niix } from "./dcm2niix_custom";
 
 export interface AnatomicalVolume {
   name: string;

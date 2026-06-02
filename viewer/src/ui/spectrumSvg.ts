@@ -250,7 +250,7 @@ export function renderSpectrumSvg(input: SvgInput): string {
     return d && d.length === nPts;
   });
   const lgItems: string[] = [];
-  if (showLegend && drawnSeries.length > 0) {
+  if (showLegend && drawnSeries.length > 1) {
     const lgX = margin.left + plotW - 12;
     const lgYTop = margin.top + 10;
     const rowH = Math.max(16, fs + 5);

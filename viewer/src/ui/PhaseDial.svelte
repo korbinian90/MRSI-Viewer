@@ -13,10 +13,12 @@
     angle = $bindable(0),
     size = 56,
     disabled = false,
+    oninteraction,
   }: {
     angle: number;
     size?: number;
     disabled?: boolean;
+    oninteraction?: () => void;
   } = $props();
 
   let svg: SVGSVGElement;
@@ -47,6 +49,7 @@
     let a = Math.atan2(y, x);
     if (a < 0) a += 2 * Math.PI;
     angle = a;
+    oninteraction?.();
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -65,6 +68,7 @@
   }
   function reset() {
     angle = 0;
+    oninteraction?.();
   }
 
   const angleDeg = $derived(((angle * 180) / Math.PI).toFixed(0));
