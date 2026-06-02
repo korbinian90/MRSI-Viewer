@@ -447,11 +447,14 @@
     const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
     const fitCube = spectraCubes.get(`Fits${suffix}`);
     const baselineCube = spectraCubes.get(`Baselines${suffix}`);
-    // Prefer the windowed series when fit+baseline are present so the
-    // ppm axes line up; fall back to the full-FID series otherwise.
+    // Prefer the full Spectra series so the raw trace spans the whole spectral
+    // range and is present in every reconstructed voxel. The windowed series is
+    // spatially masked to the model VOI (zero outside it) AND spectrally cropped
+    // — using it made brain voxels outside the VOI look empty. All series share
+    // the same length, so Fits/Baselines still overlay on the same ppm axis.
     const spectrumCube =
-      (fitCube ? spectraCubes.get(`Spectra_window${suffix}`) : undefined) ??
-      spectraCubes.get(`Spectra${suffix}`);
+      spectraCubes.get(`Spectra${suffix}`) ??
+      spectraCubes.get(`Spectra_window${suffix}`);
 
     if (!spectrumCube) {
       ppm = null;
@@ -511,13 +514,11 @@
       fitIm = fit?.imag ?? null;
       baselineRe = base?.real ?? null;
       baselineIm = base?.imag ?? null;
-      // The model fits only a sub-range of the spectral axis; outside that
-      // window Fits/Baselines are zero. Use the fit's nonzero extent as the
-      // crop range. Use magnitude as the probe so it works for any phase.
-      const probe = fit ?? base;
-      const probeMag = probe
-        ? rotatedReal(probe.real, probe.imag, "abs", 0)
-        : null;
+      // Auto-crop the x-axis to the SPECTRUM's own non-zero extent (magnitude,
+      // so it's phase-independent). The full Spectra is non-zero across the
+      // whole acquired range, so auto shows the full spectrum and only trims
+      // exact-zero padding; a windowed/masked series would trim its zero tails.
+      const probeMag = rotatedReal(spec.real, spec.imag, "abs", 0);
       activePpmRange = computeActivePpmRange(ax, probeMag);
     } catch (e: unknown) {
       if (myToken !== pickToken) return;
@@ -542,10 +543,11 @@
       if (a > maxAbs) maxAbs = a;
     }
     if (maxAbs === 0) return null;
-    // 1e-3 of peak: well above floating-point noise, well below any real
-    // signal. The FIRE-pipeline zeros outside the model window are exact
-    // zeros so this cut-off is generous.
-    const threshold = maxAbs * 1e-3;
+    // 1e-6 of peak: only the exact zeros the FIRE pipeline writes outside the
+    // model window / VOI are below this; real spectrum noise is far above it.
+    // This keeps the full acquired range for the raw spectrum and trims only
+    // genuine zero padding.
+    const threshold = maxAbs * 1e-6;
     let s = 0;
     while (s < probe.length - 2) {
       if (
