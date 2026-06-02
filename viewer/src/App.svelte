@@ -406,12 +406,18 @@
       return;
     }
 
-    // Preferred: DICOM-affine mapping (works for any anatomical, including a
-    // user-loaded external T1). Fall back to proportional rescaling for
-    // cubes that didn't carry usable geometry.
+    // Preferred: voxel-grid equality. The spectra/fits/baseline cubes are
+    // reconstructed on the same acquisition grid (same FOV + orientation) as
+    // the PatrefImage/PrescanImage companion that NiiVue is displaying, so we
+    // map the pick straight from the anatomical's grid onto the cube's grid.
+    // We deliberately do NOT rely on the spectroscopy DICOM's own affine here:
+    // its header geometry is not guaranteed to match the image series' headers
+    // exactly (e.g. a slab-origin offset), whereas the grid correspondence is
+    // exact. mmToCube (affine-based) stays as a fallback for the rare case of
+    // an anatomical that does not share the cube's grid.
     const cubeIdx =
-      mmToCube(spectrumCube, picked.mm) ??
-      anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
+      anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube) ??
+      mmToCube(spectrumCube, picked.mm);
     if (!cubeIdx) return;
     const [sx, sy, sz] = cubeIdx;
 

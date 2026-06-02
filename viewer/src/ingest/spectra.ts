@@ -855,11 +855,23 @@ export function mmToCube(
 
 /**
  * Map an anatomical-grid voxel coordinate (from a NiiVue pick) to the
- * matching spectra-cube voxel index by proportional scaling.
+ * matching spectra-cube voxel index by proportional scaling (voxel-grid
+ * equality). This is the PRIMARY mapping the viewer uses: the spectra cube and
+ * the displayed anatomical (PatrefImage/PrescanImage) share the same FOV +
+ * orientation from the FIRE recon, so the grid correspondence is exact and
+ * needs no spectroscopy header geometry (which is not guaranteed to match the
+ * image series' headers).
  *
- * Fallback used when the cube's own affine is missing. Assumes the spectra
- * cube and anatomical reference share the same FOV (true for the FIRE
- * pipeline's PatrefImage/PrescanImage pairing).
+ * IMPORTANT: the anatomical voxel comes from NiiVue, which reorients every
+ * loaded volume into canonical RAS (its `dimsRAS` grid), so the anatomical's
+ * column/row indices increase toward +R/+A. The spectra cube, by contrast, is
+ * read in native DICOM order, where our affine (built in readVoxelToRasAffine)
+ * has negative X/Y steps for an axial acquisition (column/row indices increase
+ * toward -R/-A, i.e. LPS). The two grids therefore run in OPPOSITE directions
+ * along X and Y, so a straight proportional map mirrors both in-plane axes -
+ * clicking inside the phantom lands on the empty voxel on the far side. We flip
+ * X and Y here so the result matches the affine-based mmToCube() mapping (Z is
+ * shared between RAS and the slice direction, so it is not flipped).
  */
 export function anatomicalVoxelToCube(
   anatomicalVoxel: [number, number, number],
@@ -870,9 +882,12 @@ export function anatomicalVoxelToCube(
   const [adx, ady, adz] = anatomicalDims;
   const [cx, cy, cz] = cube.shape;
   if (adx <= 0 || ady <= 0 || adz <= 0) return null;
+  const sx = Math.floor((ax + 0.5) * cx / adx);
+  const sy = Math.floor((ay + 0.5) * cy / ady);
+  const sz = Math.floor((az + 0.5) * cz / adz);
   return [
-    Math.min(cx - 1, Math.max(0, Math.floor((ax + 0.5) * cx / adx))),
-    Math.min(cy - 1, Math.max(0, Math.floor((ay + 0.5) * cy / ady))),
-    Math.min(cz - 1, Math.max(0, Math.floor((az + 0.5) * cz / adz))),
+    Math.min(cx - 1, Math.max(0, cx - 1 - sx)),
+    Math.min(cy - 1, Math.max(0, cy - 1 - sy)),
+    Math.min(cz - 1, Math.max(0, sz)),
   ];
 }
