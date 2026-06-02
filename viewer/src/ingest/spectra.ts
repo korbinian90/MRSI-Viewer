@@ -832,6 +832,131 @@ function applyAffine(m: Float64Array, p: [number, number, number]): [number, num
   ];
 }
 
+// --- Companion-grid geometry (PatrefImage) -------------------------------
+
+/** Native voxel->RAS geometry of an image series that shares the spectra grid. */
+export interface GridGeometry {
+  /** RAS mm -> native voxel index (inverse of the voxel->RAS affine). */
+  inv: Float64Array;
+  /** Native [X, Y, Z] dimensions of the image series. */
+  dims: [number, number, number];
+}
+
+/**
+ * Build the NATIVE voxel->RAS geometry of an image series (the PatrefImage)
+ * that shares the spectra cube's acquisition grid.
+ *
+ * The viewer maps crosshair picks to spectra voxels through THIS geometry
+ * rather than the spectroscopy DICOM's own header. The CRT-MRSI sequence
+ * reconstructs the PatrefImage and the spectra cubes on identical voxels, and
+ * the PrescanImage shares the PatrefImage FOV, so a world-mm pick taken on the
+ * displayed anatomical maps exactly onto the cube via the PatrefImage affine -
+ * with no dependence on the spectroscopy header (often absent on classic VE
+ * exports) or on NiiVue's RAS voxel reordering.
+ *
+ * Handles both layouts the loaders accept: a single multi-frame Enhanced MR
+ * Image (XA), and a classic one-file-per-slice series (VE `.IMA`).
+ */
+export async function loadGridGeometry(files: File[]): Promise<GridGeometry | null> {
+  if (files.length === 0) return null;
+
+  const parseHead = async (f: File, max: number): Promise<DataSet | null> => {
+    const buf = new Uint8Array(await f.slice(0, Math.min(f.size, max)).arrayBuffer());
+    try {
+      return dicomParser.parseDicom(buf);
+    } catch (e: unknown) {
+      return (e as { dataSet?: DataSet }).dataSet ?? null;
+    }
+  };
+
+  // Single multi-frame Enhanced MR Image: geometry lives in the functional
+  // groups, identical to the XA spectroscopy path.
+  if (files.length === 1) {
+    const ds = await parseHead(files[0], 8 * 1024 * 1024);
+    if (!ds) return null;
+    const cols = ds.uint16("x00280011");
+    const rows = ds.uint16("x00280010");
+    const zStr = ds.string("x00280008");
+    const Z = zStr ? parseInt(zStr, 10) : 1;
+    if (cols == null || rows == null) return null;
+    const aff = readVoxelToRasAffine(ds, Z);
+    if (!aff) return null;
+    return { inv: aff.inv, dims: [cols, rows, Z] };
+  }
+
+  // Classic one-file-per-slice series: build from per-slice IPP/IOP/PixelSpacing.
+  const heads = await Promise.all(files.map((f) => parseHead(f, 1024 * 1024)));
+  const slices = heads
+    .map((ds) => ({
+      ipp: readDS(ds ?? undefined, "x00200032") ?? [],
+      iop: readDS(ds ?? undefined, "x00200037") ?? [],
+      ps: readDS(ds ?? undefined, "x00280030") ?? [],
+      cols: ds?.uint16("x00280011") ?? 0,
+      rows: ds?.uint16("x00280010") ?? 0,
+    }))
+    .filter((s) => s.ipp.length >= 3 && s.iop.length >= 6 && s.ps.length >= 2);
+  if (slices.length === 0) return null;
+
+  const iop = slices[0].iop;
+  const ps = slices[0].ps;
+  const r = [iop[0], iop[1], iop[2]];
+  const c = [iop[3], iop[4], iop[5]];
+  const normal = [
+    r[1] * c[2] - r[2] * c[1],
+    r[2] * c[0] - r[0] * c[2],
+    r[0] * c[1] - r[1] * c[0],
+  ];
+  slices.sort(
+    (a, b) =>
+      a.ipp[0] * normal[0] + a.ipp[1] * normal[1] + a.ipp[2] * normal[2] -
+      (b.ipp[0] * normal[0] + b.ipp[1] * normal[1] + b.ipp[2] * normal[2]),
+  );
+  const Z = slices.length;
+  const ipp0 = slices[0].ipp;
+  const ippL = slices[Z - 1].ipp;
+  const zStep =
+    Z > 1
+      ? [(ippL[0] - ipp0[0]) / (Z - 1), (ippL[1] - ipp0[1]) / (Z - 1), (ippL[2] - ipp0[2]) / (Z - 1)]
+      : normal;
+  // DICOM C.7.6.2.1.1: PixelSpacing = [row spacing, column spacing]; columns
+  // run along IOP[0..3], rows along IOP[3..6]. Cube indexes columns as X.
+  const xStep = [r[0] * ps[1], r[1] * ps[1], r[2] * ps[1]];
+  const yStep = [c[0] * ps[0], c[1] * ps[0], c[2] * ps[0]];
+  const lps = new Float64Array([
+    xStep[0], yStep[0], zStep[0], ipp0[0],
+    xStep[1], yStep[1], zStep[1], ipp0[1],
+    xStep[2], yStep[2], zStep[2], ipp0[2],
+    0, 0, 0, 1,
+  ]);
+  const fwd = new Float64Array(lps);
+  for (let j = 0; j < 4; j++) {
+    fwd[0 * 4 + j] = -lps[0 * 4 + j];
+    fwd[1 * 4 + j] = -lps[1 * 4 + j];
+  }
+  const inv = invertAffine4(fwd);
+  if (!inv) return null;
+  return { inv, dims: [slices[0].cols, slices[0].rows, Z] };
+}
+
+/**
+ * Map a world RAS mm pick onto the cube via a companion grid's geometry
+ * (see {@link loadGridGeometry}). Returns null when the point falls outside
+ * the cube, so callers can clear the panel rather than show a wrong voxel.
+ */
+export function mmToCubeViaGrid(
+  grid: GridGeometry,
+  cube: SpectraCube,
+  mm_ras: [number, number, number],
+): [number, number, number] | null {
+  const v = applyAffine(grid.inv, mm_ras);
+  const [X, Y, Z] = cube.shape;
+  const ix = Math.round(v[0]);
+  const iy = Math.round(v[1]);
+  const iz = Math.round(v[2]);
+  if (ix < 0 || ix >= X || iy < 0 || iy >= Y || iz < 0 || iz >= Z) return null;
+  return [ix, iy, iz];
+}
+
 // --- Voxel-coordinate mapping --------------------------------------------
 
 /**
@@ -855,12 +980,15 @@ export function mmToCube(
 
 /**
  * Map an anatomical-grid voxel coordinate (from a NiiVue pick) to the
- * matching spectra-cube voxel index by proportional scaling (voxel-grid
- * equality). This is the PRIMARY mapping the viewer uses: the spectra cube and
- * the displayed anatomical (PatrefImage/PrescanImage) share the same FOV +
- * orientation from the FIRE recon, so the grid correspondence is exact and
- * needs no spectroscopy header geometry (which is not guaranteed to match the
- * image series' headers).
+ * matching spectra-cube voxel index by proportional scaling.
+ *
+ * Last-resort fallback only: the viewer maps picks through the PatrefImage
+ * companion geometry ({@link loadGridGeometry} / {@link mmToCubeViaGrid}),
+ * which is exact. This proportional path is used when no companion grid is
+ * available. It assumes the spectra cube and the displayed anatomical share
+ * the same FOV (true for the FIRE pipeline's PatrefImage/PrescanImage pairing),
+ * but is only approximate when their voxel sizes differ (off by up to ~1 voxel
+ * because the half-voxel offsets do not scale linearly).
  *
  * IMPORTANT: the anatomical voxel comes from NiiVue, which reorients every
  * loaded volume into canonical RAS (its `dimsRAS` grid), so the anatomical's

@@ -18,6 +18,9 @@
     voxelSpectrum,
     mmToCube,
     anatomicalVoxelToCube,
+    loadGridGeometry,
+    mmToCubeViaGrid,
+    type GridGeometry,
     type SpectraCube,
   } from "./ingest/spectra";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
@@ -45,6 +48,11 @@
 
   // Loaded spectra cubes, keyed by canonical array name (Spectra_walinet, …).
   let spectraCubes = $state<Map<string, SpectraCube>>(new Map());
+  // Native voxel->RAS geometry of the PatrefImage companion, which shares the
+  // spectra cubes' acquisition grid. Crosshair picks are mapped through this
+  // (world mm -> patref voxel == spectra voxel) instead of the spectroscopy
+  // DICOM's own header. Null when no companion grid is available.
+  let gridGeom = $state<GridGeometry | null>(null);
   let activeVariant = $state<Variant>("walinet");
   // Last pick is kept so that toggling activeVariant re-extracts the spectrum
   // at the same voxel from the new cubes.
@@ -285,6 +293,7 @@
     fitIm = null;
     baselineRe = null;
     baselineIm = null;
+    gridGeom = null;
     mapCache.clear();
     voxelCache.clear();
 
@@ -315,6 +324,13 @@
         for (const r of results) if (r) loaded.set(r[0], r[1]);
         spectraCubes = loaded;
         activeVariant = pickPreferredVariantFromAvailable(availableVariants(loaded));
+
+        // Build the spectra-grid geometry from the PatrefImage companion (it
+        // shares the cubes' voxels). This is what we map picks through.
+        const gridFiles = pickGridAnatomical(studyGroup);
+        gridGeom = gridFiles
+          ? await loadGridGeometry(gridFiles).catch(() => null)
+          : null;
       } catch (e: unknown) {
         error = e instanceof Error ? e.message : String(e);
       } finally {
@@ -406,19 +422,33 @@
       return;
     }
 
-    // Preferred: voxel-grid equality. The spectra/fits/baseline cubes are
-    // reconstructed on the same acquisition grid (same FOV + orientation) as
-    // the PatrefImage/PrescanImage companion that NiiVue is displaying, so we
-    // map the pick straight from the anatomical's grid onto the cube's grid.
-    // We deliberately do NOT rely on the spectroscopy DICOM's own affine here:
-    // its header geometry is not guaranteed to match the image series' headers
-    // exactly (e.g. a slab-origin offset), whereas the grid correspondence is
-    // exact. mmToCube (affine-based) stays as a fallback for the rare case of
-    // an anatomical that does not share the cube's grid.
-    const cubeIdx =
-      anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube) ??
-      mmToCube(spectrumCube, picked.mm);
-    if (!cubeIdx) return;
+    // Map the world-mm pick onto the cube through the PatrefImage companion
+    // geometry: the sequence reconstructs the PatrefImage and the spectra on
+    // identical voxels, so `patref_affine^-1 . mm` is the exact spectra voxel.
+    // This needs no spectroscopy header (often absent on classic VE exports)
+    // and is immune to NiiVue's RAS voxel reordering, since it works purely in
+    // world mm. When the companion grid is unavailable we fall back to the
+    // cube's own affine, then to proportional index scaling.
+    let cubeIdx: [number, number, number] | null;
+    if (gridGeom) {
+      // A null here means the click is outside the spectroscopy FOV: clear the
+      // panel rather than fall through to a less precise mapping.
+      cubeIdx = mmToCubeViaGrid(gridGeom, spectrumCube, picked.mm);
+    } else {
+      cubeIdx =
+        mmToCube(spectrumCube, picked.mm) ??
+        anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
+    }
+    if (!cubeIdx) {
+      ppm = null;
+      spectrumRe = null;
+      spectrumIm = null;
+      fitRe = null;
+      fitIm = null;
+      baselineRe = null;
+      baselineIm = null;
+      return;
+    }
     const [sx, sy, sz] = cubeIdx;
 
     try {
@@ -526,6 +556,22 @@
     }
     const first = g.anatomicals.entries().next().value;
     return first ? [first[0], first[1]] : null;
+  }
+
+  /** Files of the anatomical that shares the spectra cubes' acquisition grid
+   *  (the PatrefImage, or the MUSICAL low-res anatomical). Returns null if none
+   *  is present, in which case the viewer falls back to the cube's own affine.
+   *  NB: the PrescanImage shares the FOV but NOT the voxel grid, so it must not
+   *  be used here. */
+  function pickGridAnatomical(g: ClassifiedStudy): File[] | null {
+    for (const name of ["PatrefImage", "musical", "Patref"]) {
+      for (const [k, v] of g.anatomicals.entries()) {
+        if (k.toLowerCase().includes(name.toLowerCase())) {
+          return v.map((cf) => cf.file);
+        }
+      }
+    }
+    return null;
   }
 
   /** Longest run of consecutive underscore-separated tokens that occurs (in
