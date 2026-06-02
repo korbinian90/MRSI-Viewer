@@ -35,6 +35,7 @@
      *  blocks that match the underlying spectroscopy grid 1:1. */
     smooth = false,
     onVoxelPick = undefined,
+    onColormaps = undefined,
   }: {
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
@@ -42,6 +43,9 @@
     colormap?: string;
     smooth?: boolean;
     onVoxelPick?: (v: PickedVoxel) => void;
+    /** Reports the full list of NiiVue colormap names once the canvas is
+     *  initialised, so the parent can populate a colormap dropdown. */
+    onColormaps?: (names: string[]) => void;
   } = $props();
 
   /** Resolve the overlay colormap: explicit choice wins, else per-variant. */
@@ -78,6 +82,11 @@
         });
       });
       ready = true;
+      try {
+        onColormaps?.(nv!.colormaps);
+      } catch {
+        /* older NiiVue without the colormaps getter — parent keeps its default */
+      }
     });
 
     return () => {
