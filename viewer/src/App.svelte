@@ -996,7 +996,6 @@
               <tr><th colspan="2">Keyboard (hover the image first)</th></tr>
               <tr><td><kbd>H</kbd> / <kbd>L</kbd></td><td>crosshair left / right</td></tr>
               <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>crosshair down / up</td></tr>
-              <tr><td><kbd>Ctrl</kbd>+<kbd>U</kbd> / <kbd>Ctrl</kbd>+<kbd>D</kbd></td><td>slice up / down</td></tr>
             </tbody>
           </table>
         </div>
