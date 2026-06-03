@@ -15,6 +15,7 @@
   import {
     loadSpectraCube,
     ppmAxis,
+    resampleOntoPpm,
     voxelSpectrum,
     mmToCube,
     anatomicalVoxelToCube,
@@ -449,10 +450,13 @@
     const fitCube = spectraCubes.get(`Fits${suffix}`);
     const baselineCube = spectraCubes.get(`Baselines${suffix}`);
     // Prefer the full Spectra series so the raw trace spans the whole spectral
-    // range and is present in every reconstructed voxel. The windowed series is
-    // spatially masked to the model VOI (zero outside it) AND spectrally cropped
-    // — using it made brain voxels outside the VOI look empty. All series share
-    // the same length, so Fits/Baselines still overlay on the same ppm axis.
+    // range and is present in every reconstructed voxel (the windowed series is
+    // spatially masked to the model VOI and spectrally cropped, so brain voxels
+    // outside the VOI would look empty). Fits/Baselines come at the windowed
+    // SpectralWidth (e.g. 2777.78 Hz) while full Spectra is wider (e.g. 3386.25
+    // Hz) at the same point count, so they are resampled onto the spectrum's ppm
+    // axis by physical ppm below (not index-aligned, which would stretch them
+    // off the peaks by the SW ratio).
     const spectrumCube =
       spectraCubes.get(`Spectra${suffix}`) ??
       spectraCubes.get(`Spectra_window${suffix}`);
@@ -511,10 +515,15 @@
       ppm = ax;
       spectrumRe = spec.real;
       spectrumIm = spec.imag;
-      fitRe = fit?.real ?? null;
-      fitIm = fit?.imag ?? null;
-      baselineRe = base?.real ?? null;
-      baselineIm = base?.imag ?? null;
+      // Resample overlays onto the spectrum's ppm axis (see note above): they
+      // may carry a different SpectralWidth than the chosen spectrum series.
+      const fitR = fit && fitCube ? resampleOntoPpm(fit, fitCube, ax) : null;
+      const baseR =
+        base && baselineCube ? resampleOntoPpm(base, baselineCube, ax) : null;
+      fitRe = fitR?.real ?? null;
+      fitIm = fitR?.imag ?? null;
+      baselineRe = baseR?.real ?? null;
+      baselineIm = baseR?.imag ?? null;
       // Auto-crop the x-axis to the SPECTRUM's own non-zero extent (magnitude,
       // so it's phase-independent). The full Spectra is non-zero across the
       // whole acquired range, so auto shows the full spectrum and only trims

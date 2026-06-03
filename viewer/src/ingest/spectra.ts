@@ -611,6 +611,52 @@ export function ppmAxis(cube: SpectraCube): Float32Array {
   return out;
 }
 
+/**
+ * Resample a complex voxel spectrum from its own cube's ppm axis onto an
+ * arbitrary target ppm axis (carrier-aligned linear interpolation). Target
+ * points that fall outside the source's acquired range are set to NaN so the
+ * plot draws a gap there instead of stretching the trace.
+ *
+ * Needed for overlays: FIRE emits the Fit/Baseline (and windowed Spectra)
+ * series at the windowed SpectralWidth (e.g. 2777.78 Hz) while the full
+ * Spectra series is wider (e.g. 3386.25 Hz). Both have the same point count,
+ * so index-aligning the overlay onto the Spectra ppm axis would stretch it off
+ * the peaks by the SW ratio. Matching by physical ppm keeps Fit/Baseline (and
+ * the residual derived from them) registered to the spectrum, regardless of
+ * differing SpectralWidth or spectral resolution.
+ */
+export function resampleOntoPpm(
+  src: { real: Float32Array; imag: Float32Array },
+  srcCube: SpectraCube,
+  dstPpm: Float32Array,
+): { real: Float32Array; imag: Float32Array } {
+  const T = srcCube.shape[3];
+  const step = srcCube.spectralWidthHz / (T * srcCube.spectrometerFrequencyMhz);
+  const ref = srcCube.referencePpm;
+  const half = T >> 1;
+  const n = dstPpm.length;
+  const real = new Float32Array(n);
+  const imag = new Float32Array(n);
+  for (let j = 0; j < n; j++) {
+    // Invert ppmAxis's  ppm[k] = ref - (k - half) * step  for the fractional
+    // source index that lands on this target ppm.
+    const kf = half + (ref - dstPpm[j]) / step;
+    const k0 = Math.floor(kf);
+    if (k0 < 0 || k0 > T - 1) {
+      real[j] = NaN;
+      imag[j] = NaN;
+    } else if (k0 === T - 1) {
+      real[j] = src.real[k0];
+      imag[j] = src.imag[k0];
+    } else {
+      const w = kf - k0;
+      real[j] = src.real[k0] * (1 - w) + src.real[k0 + 1] * w;
+      imag[j] = src.imag[k0] * (1 - w) + src.imag[k0 + 1] * w;
+    }
+  }
+  return { real, imag };
+}
+
 // --- Helpers --------------------------------------------------------------
 
 function deriveName(ds: DataSet, fname: string): string {

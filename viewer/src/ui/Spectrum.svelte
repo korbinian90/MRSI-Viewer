@@ -246,7 +246,13 @@
     const rev = (a: Float32Array | undefined): (number | null)[] => {
       if (!a) return new Array<number | null>(n).fill(null);
       const out = new Array<number | null>(n);
-      for (let i = 0; i < n; i++) out[i] = a[n - 1 - i];
+      // Non-finite samples (e.g. NaN where a narrower overlay was resampled
+      // onto a wider ppm axis) become null so uPlot draws a gap and the
+      // y-autoscale ignores them rather than collapsing to NaN.
+      for (let i = 0; i < n; i++) {
+        const v = a[n - 1 - i];
+        out[i] = Number.isFinite(v) ? v : null;
+      }
       return out;
     };
     return [x, rev(t.spectrum), rev(t.fit), rev(t.baseline), rev(t.residual)];
