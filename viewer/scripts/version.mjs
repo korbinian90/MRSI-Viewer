@@ -76,7 +76,9 @@ export function getVersionInfo() {
   const root = repoRoot();
   const version = readVersion();
   const hashRaw = git("rev-parse --short HEAD", root);
-  const dirty = git("status --porcelain", root) !== "";
+  // Tracked changes only - untracked scratch (notes, screenshots, scratch
+  // scripts) must not flag an otherwise-clean release build as dirty.
+  const dirty = git("status --porcelain --untracked-files=no", root) !== "";
   return {
     version,
     hash: hashRaw || "unknown",
