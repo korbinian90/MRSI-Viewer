@@ -28,6 +28,7 @@
   import PhaseDial from "./ui/PhaseDial.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
   import VariantPicker, { type Variant } from "./ui/VariantPicker.svelte";
+  import VersionBadge from "./ui/VersionBadge.svelte";
 
   let folderName = $state<string | null>(null);
   let studies = $state<StudyPackage[]>([]);
@@ -750,6 +751,8 @@
     selectedMapName = match ? match.name : null;
   });
 </script>
+
+<VersionBadge />
 
 <main>
   <header>

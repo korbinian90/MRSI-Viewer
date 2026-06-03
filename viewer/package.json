@@ -1,6 +1,6 @@
 {
   "name": "voxelspectrum-viewer",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Single-file HTML viewer for MRSI studies",
   "type": "module",
@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "@niivue/dcm2niix": "^1.2.0",

@@ -1,8 +1,21 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { viteSingleFile } from "vite-plugin-singlefile";
+import { getVersionInfo } from "./scripts/version.mjs";
+
+// Read version / git / changelog once at config-load time and bake the values
+// in as compile-time constants. The badge in the UI reads these globals.
+const v = getVersionInfo();
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(v.version),
+    __GIT_HASH__: JSON.stringify(v.hash),
+    __BUILD_DATE__: JSON.stringify(v.buildDate),
+    __IS_DIRTY__: JSON.stringify(v.dirty),
+    __IS_RELEASE__: JSON.stringify(v.isRelease),
+    __CHANGELOG__: JSON.stringify(v.changelog),
+  },
   plugins: [svelte(), viteSingleFile()],
   // @niivue/dcm2niix constructs its WASM Web Worker via
   //   new Worker(new URL("./worker.js", import.meta.url), { type: "module" })
