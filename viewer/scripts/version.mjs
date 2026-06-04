@@ -71,6 +71,29 @@ function latestChangelog(root, version) {
   return lines.slice(start, end).join("\n").trim();
 }
 
+/** A very short, end-user-friendly changelog: the version heading plus the
+ *  summary prose that Keep-a-Changelog entries carry between the `## [version]`
+ *  heading and the first `### Added/Changed/Fixed` subheading. The release
+ *  build shows this instead of the full section, so an end
+ *  user sees a one-paragraph "what's in this release" rather than the dev
+ *  detail. Falls back to just the cleaned heading when there is no summary. */
+function shortChangelog(section) {
+  if (!section) return "";
+  const lines = section.split(/\r?\n/);
+  // "## [0.3.0] - 2026-06-03"  ->  "v0.3.0 - 2026-06-03"
+  const heading = (lines[0] || "")
+    .replace(/^#+\s*/, "")
+    .replace(/\[([^\]]+)\]/, "v$1")
+    .trim();
+  const summary = [];
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].startsWith("### ")) break;
+    summary.push(lines[i]);
+  }
+  const summaryText = summary.join("\n").trim();
+  return summaryText ? `${heading}\n${summaryText}` : heading;
+}
+
 /** Everything the build / release needs about the current version. */
 export function getVersionInfo() {
   const root = repoRoot();
@@ -79,13 +102,15 @@ export function getVersionInfo() {
   // Tracked changes only - untracked scratch (notes, screenshots, scratch
   // scripts) must not flag an otherwise-clean release build as dirty.
   const dirty = git("status --porcelain --untracked-files=no", root) !== "";
+  const changelog = latestChangelog(root, version);
   return {
     version,
     hash: hashRaw || "unknown",
     buildDate: today(),
     dirty,
     isRelease: !!process.env.RELEASE_BUILD,
-    changelog: latestChangelog(root, version),
+    changelog,
+    changelogShort: shortChangelog(changelog),
     repoRoot: root,
   };
 }

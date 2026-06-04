@@ -15,6 +15,7 @@ export default defineConfig({
     __IS_DIRTY__: JSON.stringify(v.dirty),
     __IS_RELEASE__: JSON.stringify(v.isRelease),
     __CHANGELOG__: JSON.stringify(v.changelog),
+    __CHANGELOG_SHORT__: JSON.stringify(v.changelogShort),
   },
   plugins: [svelte(), viteSingleFile()],
   // @niivue/dcm2niix constructs its WASM Web Worker via

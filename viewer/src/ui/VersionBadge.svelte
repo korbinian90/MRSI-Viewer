@@ -12,12 +12,15 @@
   const buildDate = __BUILD_DATE__;
   const dirty = __IS_DIRTY__;
   const isRelease = __IS_RELEASE__;
-  const changelog = __CHANGELOG__;
 
   /** Anything other than a clean release build is flagged as dev. */
   const isDev = !isRelease || dirty;
   const label = isDev ? `v${version} dev` : `v${version}`;
   const commitLine = `commit: ${hash}${dirty ? " (dirty)" : ""}`;
+
+  // Clean release builds show the short, end-user changelog (version heading +
+  // summary line); dev / dirty builds show the full Added/Changed/Fixed detail.
+  const changelog = isDev ? __CHANGELOG__ : __CHANGELOG_SHORT__;
 </script>
 
 <div class="version-badge" class:dev={isDev}>

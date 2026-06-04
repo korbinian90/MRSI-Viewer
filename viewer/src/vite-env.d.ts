@@ -8,6 +8,7 @@ declare const __BUILD_DATE__: string;
 declare const __IS_DIRTY__: boolean;
 declare const __IS_RELEASE__: boolean;
 declare const __CHANGELOG__: string;
+declare const __CHANGELOG_SHORT__: string;
 
 declare module "*?worker&inline" {
   const workerConstructor: {
