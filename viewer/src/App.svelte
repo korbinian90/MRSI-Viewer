@@ -37,9 +37,13 @@
   let folderName = $state<string | null>(null);
   let studies = $state<StudyPackage[]>([]);
   let selectedStudyIndex = $state<number>(0);
-  /** Drag-highlight flags for the two drop targets (load vs add). */
-  let dragMain = $state(false);
-  let dragAdd = $state(false);
+  /** True while a drag is hovering the dropzone (drives the highlight / split). */
+  let dragOver = $state(false);
+  /** Which half of the split the pointer is over while dragging. Only meaningful
+   *  once a study is loaded; with nothing loaded a drop always replaces. */
+  let dropSide = $state<"replace" | "add">("replace");
+  /** Hidden file input for the "Add to study" button. */
+  let addInput = $state<HTMLInputElement | null>(null);
   /** Transient confirmation note after a successful "Add files". */
   let addNote = $state<string | null>(null);
   /** Set when an "Add" looks like a different acquisition — awaits user confirm. */
@@ -378,15 +382,42 @@
     await addFiles(files);
   }
 
-  /** Shared drop handler. `mode` selects fresh-load vs additive-merge. */
-  async function onDrop(event: DragEvent, mode: "load" | "add") {
-    event.preventDefault();
-    dragMain = false;
-    dragAdd = false;
-    if (!event.dataTransfer) return;
-    const files = await filesFromDataTransfer(event.dataTransfer);
-    if (mode === "load") await loadFiles(files);
-    else await addFiles(files);
+  /** Which half of the dropzone the pointer is over (left = replace, right = add). */
+  function sideFromEvent(e: DragEvent): "replace" | "add" {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return e.clientX < r.left + r.width / 2 ? "replace" : "add";
+  }
+
+  function onDragOver(e: DragEvent): void {
+    e.preventDefault(); // required for the drop event to fire
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    dragOver = true;
+    // Only offer the replace|add split once a study is loaded.
+    dropSide = studyGroup ? sideFromEvent(e) : "replace";
+  }
+
+  function onDragLeave(e: DragEvent): void {
+    // dragleave also fires when crossing onto child elements, so only clear the
+    // highlight when the pointer actually leaves the box bounds.
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    if (
+      e.clientX < r.left ||
+      e.clientX >= r.right ||
+      e.clientY < r.top ||
+      e.clientY >= r.bottom
+    ) {
+      dragOver = false;
+    }
+  }
+
+  async function onDrop(e: DragEvent): Promise<void> {
+    e.preventDefault();
+    const side = studyGroup ? sideFromEvent(e) : "replace";
+    dragOver = false;
+    if (!e.dataTransfer) return;
+    const files = await filesFromDataTransfer(e.dataTransfer);
+    if (side === "add") await addFiles(files);
+    else await loadFiles(files);
   }
 
   // Load the active study's anatomical and spectra when selection changes.
@@ -911,65 +942,76 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <section
         class="dropzone"
-        class:dragging={dragMain}
-        ondragover={(e) => {
-          e.preventDefault();
-          dragMain = true;
-        }}
-        ondragleave={() => (dragMain = false)}
-        ondrop={(e) => onDrop(e, "load")}
+        class:dragover={dragOver}
+        ondragenter={onDragOver}
+        ondragover={onDragOver}
+        ondragleave={onDragLeave}
+        ondrop={onDrop}
       >
-        <label>
-          <input type="file" webkitdirectory multiple onchange={onPick} />
-          <span>Choose a study folder…</span>
-        </label>
-        <p class="hint">…or drag a study folder here.</p>
+        <div class="dropzone-main">
+          <label class="file-btn">
+            <input type="file" webkitdirectory multiple onchange={onPick} />
+            <span>Choose a study folder…</span>
+          </label>
+          {#if studyGroup}
+            <button
+              type="button"
+              class="file-btn add"
+              onclick={() => addInput?.click()}
+              title="Add another folder (DICOM and/or NIfTI) to the loaded study."
+            >+ Add to study…</button>
+            <input
+              class="hidden-input"
+              bind:this={addInput}
+              type="file"
+              webkitdirectory
+              multiple
+              onchange={onAddPick}
+            />
+          {/if}
+        </div>
+        <p class="hint">
+          {#if studyGroup}
+            Or drag a folder here — drop on the <b>left</b> to replace, the
+            <b>right</b> to add.
+          {:else}
+            …or drag a study folder anywhere in this box.
+          {/if}
+        </p>
         {#if folderName}
           <p class="folder">📁 <code>{folderName}</code></p>
         {/if}
         {#if loading}<p class="info">Loading…</p>{/if}
+        {#if addNote}<p class="info">✓ {addNote}</p>{/if}
         {#if error}<p class="err">⚠ {error}</p>{/if}
-      </section>
-
-      {#if studyGroup}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <section
-          class="add-zone"
-          class:dragging={dragAdd}
-          ondragover={(e) => {
-            e.preventDefault();
-            dragAdd = true;
-          }}
-          ondragleave={() => (dragAdd = false)}
-          ondrop={(e) => onDrop(e, "add")}
-        >
-          <span class="add-title">Add to this study</span>
-          <div class="add-inputs">
-            <label class="add-btn">
-              <input type="file" webkitdirectory multiple onchange={onAddPick} />
-              <span>Add folder…</span>
-            </label>
-            <label class="add-btn">
-              <input type="file" multiple onchange={onAddPick} />
-              <span>Add files…</span>
-            </label>
-          </div>
-          <p class="hint">DICOM and NIfTI can be combined. Drag here to add.</p>
-          {#if addNote}<p class="info">✓ {addNote}</p>{/if}
-          {#if pendingAdd}
-            <div class="add-warn" role="alert">
-              <p>⚠ This looks like a different acquisition.</p>
-              <p class="reason">{pendingAdd.match.reason}</p>
-              <div class="add-warn-actions">
-                <button type="button" class="confirm" onclick={confirmPendingAdd}
-                  >Add anyway</button
-                >
-                <button type="button" onclick={cancelPendingAdd}>Cancel</button>
-              </div>
+        {#if pendingAdd}
+          <div class="add-warn" role="alert">
+            <p>⚠ This looks like a different acquisition.</p>
+            <p class="reason">{pendingAdd.match.reason}</p>
+            <div class="add-warn-actions">
+              <button type="button" class="confirm" onclick={confirmPendingAdd}
+                >Add anyway</button
+              >
+              <button type="button" onclick={cancelPendingAdd}>Cancel</button>
             </div>
-          {/if}
-        </section>
-      {/if}
+          </div>
+        {/if}
+
+        {#if dragOver}
+          <div class="drop-overlay">
+            {#if studyGroup}
+              <div class="drop-half" class:active={dropSide === "replace"}>
+                <span>↺ Replace study</span>
+              </div>
+              <div class="drop-half" class:active={dropSide === "add"}>
+                <span>＋ Add to study</span>
+              </div>
+            {:else}
+              <div class="drop-half active"><span>Drop to load study</span></div>
+            {/if}
+          </div>
+        {/if}
+      </section>
     </div>
 
     {#if studyGroup}
@@ -1300,34 +1342,66 @@
     .intake-left { flex-basis: 100%; }
   }
   .dropzone {
+    position: relative;
     border: 1px dashed #444;
     border-radius: 8px;
     padding: 1rem;
   }
-  .dropzone input { display: block; margin-bottom: 0.5rem; }
-  .dropzone.dragging,
-  .add-zone.dragging {
-    border-color: #5a86c2;
-    background: #18202c;
+  .dropzone.dragover { border-color: #5a86c2; }
+  .dropzone-main { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  /* The actual <input type=file> stays hidden so it can never intercept a
+     drop; the label / button is the visible affordance. */
+  .file-btn input,
+  .hidden-input { display: none; }
+  .file-btn {
+    display: inline-block;
+    background: #243044;
+    color: #dfe7f2;
+    border: 1px solid #3a517a;
+    border-radius: 5px;
+    padding: 0.35rem 0.8rem;
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+    user-select: none;
   }
-  .add-zone {
-    border: 1px dashed #3a3a3a;
+  .file-btn:hover { border-color: #5a86c2; background: #2a3a55; }
+  .file-btn.add {
+    background: #1c1c1c;
+    color: #ccc;
+    border-color: #444;
+  }
+  .file-btn.add:hover { border-color: #666; background: #242424; }
+  .hint { margin: 0.5rem 0 0; color: #777; font-size: 0.8rem; }
+  .hint b { color: #9ab; font-weight: 600; }
+  /* Drag overlay — only mounted while a drag hovers the box. Pointer-events off
+     so the section keeps receiving dragover/drop. */
+  .drop-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
     border-radius: 8px;
-    padding: 0.75rem 1rem;
-    background: #161616;
+    overflow: hidden;
+    pointer-events: none;
   }
-  .add-title {
-    display: block;
-    font-size: 0.8rem;
-    color: #aaa;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    margin-bottom: 0.4rem;
+  .drop-half {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(20, 26, 38, 0.82);
+    color: #9fb0c8;
+    font-weight: 600;
+    font-size: 0.95rem;
+    border: 2px dashed #2c3a52;
+    transition: background 0.08s, color 0.08s, border-color 0.08s;
   }
-  .add-inputs { display: flex; flex-wrap: wrap; gap: 0.75rem; }
-  .add-btn { font-size: 0.85rem; color: #ccc; }
-  .add-btn input { display: block; margin-bottom: 0.25rem; }
-  .hint { margin: 0.35rem 0 0; color: #777; font-size: 0.8rem; }
+  .drop-half + .drop-half { border-left: none; }
+  .drop-half.active {
+    background: rgba(46, 74, 122, 0.85);
+    color: #fff;
+    border-color: #5a86c2;
+  }
   .add-warn {
     margin-top: 0.6rem;
     border: 1px solid #7a5a1f;
