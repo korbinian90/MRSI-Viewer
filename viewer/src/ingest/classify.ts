@@ -391,6 +391,76 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
   return packages;
 }
 
+// ----- Cross-check (adding files to an already-loaded study) ----------------
+
+export type StudyVerdict = "match" | "mismatch" | "unverifiable";
+export interface StudyMatch {
+  verdict: StudyVerdict;
+  /** Human-readable explanation for the UI note / warning banner. */
+  reason: string;
+}
+
+/** Collect the distinct non-empty values of a field across classified files. */
+function distinct(
+  files: ClassifiedFile[],
+  pick: (cf: ClassifiedFile) => string | undefined,
+): Set<string> {
+  const out = new Set<string>();
+  for (const cf of files) {
+    const v = pick(cf);
+    if (v) out.add(v);
+  }
+  return out;
+}
+
+function intersects(a: Set<string>, b: Set<string>): boolean {
+  for (const v of a) if (b.has(v)) return true;
+  return false;
+}
+
+/**
+ * Decide whether `incoming` files belong to the same acquisition as the
+ * already-loaded `existing` study, so the UI can merge silently, warn, or block.
+ *
+ * - Both sides carry DICOM StudyInstanceUIDs and they overlap  -> "match".
+ * - Both sides carry UIDs but they are disjoint                -> "mismatch".
+ * - Either side carries no UID (NIfTI-only / header-less DICOM) -> "unverifiable"
+ *   (cannot be disproven — the normal case for DICOM+NIfTI combos). A differing
+ *   PatientName on both sides downgrades this to "mismatch".
+ */
+export function crossCheckStudy(
+  existing: ClassifiedFile[],
+  incoming: ClassifiedFile[],
+): StudyMatch {
+  const exUids = distinct(existing, (cf) => cf.studyInstanceUid);
+  const inUids = distinct(incoming, (cf) => cf.studyInstanceUid);
+
+  if (exUids.size > 0 && inUids.size > 0) {
+    if (intersects(exUids, inUids)) {
+      return { verdict: "match", reason: "Matching DICOM StudyInstanceUID." };
+    }
+    return {
+      verdict: "mismatch",
+      reason: `Different DICOM StudyInstanceUID (loaded ${[...exUids][0]}, added ${[...inUids][0]}).`,
+    };
+  }
+
+  // No UID on at least one side — fall back to PatientName when both expose it.
+  const exNames = distinct(existing, (cf) => cf.patientName);
+  const inNames = distinct(incoming, (cf) => cf.patientName);
+  if (exNames.size > 0 && inNames.size > 0 && !intersects(exNames, inNames)) {
+    return {
+      verdict: "mismatch",
+      reason: `Different PatientName (loaded ${[...exNames][0]}, added ${[...inNames][0]}).`,
+    };
+  }
+
+  return {
+    verdict: "unverifiable",
+    reason: "No DICOM StudyInstanceUID to verify against — added on trust.",
+  };
+}
+
 function getStudyDir(file: File): string {
   if (!file.webkitRelativePath) return "";
   const parts = file.webkitRelativePath.split("/");

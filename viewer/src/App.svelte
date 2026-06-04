@@ -6,10 +6,13 @@
     classify,
     group,
     groupFilesByStudy,
+    crossCheckStudy,
     type ClassifiedStudy,
     type ClassifiedFile,
     type StudyPackage,
+    type StudyMatch,
   } from "./ingest/classify";
+  import { filesFromDataTransfer } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import { loadMap, type MetaboliteMap } from "./ingest/map";
   import {
@@ -34,6 +37,15 @@
   let folderName = $state<string | null>(null);
   let studies = $state<StudyPackage[]>([]);
   let selectedStudyIndex = $state<number>(0);
+  /** Drag-highlight flags for the two drop targets (load vs add). */
+  let dragMain = $state(false);
+  let dragAdd = $state(false);
+  /** Transient confirmation note after a successful "Add files". */
+  let addNote = $state<string | null>(null);
+  /** Set when an "Add" looks like a different acquisition — awaits user confirm. */
+  let pendingAdd = $state<{ files: ClassifiedFile[]; match: StudyMatch } | null>(
+    null,
+  );
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
   let anatomical = $state<AnatomicalVolume | null>(null);
@@ -251,12 +263,11 @@
     return v;
   }
 
-  async function onPick(event: Event) {
-    const input = event.target as HTMLInputElement;
-    const files = input.files ? Array.from(input.files) : [];
+  /** Fresh load: classify a file set and replace any loaded study. */
+  async function loadFiles(files: File[]): Promise<void> {
     if (files.length === 0) return;
 
-    folderName = files[0].webkitRelativePath.split("/")[0] ?? "(root)";
+    folderName = files[0].webkitRelativePath.split("/")[0] || "(root)";
     studies = [];
     selectedStudyIndex = 0;
     anatomical = null;
@@ -277,6 +288,8 @@
     voxelCache.clear();
     smooth = false;
     activePpmRange = null;
+    addNote = null;
+    pendingAdd = null;
     error = null;
     loading = true;
 
@@ -292,6 +305,88 @@
       error = e instanceof Error ? e.message : String(e);
       loading = false;
     }
+  }
+
+  async function onPick(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const files = input.files ? Array.from(input.files) : [];
+    // Reset so picking the same folder twice re-fires onchange.
+    input.value = "";
+    await loadFiles(files);
+  }
+
+  /**
+   * Merge an extra file set into the loaded study. Cross-checks the acquisition
+   * first: matching / unverifiable data merges with a note; a different
+   * acquisition is held in `pendingAdd` for explicit confirmation.
+   */
+  async function addFiles(files: File[]): Promise<void> {
+    if (files.length === 0) return;
+    if (!activeStudy) {
+      // Nothing loaded yet — treat an "add" as a fresh load.
+      await loadFiles(files);
+      return;
+    }
+    addNote = null;
+    pendingAdd = null;
+    error = null;
+    loading = true;
+    try {
+      const incoming = await classify(files);
+      const real = incoming.filter((cf) => cf.category !== "ignored");
+      if (real.length === 0) {
+        throw new Error("No recognizable study files in the added selection.");
+      }
+      const match = crossCheckStudy(activeStudy.files, real);
+      if (match.verdict === "mismatch") {
+        pendingAdd = { files: real, match };
+        loading = false;
+        return;
+      }
+      mergeIncoming(real);
+      addNote = `Added ${real.length} file(s) — ${match.reason}`;
+    } catch (e: unknown) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  /** Append classified files to the active study (immutable, to trigger derives). */
+  function mergeIncoming(incoming: ClassifiedFile[]): void {
+    studies = studies.map((s, i) =>
+      i === selectedStudyIndex ? { ...s, files: [...s.files, ...incoming] } : s,
+    );
+  }
+
+  function confirmPendingAdd(): void {
+    if (!pendingAdd) return;
+    const { files, match } = pendingAdd;
+    mergeIncoming(files);
+    addNote = `Added ${files.length} file(s) despite mismatch — ${match.reason}`;
+    pendingAdd = null;
+  }
+
+  function cancelPendingAdd(): void {
+    pendingAdd = null;
+  }
+
+  async function onAddPick(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const files = input.files ? Array.from(input.files) : [];
+    input.value = "";
+    await addFiles(files);
+  }
+
+  /** Shared drop handler. `mode` selects fresh-load vs additive-merge. */
+  async function onDrop(event: DragEvent, mode: "load" | "add") {
+    event.preventDefault();
+    dragMain = false;
+    dragAdd = false;
+    if (!event.dataTransfer) return;
+    const files = await filesFromDataTransfer(event.dataTransfer);
+    if (mode === "load") await loadFiles(files);
+    else await addFiles(files);
   }
 
   // Load the active study's anatomical and spectra when selection changes.
@@ -811,42 +906,99 @@
     </p>
   </header>
 
-  <section class="dropzone">
-    <label>
-      <input type="file" webkitdirectory multiple onchange={onPick} />
-      <span>Choose a study folder…</span>
-    </label>
-    {#if folderName}
-      <p class="folder">📁 <code>{folderName}</code></p>
+  <div class="intake-row">
+    <div class="intake-left">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <section
+        class="dropzone"
+        class:dragging={dragMain}
+        ondragover={(e) => {
+          e.preventDefault();
+          dragMain = true;
+        }}
+        ondragleave={() => (dragMain = false)}
+        ondrop={(e) => onDrop(e, "load")}
+      >
+        <label>
+          <input type="file" webkitdirectory multiple onchange={onPick} />
+          <span>Choose a study folder…</span>
+        </label>
+        <p class="hint">…or drag a study folder here.</p>
+        {#if folderName}
+          <p class="folder">📁 <code>{folderName}</code></p>
+        {/if}
+        {#if loading}<p class="info">Loading…</p>{/if}
+        {#if error}<p class="err">⚠ {error}</p>{/if}
+      </section>
+
+      {#if studyGroup}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <section
+          class="add-zone"
+          class:dragging={dragAdd}
+          ondragover={(e) => {
+            e.preventDefault();
+            dragAdd = true;
+          }}
+          ondragleave={() => (dragAdd = false)}
+          ondrop={(e) => onDrop(e, "add")}
+        >
+          <span class="add-title">Add to this study</span>
+          <div class="add-inputs">
+            <label class="add-btn">
+              <input type="file" webkitdirectory multiple onchange={onAddPick} />
+              <span>Add folder…</span>
+            </label>
+            <label class="add-btn">
+              <input type="file" multiple onchange={onAddPick} />
+              <span>Add files…</span>
+            </label>
+          </div>
+          <p class="hint">DICOM and NIfTI can be combined. Drag here to add.</p>
+          {#if addNote}<p class="info">✓ {addNote}</p>{/if}
+          {#if pendingAdd}
+            <div class="add-warn" role="alert">
+              <p>⚠ This looks like a different acquisition.</p>
+              <p class="reason">{pendingAdd.match.reason}</p>
+              <div class="add-warn-actions">
+                <button type="button" class="confirm" onclick={confirmPendingAdd}
+                  >Add anyway</button
+                >
+                <button type="button" onclick={cancelPendingAdd}>Cancel</button>
+              </div>
+            </div>
+          {/if}
+        </section>
+      {/if}
+    </div>
+
+    {#if studyGroup}
+      <section class="manifest">
+        <h2>Manifest</h2>
+        <ul>
+          <li>{studyGroup.anatomicals.size} anatomical series</li>
+          <li>
+            {studyGroup.maps.size} metabolite map series
+          </li>
+          <li>
+            {spectraCubes.size}/{studyGroup.spectra.size} spectroscopy cubes loaded
+            {#if spectraCubes.size > 0}
+              (active variant: <code>{activeVariant}</code>)
+            {/if}
+          </li>
+          {#if studyGroup.gridSidecars.size > 0}
+            <li>{studyGroup.gridSidecars.size} grid.json sidecars</li>
+          {/if}
+          {#if studyGroup.metaJson}<li>meta.json present</li>{/if}
+          {#if studyGroup.ignored > 0}
+            <li class="muted">{studyGroup.ignored} ignored (.ima/.IceHead/etc.)</li>
+          {/if}
+        </ul>
+      </section>
     {/if}
-    {#if loading}<p class="info">Loading…</p>{/if}
-    {#if error}<p class="err">⚠ {error}</p>{/if}
-  </section>
+  </div>
 
   {#if studyGroup}
-    <section class="manifest">
-      <h2>Manifest</h2>
-      <ul>
-        <li>{studyGroup.anatomicals.size} anatomical series</li>
-        <li>
-          {studyGroup.maps.size} metabolite map series
-        </li>
-        <li>
-          {spectraCubes.size}/{studyGroup.spectra.size} spectroscopy cubes loaded
-          {#if spectraCubes.size > 0}
-            (active variant: <code>{activeVariant}</code>)
-          {/if}
-        </li>
-        {#if studyGroup.gridSidecars.size > 0}
-          <li>{studyGroup.gridSidecars.size} grid.json sidecars</li>
-        {/if}
-        {#if studyGroup.metaJson}<li>meta.json present</li>{/if}
-        {#if studyGroup.ignored > 0}
-          <li class="muted">{studyGroup.ignored} ignored (.ima/.IceHead/etc.)</li>
-        {/if}
-      </ul>
-    </section>
-
     <div class="controls">
       <div class="brain-controls">
         <label class="base-picker">
@@ -1129,21 +1281,89 @@
     border-color: #5a86c2;
   }
   .tagline { color: #888; margin-top: 0; }
+  /* Intake: chooser (+ add control) on the left, Manifest on the right. */
+  .intake-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 1rem;
+    margin: 1rem 0;
+  }
+  .intake-left {
+    flex: 1 1 60%;
+    min-width: 18rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  @media (max-width: 900px) {
+    .intake-left { flex-basis: 100%; }
+  }
   .dropzone {
     border: 1px dashed #444;
     border-radius: 8px;
     padding: 1rem;
-    margin: 1rem 0;
   }
   .dropzone input { display: block; margin-bottom: 0.5rem; }
+  .dropzone.dragging,
+  .add-zone.dragging {
+    border-color: #5a86c2;
+    background: #18202c;
+  }
+  .add-zone {
+    border: 1px dashed #3a3a3a;
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    background: #161616;
+  }
+  .add-title {
+    display: block;
+    font-size: 0.8rem;
+    color: #aaa;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 0.4rem;
+  }
+  .add-inputs { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+  .add-btn { font-size: 0.85rem; color: #ccc; }
+  .add-btn input { display: block; margin-bottom: 0.25rem; }
+  .hint { margin: 0.35rem 0 0; color: #777; font-size: 0.8rem; }
+  .add-warn {
+    margin-top: 0.6rem;
+    border: 1px solid #7a5a1f;
+    background: #2a2310;
+    border-radius: 6px;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.85rem;
+  }
+  .add-warn p { margin: 0 0 0.35rem; }
+  .add-warn .reason { color: #cba; font-size: 0.8rem; }
+  .add-warn-actions { display: flex; gap: 0.5rem; }
+  .add-warn-actions button {
+    background: #222;
+    color: #ddd;
+    border: 1px solid #444;
+    border-radius: 4px;
+    padding: 0.2rem 0.7rem;
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  .add-warn-actions button.confirm {
+    background: #3a2f12;
+    border-color: #8a6a2a;
+    color: #f1d9a0;
+  }
+  .add-warn-actions button:hover { border-color: #777; }
   .folder { margin: 0.25rem 0; color: #ccc; }
   .info { color: #6bd; margin: 0.25rem 0; }
   .err { color: #f77; margin: 0.25rem 0; }
   .manifest {
+    flex: 1 1 18rem;
+    align-self: stretch;
     background: #1a1a1a;
     border-radius: 8px;
     padding: 0.75rem 1rem;
-    margin-bottom: 1rem;
     font-size: 0.9rem;
   }
   .manifest h2 { margin: 0 0 0.5rem; font-size: 1rem; }
