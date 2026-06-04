@@ -420,25 +420,33 @@
       error = "Drop carried no data (event.dataTransfer was null).";
       return;
     }
+    const btn = side === "add" ? "+ Add to study" : "Choose a study folder";
+    const onFileProto = location.protocol === "file:";
+    // Chrome treats file:// as a unique origin and blocks the directory-read API
+    // (webkitGetAsEntry/readEntries) — depending on version it either throws an
+    // EncodingError or yields no files. Either way a dropped FOLDER can't be read
+    // on file://. The picker buttons and individual-file drops are unaffected.
+    const fileProtoHint =
+      `Folder drag-and-drop is blocked on a file:// page — Chrome won't let a ` +
+      `local page read a dropped folder. Use the "${btn}" button (it works here), ` +
+      `or serve the app over http (in viewer/: \`npm run preview\`) to drag folders.`;
     const itemCount = dt.items ? dt.items.length : -1;
     const typesStr = dt.types ? Array.from(dt.types).join(",") : "(none)";
     let files: File[] = [];
     try {
       files = await filesFromDataTransfer(dt);
     } catch (err) {
-      error = `Drop failed reading the folder: ${err instanceof Error ? err.message : String(err)}`;
       console.error("[drop] filesFromDataTransfer threw", err);
+      error = onFileProto
+        ? fileProtoHint
+        : `Drop failed reading the folder: ${err instanceof Error ? err.message : String(err)}`;
       return;
     }
     console.debug("[drop]", { side, itemCount, types: typesStr, files: files.length });
     if (files.length === 0) {
-      const btn = side === "add" ? "+ Add to study" : "Choose a study folder";
-      // Chrome blocks the directory-read API (webkitGetAsEntry/readEntries) on
-      // file:// pages, so a dropped FOLDER yields no files there. The picker
-      // button is unaffected; folder drag-drop works once served over http.
       error =
-        location.protocol === "file:" && itemCount > 0
-          ? `Folder drag-and-drop doesn't work on a file:// page — Chrome won't let a local page read dropped folders. Use the "${btn}" button (it works), or serve the app over http (in viewer/: \`npm run preview\`).`
+        onFileProto && itemCount > 0
+          ? fileProtoHint
           : `Drop saw ${itemCount} item(s) [types: ${typesStr}] but extracted 0 files. Use the "${btn}" button instead.`;
       return;
     }
