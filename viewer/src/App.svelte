@@ -37,6 +37,13 @@
   let folderName = $state<string | null>(null);
   let studies = $state<StudyPackage[]>([]);
   let selectedStudyIndex = $state<number>(0);
+  /** Folder drag-and-drop is disabled for now: the production target is a
+   *  single-file HTML opened directly in a browser (file:// origin), where
+   *  Chromium blocks reading dropped folders
+   *  (EncodingError). The picker buttons work there; drag-drop only works over
+   *  http. Flip to `true` to re-enable (e.g. if the app is later served over
+   *  http) — all the drag/drop plumbing below stays intact. */
+  const DRAG_DROP_ENABLED: boolean = false;
   /** True while a drag is hovering the dropzone (drives the highlight / split). */
   let dragOver = $state(false);
   /** Which half of the split the pointer is over while dragging. Only meaningful
@@ -389,7 +396,12 @@
   }
 
   function onDragOver(e: DragEvent): void {
-    e.preventDefault(); // required for the drop event to fire
+    e.preventDefault(); // also stops the browser from navigating to a dropped file
+    if (!DRAG_DROP_ENABLED) {
+      // Show the "no-drop" cursor; the matching onDrop no-op swallows the drop.
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+      return;
+    }
     if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
     dragOver = true;
     // Only offer the replace|add split once a study is loaded.
@@ -397,6 +409,7 @@
   }
 
   function onDragLeave(e: DragEvent): void {
+    if (!DRAG_DROP_ENABLED) return;
     // dragleave also fires when crossing onto child elements, so only clear the
     // highlight when the pointer actually leaves the box bounds.
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -411,8 +424,9 @@
   }
 
   async function onDrop(e: DragEvent): Promise<void> {
-    e.preventDefault();
+    e.preventDefault(); // swallow the drop so Edge doesn't navigate to the file
     e.stopPropagation();
+    if (!DRAG_DROP_ENABLED) return; // disabled on a file:// page
     const side = studyGroup ? sideFromEvent(e) : "replace";
     dragOver = false;
     const dt = e.dataTransfer;
@@ -966,7 +980,8 @@
       {/if}
     </div>
     <p class="tagline">
-      Drag an MRSI study folder to begin.
+      {#if DRAG_DROP_ENABLED}Drag or choose an MRSI study folder to begin.
+      {:else}Choose an MRSI study folder to begin.{/if}
       Everything happens locally — no upload.
     </p>
   </header>
@@ -1004,14 +1019,16 @@
             />
           {/if}
         </div>
-        <p class="hint">
-          {#if studyGroup}
-            Or drag a folder here — drop on the <b>left</b> to replace, the
-            <b>right</b> to add.
-          {:else}
-            …or drag a study folder anywhere in this box.
-          {/if}
-        </p>
+        {#if DRAG_DROP_ENABLED}
+          <p class="hint">
+            {#if studyGroup}
+              Or drag a folder here — drop on the <b>left</b> to replace, the
+              <b>right</b> to add.
+            {:else}
+              …or drag a study folder anywhere in this box.
+            {/if}
+          </p>
+        {/if}
         {#if folderName}
           <p class="folder">📁 <code>{folderName}</code></p>
         {/if}
@@ -1031,7 +1048,7 @@
           </div>
         {/if}
 
-        {#if dragOver}
+        {#if DRAG_DROP_ENABLED && dragOver}
           <div class="drop-overlay">
             {#if studyGroup}
               <div class="drop-half" class:active={dropSide === "replace"}>
