@@ -432,11 +432,14 @@
     }
     console.debug("[drop]", { side, itemCount, types: typesStr, files: files.length });
     if (files.length === 0) {
-      // Distinguish "no drop fired" (no message) from "fired but empty": this
-      // surfaces when the browser doesn't expose folder contents on drop.
+      const btn = side === "add" ? "+ Add to study" : "Choose a study folder";
+      // Chrome blocks the directory-read API (webkitGetAsEntry/readEntries) on
+      // file:// pages, so a dropped FOLDER yields no files there. The picker
+      // button is unaffected; folder drag-drop works once served over http.
       error =
-        `Drop saw ${itemCount} item(s) [types: ${typesStr}] but extracted 0 files. ` +
-        `Use the "${side === "add" ? "+ Add to study" : "Choose a study folder"}" button instead.`;
+        location.protocol === "file:" && itemCount > 0
+          ? `Folder drag-and-drop doesn't work on a file:// page — Chrome won't let a local page read dropped folders. Use the "${btn}" button (it works), or serve the app over http (in viewer/: \`npm run preview\`).`
+          : `Drop saw ${itemCount} item(s) [types: ${typesStr}] but extracted 0 files. Use the "${btn}" button instead.`;
       return;
     }
     if (side === "add") await addFiles(files);
