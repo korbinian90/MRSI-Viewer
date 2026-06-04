@@ -412,10 +412,33 @@
 
   async function onDrop(e: DragEvent): Promise<void> {
     e.preventDefault();
+    e.stopPropagation();
     const side = studyGroup ? sideFromEvent(e) : "replace";
     dragOver = false;
-    if (!e.dataTransfer) return;
-    const files = await filesFromDataTransfer(e.dataTransfer);
+    const dt = e.dataTransfer;
+    if (!dt) {
+      error = "Drop carried no data (event.dataTransfer was null).";
+      return;
+    }
+    const itemCount = dt.items ? dt.items.length : -1;
+    const typesStr = dt.types ? Array.from(dt.types).join(",") : "(none)";
+    let files: File[] = [];
+    try {
+      files = await filesFromDataTransfer(dt);
+    } catch (err) {
+      error = `Drop failed reading the folder: ${err instanceof Error ? err.message : String(err)}`;
+      console.error("[drop] filesFromDataTransfer threw", err);
+      return;
+    }
+    console.debug("[drop]", { side, itemCount, types: typesStr, files: files.length });
+    if (files.length === 0) {
+      // Distinguish "no drop fired" (no message) from "fired but empty": this
+      // surfaces when the browser doesn't expose folder contents on drop.
+      error =
+        `Drop saw ${itemCount} item(s) [types: ${typesStr}] but extracted 0 files. ` +
+        `Use the "${side === "add" ? "+ Add to study" : "Choose a study folder"}" button instead.`;
+      return;
+    }
     if (side === "add") await addFiles(files);
     else await loadFiles(files);
   }
