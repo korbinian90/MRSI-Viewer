@@ -70,6 +70,12 @@
   // DICOM's own header. Null when no companion grid is available.
   let gridGeom = $state<GridGeometry | null>(null);
   let activeVariant = $state<Variant>("walinet");
+  // When on, the spectrum trace uses the windowed series (Spectra_window*,
+  // spatially masked to the model VOI and spectrally cropped) instead of the
+  // full Spectra. Defaults to on whenever the selected suppression actually
+  // has a windowed series (see effect below); the user can override per
+  // suppression.
+  let useWindowed = $state(false);
   // Last pick is kept so that toggling activeVariant re-extracts the spectrum
   // at the same voxel from the new cubes.
   let lastPick = $state<PickedVoxel | null>(null);
@@ -417,11 +423,28 @@
     updateSpectrumPanel(picked);
   }
 
-  // Reactively re-extract the spectrum when the variant changes (same voxel,
-  // different suppression). We re-read `activeVariant` here so Svelte tracks it.
+  // Reactively re-extract the spectrum when the variant or windowed toggle
+  // changes (same voxel, different series). We re-read both here so Svelte
+  // tracks them.
   $effect(() => {
     activeVariant;
+    useWindowed;
     if (lastPick) updateSpectrumPanel(lastPick);
+  });
+
+  // Whether the currently selected suppression actually ships a windowed
+  // (Spectra_window*) series. Gates the WINDOWED toggle and drives its default.
+  const windowedAvailable = $derived.by(() => {
+    const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
+    return spectraCubes.has(`Spectra_window${suffix}`);
+  });
+
+  // Start with WINDOWED active whenever the selected suppression has a windowed
+  // series. Only depends on `windowedAvailable`, so switching suppression (or
+  // loading new data) resets the default, while a manual toggle within the same
+  // suppression sticks (toggling `useWindowed` doesn't re-trigger this effect).
+  $effect(() => {
+    useWindowed = windowedAvailable;
   });
 
   function pickPreferredVariantFromAvailable(avail: Variant[]): Variant {
@@ -457,9 +480,13 @@
     // Hz) at the same point count, so they are resampled onto the spectrum's ppm
     // axis by physical ppm below (not index-aligned, which would stretch them
     // off the peaks by the SW ratio).
+    // WINDOWED on prefers the masked/cropped window series; otherwise use the
+    // full Spectra. Either way fall back to whichever exists so brain voxels
+    // outside the VOI (full only) and window-only exports both still render.
+    const fullCube = spectraCubes.get(`Spectra${suffix}`);
+    const windowCube = spectraCubes.get(`Spectra_window${suffix}`);
     const spectrumCube =
-      spectraCubes.get(`Spectra${suffix}`) ??
-      spectraCubes.get(`Spectra_window${suffix}`);
+      useWindowed && windowCube ? windowCube : (fullCube ?? windowCube);
 
     if (!spectrumCube) {
       ppm = null;
@@ -957,6 +984,17 @@
           placeholder="auto"
         />
       </label>
+      <button
+        type="button"
+        class="toggle-btn"
+        class:active={useWindowed}
+        aria-pressed={useWindowed}
+        disabled={!windowedAvailable}
+        onclick={() => (useWindowed = !useWindowed)}
+        title={windowedAvailable
+          ? "Show the windowed spectrum series (masked to the model VOI, spectrally cropped) instead of the full Spectra."
+          : "No windowed series available for the selected suppression."}
+      >WINDOWED</button>
       <label class="slider-input">
         Line ×
         <input type="range" min="0.5" max="3" step="0.25" bind:value={lineWidth} />
@@ -1186,6 +1224,11 @@
     outline: 1px solid #5a86c2;
     outline-offset: 1px;
   }
+  .toggle-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .toggle-btn:disabled:hover { color: #bbb; border-color: #333; }
 
   .mode-group {
     display: inline-flex;
