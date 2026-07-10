@@ -20,6 +20,12 @@ export interface DmiSidecar {
   isTimeDomain?: boolean;
   /** Imaginary-part sign for the FFT (see SpectraCube.imagSign). Default +1. */
   imagSign?: 1 | -1;
+  /** Total field of view in mm across the largest matrix dimension. The Julia
+   *  reco writes a 1 mm placeholder affine (no real geometry), which makes the
+   *  NiiVue crosshair a whole voxel thick and the display mm-less. Given the FOV
+   *  we rebuild a centred isotropic affine. Defaults to a plausible whole-head
+   *  2H FOV when absent. */
+  fovMm?: number;
 }
 
 interface Nifti1Header {
@@ -92,6 +98,32 @@ function nextPow2(n: number): number {
   return p;
 }
 
+/** Centred isotropic voxel->world (RAS) affine: `fovMm` across the largest
+ *  matrix dimension, orientation signs from `orient` (the source affine's
+ *  diagonal), volume centred on the origin. */
+function centredAffine(
+  X: number,
+  Y: number,
+  Z: number,
+  fovMm: number,
+  orient: Float64Array,
+): Float64Array {
+  const vox = fovMm / Math.max(X, Y, Z);
+  const dims = [X, Y, Z];
+  const signs = [
+    Math.sign(orient[0]) || -1,
+    Math.sign(orient[5]) || 1,
+    Math.sign(orient[10]) || 1,
+  ];
+  const a = new Float64Array(16);
+  a[15] = 1;
+  for (let i = 0; i < 3; i++) {
+    a[i * 4 + i] = signs[i] * vox;
+    a[i * 4 + 3] = (-signs[i] * vox * (dims[i] - 1)) / 2; // centre on origin
+  }
+  return a;
+}
+
 export interface DmiLoad {
   cube: SpectraCube;
   /** Synthesized 3D "total signal" NIfTI for the brain view (base image). */
@@ -146,6 +178,14 @@ export async function loadDmi(
     }
   }
 
+  // The reco writes a 1 mm placeholder affine, which gives an ~18 mm FOV where
+  // NiiVue's crosshair (clamped to a 1 mm-in-world minimum) is a whole voxel
+  // thick, and the display carries no real mm. Rebuild a centred isotropic
+  // affine from the FOV (default a plausible whole-head 2H FOV), preserving the
+  // source orientation signs. The cube and base image share it, so voxel picking
+  // stays 1:1.
+  const aff = centredAffine(X, Y, Z, meta.fovMm ?? 220, h.affine);
+
   const cube: SpectraCube = {
     name,
     shape: [X, Y, Z, Tpad],
@@ -160,13 +200,13 @@ export async function loadDmi(
     spectralWidthHz: meta.spectralWidthHz,
     isTimeDomain: meta.isTimeDomain ?? true,
     imagSign,
-    voxelToRasMm: h.affine,
-    rasMmToVoxel: invert4x4(h.affine),
+    voxelToRasMm: aff,
+    rasMmToVoxel: invert4x4(aff),
     file: new File([reordered.buffer], `${name}.f32`),
     dataOffset: 0,
   };
 
-  const baseImage = buildNifti3dFloat32(total, [X, Y, Z], h.affine, `${name}_signal`);
+  const baseImage = buildNifti3dFloat32(total, [X, Y, Z], aff, `${name}_signal`);
   return { cube, baseImage, baseName: `${name}_signal` };
 }
 
