@@ -84,7 +84,6 @@ async function classifyOne(file: File): Promise<ClassifiedFile> {
   }
 
   // Special sidecars
-  if (file.name === "meta.json") return { file, category: "meta-json" };
   if (file.name.endsWith(".grid.json")) {
     return {
       file,
@@ -92,6 +91,9 @@ async function classifyOne(file: File): Promise<ClassifiedFile> {
       arrayName: file.name.slice(0, -".grid.json".length),
     };
   }
+  // meta.json (study meta) and any other loose .json (e.g. a DMI spectral
+  // sidecar) are kept as meta-json so the loader can read them.
+  if (file.name.endsWith(".json")) return { file, category: "meta-json" };
 
   // NIfTI by extension + filename pattern
   if (file.name.endsWith(".nii") || file.name.endsWith(".nii.gz")) {
@@ -106,8 +108,12 @@ async function classifyOne(file: File): Promise<ClassifiedFile> {
   return classifyDicomByHeader(file);
 }
 
-function classifyNifti(file: File): ClassifiedFile {
+async function classifyNifti(file: File): Promise<ClassifiedFile> {
   const stem = stripNiftiSuffix(file.name);
+  // A complex-valued NIfTI is a spectroscopy cube (e.g. 2H DMI reconstruction).
+  if (await isComplexNifti(file)) {
+    return { file, category: "spectra-nifti", arrayName: stem };
+  }
   if (ANATOMICAL_NAME_TOKENS.some((t) => stem.includes(t))) {
     return { file, category: "anatomical-nifti", arrayName: stem };
   }
@@ -115,6 +121,24 @@ function classifyNifti(file: File): ClassifiedFile {
     return { file, category: "spectra-nifti", arrayName: stem };
   }
   return { file, category: "map-nifti", arrayName: stem };
+}
+
+/** Peek a NIfTI-1 header's datatype field (offset 70) for a complex code
+ *  (32 = complex64, 1792 = complex128). Uncompressed .nii only; a .nii.gz
+ *  falls through to the name-based path. */
+async function isComplexNifti(file: File): Promise<boolean> {
+  if (file.name.endsWith(".gz")) return false;
+  try {
+    const head = new Uint8Array(await file.slice(0, 72).arrayBuffer());
+    if (head.length < 72) return false;
+    const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
+    let little = dv.getInt32(0, true) === 348;
+    if (!little && dv.getInt32(0, false) !== 348) return false;
+    const datatype = dv.getInt16(70, little);
+    return datatype === 32 || datatype === 1792;
+  } catch {
+    return false;
+  }
 }
 
 function classifyDicomByName(file: File): ClassifiedFile | null {

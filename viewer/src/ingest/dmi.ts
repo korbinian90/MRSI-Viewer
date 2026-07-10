@@ -1,0 +1,242 @@
+// Deuterium metabolic imaging (DMI, 2H MRSI) ingest.
+//
+// The reconstruction (reconstruct_dmi.jl -> MRSI.jl) writes a COMPLEX64 NIfTI
+// cube [X, Y, Z, T] plus a small JSON sidecar with the spectral metadata that
+// NIfTI can't carry (spectral width, 2H Larmor frequency, HDO reference). DMI
+// cubes are tiny (a 18x18x17x66 cube is ~3 MB), so unlike the 1H DICOM path we
+// just load the whole thing, reorder it into the viewer's per-voxel-contiguous
+// layout, and hand back a normal SpectraCube plus a 3D "total signal" volume
+// for the brain view to click on (2H has no separate anatomical).
+
+import type { SpectraCube } from "./spectra";
+
+/** Metadata the complex NIfTI can't carry — emitted by reconstruct_dmi.jl. */
+export interface DmiSidecar {
+  spectralWidthHz: number;
+  spectrometerFrequencyMhz: number;
+  /** ppm of the carrier / dominant water (HDO) line, e.g. 4.8 for 2H. */
+  referencePpm: number;
+  /** True if the cube is a time-domain FID (needs FFT). Default true. */
+  isTimeDomain?: boolean;
+  /** Imaginary-part sign for the FFT (see SpectraCube.imagSign). Default +1. */
+  imagSign?: 1 | -1;
+}
+
+interface Nifti1Header {
+  dims: number[]; // [ndim, d1..d7]
+  datatype: number;
+  bitpix: number;
+  voxOffset: number;
+  /** 4x4 row-major voxel->world (RAS) affine, from srow_* or a scale fallback. */
+  affine: Float64Array;
+  little: boolean;
+}
+
+const DT_FLOAT32 = 16;
+const DT_COMPLEX64 = 32; // 2 x float32
+
+/** Parse a NIfTI-1 (.nii, uncompressed) header. */
+export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
+  const dv = new DataView(buf);
+  // sizeof_hdr is 348; if it doesn't read as 348 either endianness is swapped.
+  let little = true;
+  let sizeof = dv.getInt32(0, true);
+  if (sizeof !== 348) {
+    sizeof = dv.getInt32(0, false);
+    if (sizeof !== 348) throw new Error("dmi: not a NIfTI-1 file (bad sizeof_hdr)");
+    little = false;
+  }
+  const i16 = (o: number) => dv.getInt16(o, little);
+  const f32 = (o: number) => dv.getFloat32(o, little);
+  const dims: number[] = [];
+  for (let i = 0; i < 8; i++) dims.push(i16(40 + i * 2));
+  const datatype = i16(70);
+  const bitpix = i16(72);
+  const voxOffset = f32(108);
+  // srow_x/y/z at 280/296/312 (4 floats each) give the voxel->world affine.
+  const affine = new Float64Array(16);
+  affine[15] = 1;
+  const sformCode = i16(254);
+  if (sformCode > 0) {
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 4; c++) affine[r * 4 + c] = f32(280 + r * 16 + c * 4);
+  } else {
+    // Fall back to a pixdim scale (pixdim[1..3] at 80).
+    for (let i = 0; i < 3; i++) affine[i * 4 + i] = f32(80 + (i + 1) * 4) || 1;
+  }
+  return { dims, datatype, bitpix, voxOffset, affine, little };
+}
+
+/** Read the whole complex64 cube as interleaved [re, im] float32 in NIfTI
+ *  (column-major, X fastest, T slowest) order. */
+function readComplexCube(buf: ArrayBuffer, h: Nifti1Header): Float32Array {
+  if (h.datatype !== DT_COMPLEX64) {
+    throw new Error(`dmi: expected complex64 NIfTI (datatype 32), got ${h.datatype}`);
+  }
+  const [, X, Y, Z, T] = h.dims;
+  const n = X * Y * Z * (T || 1);
+  const off = h.voxOffset || 352;
+  if (h.little) {
+    // Zero-copy view of the interleaved re/im float32 pairs.
+    return new Float32Array(buf, off, n * 2);
+  }
+  const out = new Float32Array(n * 2);
+  const dv = new DataView(buf);
+  for (let i = 0; i < n * 2; i++) out[i] = dv.getFloat32(off + i * 4, false);
+  return out;
+}
+
+function nextPow2(n: number): number {
+  let p = 1;
+  while (p < n) p <<= 1;
+  return p;
+}
+
+export interface DmiLoad {
+  cube: SpectraCube;
+  /** Synthesized 3D "total signal" NIfTI for the brain view (base image). */
+  baseImage: File;
+  baseName: string;
+}
+
+/**
+ * Build a SpectraCube + a 3D base image from a complex NIfTI DMI cube.
+ * `niftiFile` is the reco_deuterium.nii; `meta` comes from its JSON sidecar.
+ */
+export async function loadDmi(
+  niftiFile: File,
+  meta: DmiSidecar,
+  name = "DMI",
+): Promise<DmiLoad> {
+  const buf = await niftiFile.arrayBuffer();
+  const h = parseNifti1Header(buf);
+  if (h.dims[0] < 4) throw new Error(`dmi: expected a 4D+ cube, got ${h.dims[0]}D`);
+  const [, X, Y, Z, T] = h.dims;
+  const src = readComplexCube(buf, h); // interleaved re/im, column-major, T slowest
+
+  const imagSign = meta.imagSign ?? 1;
+
+  // voxelSpectrum's FFT is radix-2, so zero-fill each FID to the next power of
+  // two (66 -> 128). Zero-filling is standard MRS practice and also interpolates
+  // the display; the spectral width (and thus the ppm span) is unchanged, only
+  // the sampling gets finer.
+  const Tpad = nextPow2(T);
+
+  // Reorder column-major [X,Y,Z,T] -> viewer stride [Z,Y,X,T] with T contiguous
+  // per voxel (zero-filled to Tpad), and collapse to per-voxel total signal for
+  // the base image. Float32Array starts zeroed, so the pad region is 0.
+  const reordered = new Float32Array(X * Y * Z * Tpad * 2);
+  const total = new Float32Array(X * Y * Z); // [Z,Y,X] to match the NIfTI we synthesize
+  for (let z = 0; z < Z; z++) {
+    for (let y = 0; y < Y; y++) {
+      for (let x = 0; x < X; x++) {
+        const vox = (z * Y + y) * X + x;
+        let acc = 0;
+        for (let t = 0; t < T; t++) {
+          const s = (x + X * (y + Y * (z + Z * t))) * 2; // source complex index
+          const d = (vox * Tpad + t) * 2; // dest complex index (T contiguous)
+          const re = src[s];
+          const im = src[s + 1];
+          reordered[d] = re;
+          reordered[d + 1] = im;
+          acc += Math.hypot(re, im);
+        }
+        total[vox] = acc;
+      }
+    }
+  }
+
+  const cube: SpectraCube = {
+    name,
+    shape: [X, Y, Z, Tpad],
+    grid: {
+      signal_length: Tpad,
+      dwelltime_ns: 1e9 / meta.spectralWidthHz,
+      interval_a: 0,
+      interval_b: Tpad,
+    },
+    spectrometerFrequencyMhz: meta.spectrometerFrequencyMhz,
+    referencePpm: meta.referencePpm,
+    spectralWidthHz: meta.spectralWidthHz,
+    isTimeDomain: meta.isTimeDomain ?? true,
+    imagSign,
+    voxelToRasMm: h.affine,
+    rasMmToVoxel: invert4x4(h.affine),
+    file: new File([reordered.buffer], `${name}.f32`),
+    dataOffset: 0,
+  };
+
+  const baseImage = buildNifti3dFloat32(total, [X, Y, Z], h.affine, `${name}_signal`);
+  return { cube, baseImage, baseName: `${name}_signal` };
+}
+
+/** Synthesize a minimal NIfTI-1 (.nii) File from a 3D float32 volume in
+ *  [Z,Y,X]-slowest order (NIfTI column-major X-fastest), for NiiVue. */
+function buildNifti3dFloat32(
+  data: Float32Array, // indexed (z*Y+y)*X+x
+  [X, Y, Z]: [number, number, number],
+  affine: Float64Array,
+  descrip: string,
+): File {
+  const HDR = 352;
+  const out = new ArrayBuffer(HDR + data.length * 4);
+  const dv = new DataView(out);
+  dv.setInt32(0, 348, true); // sizeof_hdr
+  dv.setInt16(40, 3, true); // dim[0] = 3
+  dv.setInt16(42, X, true);
+  dv.setInt16(44, Y, true);
+  dv.setInt16(46, Z, true);
+  dv.setInt16(48, 1, true);
+  dv.setInt16(50, 1, true);
+  dv.setInt16(52, 1, true);
+  dv.setInt16(54, 1, true);
+  dv.setInt16(70, DT_FLOAT32, true); // datatype float32
+  dv.setInt16(72, 32, true); // bitpix
+  dv.setFloat32(76, 0, true); // slice_start
+  dv.setFloat32(80, 1, true); // pixdim[0]
+  dv.setFloat32(84, Math.abs(affine[0]) || 1, true); // pixdim[1..3]
+  dv.setFloat32(88, Math.abs(affine[5]) || 1, true);
+  dv.setFloat32(92, Math.abs(affine[10]) || 1, true);
+  dv.setFloat32(108, HDR, true); // vox_offset
+  dv.setFloat32(112, 1, true); // scl_slope
+  // sform: copy the source affine so the base image and cube share geometry.
+  dv.setInt16(254, 1, true); // sform_code = SCANNER_ANAT
+  for (let r = 0; r < 3; r++)
+    for (let c = 0; c < 4; c++) dv.setFloat32(280 + r * 16 + c * 4, affine[r * 4 + c], true);
+  // magic "n+1\0"
+  dv.setUint8(344, 0x6e);
+  dv.setUint8(345, 0x2b);
+  dv.setUint8(346, 0x31);
+  dv.setUint8(347, 0x00);
+  // data: NIfTI is X-fastest; our `data` is already (z*Y+y)*X+x = X-fastest.
+  new Float32Array(out, HDR).set(data);
+  void descrip;
+  return new File([out], `${descrip}.nii`);
+}
+
+/** Invert a 4x4 row-major affine (returns null-safe identity on singular). */
+function invert4x4(m: Float64Array): Float64Array {
+  const a = m;
+  const inv = new Float64Array(16);
+  inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] + a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
+  inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] - a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
+  inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] + a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
+  inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] - a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+  inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] - a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
+  inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] + a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
+  inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] - a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
+  inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] + a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
+  inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] + a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
+  inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] - a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
+  inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] + a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
+  inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] - a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
+  inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] - a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
+  inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] + a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
+  inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] - a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
+  inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
+  let det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+  if (!det) return Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  det = 1 / det;
+  for (let i = 0; i < 16; i++) inv[i] *= det;
+  return inv;
+}

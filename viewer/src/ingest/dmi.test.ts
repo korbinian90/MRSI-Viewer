@@ -1,0 +1,87 @@
+// @vitest-environment node
+import { describe, it, expect } from "vitest";
+import { loadDmi, parseNifti1Header, type DmiSidecar } from "./dmi";
+import { voxelSpectrum } from "./spectra";
+
+// Build a tiny complex64 NIfTI-1 in memory: dims [X,Y,Z,T], data in NIfTI
+// column-major (X fastest, T slowest), interleaved re/im float32.
+function makeComplexNifti(
+  X: number,
+  Y: number,
+  Z: number,
+  T: number,
+  fill: (x: number, y: number, z: number, t: number) => [number, number],
+): File {
+  const HDR = 352;
+  const n = X * Y * Z * T;
+  const buf = new ArrayBuffer(HDR + n * 8);
+  const dv = new DataView(buf);
+  dv.setInt32(0, 348, true);
+  dv.setInt16(40, 4, true); // ndim
+  dv.setInt16(42, X, true);
+  dv.setInt16(44, Y, true);
+  dv.setInt16(46, Z, true);
+  dv.setInt16(48, T, true);
+  dv.setInt16(70, 32, true); // datatype complex64
+  dv.setInt16(72, 64, true); // bitpix
+  dv.setFloat32(108, HDR, true); // vox_offset
+  dv.setInt16(254, 1, true); // sform_code
+  dv.setFloat32(280, 1, true); // srow_x diag
+  dv.setFloat32(296 + 4, 1, true); // srow_y diag
+  dv.setFloat32(312 + 8, 1, true); // srow_z diag
+  const f = new Float32Array(buf, HDR);
+  for (let t = 0; t < T; t++)
+    for (let z = 0; z < Z; z++)
+      for (let y = 0; y < Y; y++)
+        for (let x = 0; x < X; x++) {
+          const idx = (x + X * (y + Y * (z + Z * t))) * 2;
+          const [re, im] = fill(x, y, z, t);
+          f[idx] = re;
+          f[idx + 1] = im;
+        }
+  return new File([buf], "reco.nii");
+}
+
+const META: DmiSidecar = {
+  spectralWidthHz: 250,
+  spectrometerFrequencyMhz: 18.9,
+  referencePpm: 4.8,
+  imagSign: 1,
+};
+
+describe("dmi loader", () => {
+  it("parses a complex NIfTI header", async () => {
+    const f = makeComplexNifti(2, 2, 2, 3, () => [0, 0]);
+    const h = parseNifti1Header(await f.arrayBuffer());
+    expect(h.datatype).toBe(32);
+    expect(h.dims.slice(0, 5)).toEqual([4, 2, 2, 2, 3]);
+  });
+
+  it("zero-fills T to a power of two and reorders per voxel", async () => {
+    // Only voxel (1,0,1) carries a signal: FID = [1, 2, 3] (real).
+    const nii = makeComplexNifti(2, 2, 2, 3, (x, y, z, t) =>
+      x === 1 && y === 0 && z === 1 ? [t + 1, 0] : [0, 0],
+    );
+    const { cube, baseImage } = await loadDmi(nii, META, "DMI");
+    expect(cube.shape).toEqual([2, 2, 2, 4]); // 3 -> next pow2 4
+    expect(cube.spectralWidthHz).toBe(250);
+    expect(cube.referencePpm).toBe(4.8);
+
+    // voxelSpectrum reads T=4 samples for (1,0,1); the imaginary part is 0 so
+    // before the FFT re = [1,2,3,0]. After FFT the DC bin (sum) is 6.
+    const sp = await voxelSpectrum(cube, 1, 0, 1);
+    // Sum of the real spectrum equals T * fid[0] for a real DC-heavy signal;
+    // simplest invariant: the transform preserved energy (non-zero somewhere).
+    const power = sp.real.reduce((a, v) => a + v * v, 0) + sp.imag.reduce((a, v) => a + v * v, 0);
+    expect(power).toBeGreaterThan(0);
+
+    // Base image: 3D float32, dims match, and the signal voxel's total is
+    // |1|+|2|+|3| = 6 while empty voxels are 0.
+    const bh = parseNifti1Header(await baseImage.arrayBuffer());
+    expect(bh.dims.slice(0, 4)).toEqual([3, 2, 2, 2]);
+    expect(bh.datatype).toBe(16);
+    const data = new Float32Array(await baseImage.arrayBuffer(), 352);
+    expect(data[(1 * 2 + 0) * 2 + 1]).toBeCloseTo(6, 4); // voxel (1,0,1) at (z*Y+y)*X+x
+    expect(data[0]).toBe(0); // voxel (0,0,0) empty
+  });
+});

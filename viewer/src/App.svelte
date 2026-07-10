@@ -14,6 +14,7 @@
   } from "./ingest/classify";
   import { filesFromDataTransfer } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
+  import { loadDmi, type DmiSidecar } from "./ingest/dmi";
   import { loadMap, type MetaboliteMap } from "./ingest/map";
   import {
     loadSpectraCube,
@@ -74,6 +75,9 @@
         : studyGroup.maps,
   );
   let anatomical = $state<AnatomicalVolume | null>(null);
+  /** Base image synthesized from a DMI cube (total-signal collapse) when the
+   *  study has no anatomical/map to click on. */
+  let dmiBaseImage = $state<AnatomicalVolume | null>(null);
   /** Which anatomical series is shown as the NiiVue base image. The pick->cube
    *  mapping always goes through the PatrefImage grid, so the base image is a
    *  free choice (PatrefImage, PrescanImage variants, an MPRAGE, …). */
@@ -326,23 +330,29 @@
       // actually read — a short read or missing magic points at the file
       // delivery, not the data on disk.
       const ignored = classified.filter((c) => c.category === "ignored");
+      const zeroByte = files.filter((f) => f.size === 0).length;
       if (files.length > 0 && ignored.length > files.length * 0.5) {
-        const samples = await Promise.all(
-          ignored.slice(0, 3).map(async (cf) => {
-            const b = new Uint8Array(await cf.file.slice(0, 200).arrayBuffer());
-            return {
-              name: cf.file.name,
-              size: cf.file.size,
-              bytesRead: b.length,
-              magicAt128: Array.from(b.slice(128, 132))
-                .map((n) => String.fromCharCode(n))
-                .join(""),
-            };
-          }),
-        );
         console.warn(
-          `[ingest] ${ignored.length}/${files.length} files ignored (not recognized as DICOM). Samples:`,
-          samples,
+          `[ingest] ${ignored.length}/${files.length} files not recognized as DICOM; ` +
+            `${zeroByte} reported 0 bytes.`,
+        );
+      }
+      // Every file unreadable AND most report 0 bytes despite having content on
+      // disk: on Windows this is the 260-char MAX_PATH limit — the browser can't
+      // open files nested past ~260 chars of full path, so it hands them over
+      // empty. Give an actionable error instead of a baffling "nothing loaded".
+      if (
+        files.length > 0 &&
+        ignored.length === files.length &&
+        zeroByte > files.length * 0.5
+      ) {
+        throw new Error(
+          `All ${files.length} selected files came through empty ` +
+            `(${zeroByte} reported 0 bytes) even though they have content on disk. ` +
+            `On Windows this almost always means the file paths are too long — over ` +
+            `the 260-character limit — so the browser can't open them. Move or copy ` +
+            `the study to a much shorter folder (e.g. C:\\mrs\\ or D:\\mrs\\) and load ` +
+            `that instead.`,
         );
       }
 
@@ -575,6 +585,7 @@
     baselineIm = null;
     cubeVoxel = null;
     gridGeom = null;
+    dmiBaseImage = null;
     mapCache.clear();
     voxelCache.clear();
 
@@ -592,16 +603,28 @@
         });
 
         // Load all spectroscopy series first — they are the point of the viewer
-        // and do not depend on the base image.
+        // and do not depend on the base image. A complex NIfTI cube (2H DMI)
+        // goes through loadDmi (which also yields a collapsed 3D base image);
+        // DICOM series go through loadSpectraCube.
         const entries = [...studyGroup.spectra.entries()];
         const results = await Promise.all(
-          entries.map(([sname, files]) =>
-            loadSpectraCube(files.map((cf) => cf.file), sname)
-              .then((cube): [string, SpectraCube] => [sname, cube])
-              .catch((e: unknown) => {
+          entries.map(
+            async ([sname, files]): Promise<[string, SpectraCube] | null> => {
+              const first = files[0].file;
+              try {
+                if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
+                  const meta = await dmiMetaFromStudy(studyGroup);
+                  const { cube, baseImage, baseName } = await loadDmi(first, meta, sname);
+                  dmiBaseImage = { name: baseName, niftiFile: baseImage };
+                  return [sname, cube];
+                }
+                const cube = await loadSpectraCube(files.map((cf) => cf.file), sname);
+                return [sname, cube];
+              } catch (e: unknown) {
                 console.warn(`spectra load failed for ${sname}:`, e);
                 return null;
-              }),
+              }
+            },
           ),
         );
         const loaded = new Map<string, SpectraCube>();
@@ -625,6 +648,10 @@
           pickPreferredAnatomical(studyGroup) ?? firstBaseChoice(studyGroup);
         if (base) {
           selectedAnatomicalName = base[0];
+        } else if (dmiBaseImage) {
+          // DMI: no anatomical/map series — the base-loading effect below uses
+          // the collapsed cube image directly.
+          selectedAnatomicalName = null;
         } else {
           selectedAnatomicalName = null;
           const g = studyGroup;
@@ -648,8 +675,14 @@
   // The pick->cube mapping is unaffected: it always uses the PatrefImage grid.
   $effect(() => {
     const name = selectedAnatomicalName;
-    if (!studyGroup || !name) {
+    if (!studyGroup) {
       anatomical = null;
+      return;
+    }
+    if (!name) {
+      // No anatomical/map series selected — fall back to the DMI collapse (or
+      // null when there is nothing to show).
+      anatomical = dmiBaseImage;
       return;
     }
     const files = studyGroup.anatomicals.get(name) ?? studyGroup.maps.get(name);
@@ -766,7 +799,12 @@
     const fullCube = spectraCubes.get(`Spectra${suffix}`);
     const windowCube = spectraCubes.get(`Spectra_window${suffix}`);
     const spectrumCube =
-      useWindowed && windowCube ? windowCube : (fullCube ?? windowCube);
+      (useWindowed && windowCube ? windowCube : (fullCube ?? windowCube)) ??
+      // DMI / single-cube studies don't use the Spectra/Fits/Baselines naming;
+      // fall back to the only cube present.
+      (spectraCubes.size === 1
+        ? spectraCubes.values().next().value
+        : undefined);
 
     if (!spectrumCube) {
       ppm = null;
@@ -930,6 +968,34 @@
   ): [string, ClassifiedFile[]] | null {
     const m = g.maps.entries().next().value;
     return m ? [m[0], m[1]] : null;
+  }
+
+  /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's
+   *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
+   *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
+   *  so the reconstruction writes them alongside. */
+  async function dmiMetaFromStudy(g: ClassifiedStudy): Promise<DmiSidecar> {
+    const d: DmiSidecar = {
+      spectralWidthHz: 250,
+      spectrometerFrequencyMhz: 18.91827,
+      referencePpm: 4.8,
+      isTimeDomain: true,
+      imagSign: 1,
+    };
+    if (!g.metaJson) return d;
+    try {
+      const j = JSON.parse(await g.metaJson.file.text());
+      return {
+        spectralWidthHz: j.spectralWidthHz ?? j.SW_Hz ?? d.spectralWidthHz,
+        spectrometerFrequencyMhz:
+          j.spectrometerFrequencyMhz ?? j.larmor_MHz ?? d.spectrometerFrequencyMhz,
+        referencePpm: j.referencePpm ?? j.central_voxel_peak_ppm ?? d.referencePpm,
+        isTimeDomain: j.isTimeDomain ?? d.isTimeDomain,
+        imagSign: j.imagSign ?? d.imagSign,
+      };
+    } catch {
+      return d;
+    }
   }
 
   /** Files of the anatomical that shares the spectra cubes' acquisition grid
