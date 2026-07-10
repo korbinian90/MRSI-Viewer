@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { getVersionInfo } from "./scripts/version.mjs";
+import { debugFs } from "./vite/debugFs";
 
 // Read version / git / changelog once at config-load time and bake the values
 // in as compile-time constants. The badge in the UI reads these globals.
@@ -17,7 +18,8 @@ export default defineConfig({
     __CHANGELOG__: JSON.stringify(v.changelog),
     __CHANGELOG_SHORT__: JSON.stringify(v.changelogShort),
   },
-  plugins: [svelte(), viteSingleFile()],
+  // debugFs() is apply:"serve" — dev-server only, absent from the built bundle.
+  plugins: [svelte(), debugFs(), viteSingleFile()],
   // @niivue/dcm2niix constructs its WASM Web Worker via
   //   new Worker(new URL("./worker.js", import.meta.url), { type: "module" })
   // Vite's default dep optimisation pre-bundles index.js into

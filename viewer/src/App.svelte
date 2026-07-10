@@ -27,6 +27,7 @@
     type GridGeometry,
     type SpectraCube,
   } from "./ingest/spectra";
+  import { onMount } from "svelte";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
   import PhaseDial from "./ui/PhaseDial.svelte";
@@ -319,6 +320,32 @@
 
     try {
       const classified = await classify(files);
+
+      // Diagnostic: if we ignored most of the selection, the DICOM magic check
+      // (byte 128 == "DICM") is failing. Sample a few to show WHAT the browser
+      // actually read — a short read or missing magic points at the file
+      // delivery, not the data on disk.
+      const ignored = classified.filter((c) => c.category === "ignored");
+      if (files.length > 0 && ignored.length > files.length * 0.5) {
+        const samples = await Promise.all(
+          ignored.slice(0, 3).map(async (cf) => {
+            const b = new Uint8Array(await cf.file.slice(0, 200).arrayBuffer());
+            return {
+              name: cf.file.name,
+              size: cf.file.size,
+              bytesRead: b.length,
+              magicAt128: Array.from(b.slice(128, 132))
+                .map((n) => String.fromCharCode(n))
+                .join(""),
+            };
+          }),
+        );
+        console.warn(
+          `[ingest] ${ignored.length}/${files.length} files ignored (not recognized as DICOM). Samples:`,
+          samples,
+        );
+      }
+
       const pkgs = groupFilesByStudy(classified);
       if (pkgs.length === 0) {
         throw new Error("No studies found in the selected folder.");
@@ -327,6 +354,49 @@
       selectedStudyIndex = 0;
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
+      loading = false;
+    }
+  }
+
+  // DEV-ONLY: `?debug_load=<abs folder>` loads a study straight off the local
+  // filesystem via the dev server's debugFs middleware, reproducing a picker
+  // selection (same File[] with webkitRelativePath) without the OS dialog.
+  // No-op in the built bundle (import.meta.env.DEV is false there).
+  onMount(() => {
+    if (!import.meta.env.DEV) return;
+    const dir = new URLSearchParams(location.search).get("debug_load");
+    if (dir) void debugLoadFolder(dir);
+  });
+
+  async function debugLoadFolder(dir: string): Promise<void> {
+    try {
+      loading = true;
+      const list: string[] = await (
+        await fetch("/__debug_fs?dir=" + encodeURIComponent(dir))
+      ).json();
+      // Parent of the selected folder, so webkitRelativePath starts with the
+      // folder name — exactly what <input webkitdirectory> produces.
+      const norm = dir.replace(/[\\/]+$/, "");
+      const parent = norm.replace(/[\\/][^\\/]*$/, "");
+      const files: File[] = [];
+      for (const abs of list) {
+        const buf = await (
+          await fetch("/__debug_fs?file=" + encodeURIComponent(abs))
+        ).arrayBuffer();
+        const rel = abs.slice(parent.length + 1).replace(/\\/g, "/");
+        const f = new File([buf], abs.split(/[\\/]/).pop() ?? "file");
+        Object.defineProperty(f, "webkitRelativePath", {
+          value: rel,
+          configurable: true,
+          enumerable: true,
+        });
+        files.push(f);
+      }
+      console.info(`[debug_load] ${files.length} file(s) from ${dir}`);
+      await loadFiles(files);
+    } catch (e: unknown) {
+      error =
+        "debug_load failed: " + (e instanceof Error ? e.message : String(e));
       loading = false;
     }
   }
