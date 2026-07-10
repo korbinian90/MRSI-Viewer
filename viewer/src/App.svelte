@@ -62,6 +62,16 @@
   );
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
+  /** Series offered as the base image in the picker: the dedicated anatomicals,
+   *  or, when a study has none, the metabolite maps (still displayable images)
+   *  so the study is usable without a PatrefImage / PrescanImage. */
+  const baseImageSeries = $derived<Map<string, ClassifiedFile[]>>(
+    !studyGroup
+      ? new Map()
+      : studyGroup.anatomicals.size > 0
+        ? studyGroup.anatomicals
+        : studyGroup.maps,
+  );
   let anatomical = $state<AnatomicalVolume | null>(null);
   /** Which anatomical series is shown as the NiiVue base image. The pick->cube
    *  mapping always goes through the PatrefImage grid, so the base image is a
@@ -500,17 +510,19 @@
 
     (async () => {
       try {
-        const preferred = pickPreferredAnatomical(studyGroup);
-        if (!preferred) {
-          error = "No anatomical volume found in this study.";
-          loading = false;
-          return;
-        }
-        // Pick the default base image; the separate effect below loads it (and
-        // reloads when the user changes the base-image dropdown).
-        selectedAnatomicalName = preferred[0];
+        // Log what the ingest actually saw — invaluable when a folder loads
+        // fewer files than expected (partial copy, or a browser that delivered
+        // only part of the selection).
+        console.info("[study] loaded", {
+          files: activeStudy.files.length,
+          anatomical: studyGroup.anatomicals.size,
+          maps: studyGroup.maps.size,
+          spectra: studyGroup.spectra.size,
+          ignored: studyGroup.ignored,
+        });
 
-        // Load all spectroscopy series in parallel.
+        // Load all spectroscopy series first — they are the point of the viewer
+        // and do not depend on the base image.
         const entries = [...studyGroup.spectra.entries()];
         const results = await Promise.all(
           entries.map(([sname, files]) =>
@@ -528,11 +540,32 @@
         activeVariant = pickPreferredVariantFromAvailable(availableVariants(loaded));
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
-        // shares the cubes' voxels). This is what we map picks through.
+        // shares the cubes' voxels). This is what we map picks through, and it
+        // is independent of the chosen base image.
         const gridFiles = pickGridAnatomical(studyGroup);
         gridGeom = gridFiles
           ? await loadGridGeometry(gridFiles).catch(() => null)
           : null;
+
+        // Choose a base image: a dedicated anatomical (PatrefImage / Prescan…)
+        // if present, otherwise fall back to a metabolite map so a study with no
+        // anatomical series is still viewable. The separate effect below loads
+        // whatever we select (and reloads on base-picker change).
+        const base =
+          pickPreferredAnatomical(studyGroup) ?? firstBaseChoice(studyGroup);
+        if (base) {
+          selectedAnatomicalName = base[0];
+        } else {
+          selectedAnatomicalName = null;
+          const g = studyGroup;
+          error =
+            `No displayable image found in this study (expected an anatomical ` +
+            `or a metabolite map). Loaded ${activeStudy.files.length} file(s): ` +
+            `${g.anatomicals.size} anatomical, ${g.maps.size} map, ` +
+            `${g.spectra.size} spectroscopy series, ${g.ignored} ignored. If you ` +
+            `expected more, the folder may still be copying, or the browser ` +
+            `delivered only part of the selection — try selecting it again.`;
+        }
       } catch (e: unknown) {
         error = e instanceof Error ? e.message : String(e);
       } finally {
@@ -549,7 +582,7 @@
       anatomical = null;
       return;
     }
-    const files = studyGroup.anatomicals.get(name);
+    const files = studyGroup.anatomicals.get(name) ?? studyGroup.maps.get(name);
     if (!files) {
       anatomical = null;
       return;
@@ -816,6 +849,17 @@
     }
     const first = g.anatomicals.entries().next().value;
     return first ? [first[0], first[1]] : null;
+  }
+
+  /** Fallback base image when a study carries no dedicated anatomical: the first
+   *  metabolite map series. A map is still a displayable image the user can
+   *  scroll and click, so the viewer stays usable (picks map through the same
+   *  grid / cube affine as always). */
+  function firstBaseChoice(
+    g: ClassifiedStudy,
+  ): [string, ClassifiedFile[]] | null {
+    const m = g.maps.entries().next().value;
+    return m ? [m[0], m[1]] : null;
   }
 
   /** Files of the anatomical that shares the spectra cubes' acquisition grid
@@ -1100,7 +1144,7 @@
         <label class="base-picker">
           Base
           <select bind:value={selectedAnatomicalName}>
-            {#each [...studyGroup.anatomicals.keys()] as name}
+            {#each [...baseImageSeries.keys()] as name}
               <option value={name}>{anatLabel(name)}</option>
             {/each}
           </select>
