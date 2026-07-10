@@ -76,12 +76,23 @@ export async function collectFilesFromEntries(
   for (const entry of entries) {
     if (isDir(entry)) {
       const reader = entry.createReader();
-      // readEntries yields at most ~100 entries per call — loop until empty.
+      // Fully DRAIN this directory's reader before recursing into any child.
+      // readEntries yields the directory's children in batches (at most ~100
+      // per call) and must be called repeatedly until it returns []. Crucially,
+      // a Chromium DirectoryReader can be silently invalidated if reads on
+      // *other* readers (i.e. a recursive descent into an already-returned
+      // child dir) are interleaved before it is drained — after which it
+      // returns [] early, dropping the siblings it had not yet yielded. On a
+      // deep study folder that quietly loses whole series (e.g. the anatomical
+      // and spectra folders, which sort last). So collect every batch first,
+      // with no intervening reads, then recurse over the complete child list.
+      const children: EntryLike[] = [];
       for (;;) {
         const batch = await readBatch(reader);
         if (batch.length === 0) break;
-        out.push(...(await collectFilesFromEntries(batch)));
+        children.push(...batch);
       }
+      out.push(...(await collectFilesFromEntries(children)));
     } else {
       const fe = entry as FileEntryLike;
       const file = await entryFile(fe);

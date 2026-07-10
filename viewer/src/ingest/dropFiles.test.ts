@@ -63,6 +63,69 @@ describe("collectFilesFromEntries", () => {
   });
 });
 
+describe("collectFilesFromEntries — drains each reader before recursing", () => {
+  // Models the Chromium quirk this walk must survive: a DirectoryReader yields
+  // its children in batches, and is silently invalidated (returns [] early) if
+  // reads on *other* readers are interleaved before it is drained. Callbacks
+  // fire asynchronously, like the real FileSystem API. A naive walk that
+  // recurses into batch 1 before reading batch 2 loses the later siblings.
+  let active: any = null;
+
+  function asyncFile(fullPath: string): any {
+    const name = fullPath.split("/").pop() ?? "file";
+    return {
+      isFile: true,
+      fullPath,
+      file: (ok: (f: File) => void) => setTimeout(() => ok(new File([], name)), 0),
+    };
+  }
+
+  function fragileDir(fullPath: string, batches: any[][]): any {
+    return {
+      isDirectory: true,
+      fullPath,
+      createReader() {
+        let idx = 0;
+        let broken = false;
+        const reader: any = {
+          readEntries(ok: (e: any[]) => void) {
+            setTimeout(() => {
+              if (broken) return ok([]);
+              // Reading us interrupts whoever was still mid-drain -> break them.
+              if (active && active !== reader && active.hasMore()) active.markBroken();
+              active = reader;
+              ok(idx < batches.length ? batches[idx++] : []);
+            }, 0);
+          },
+          hasMore: () => !broken && idx < batches.length,
+          markBroken: () => { broken = true; },
+        };
+        return reader;
+      },
+    };
+  }
+
+  it("keeps sibling folders returned in a later batch (regression)", async () => {
+    active = null;
+    // One study dir whose 3 series come back in TWO batches; the third series
+    // (the one that used to be dropped, e.g. the anatomical/spectra folder)
+    // is alone in the second batch.
+    const study = fragileDir("/study", [
+      [
+        fragileDir("/study/maps_a", [[asyncFile("/study/maps_a/1.dcm")]]),
+        fragileDir("/study/maps_b", [[asyncFile("/study/maps_b/2.dcm")]]),
+      ],
+      [fragileDir("/study/anatomical", [[asyncFile("/study/anatomical/3.dcm")]])],
+    ]);
+    const files = await collectFilesFromEntries([study]);
+    expect(files.map((f) => f.webkitRelativePath).sort()).toEqual([
+      "study/anatomical/3.dcm",
+      "study/maps_a/1.dcm",
+      "study/maps_b/2.dcm",
+    ]);
+  });
+});
+
 describe("filesFromDataTransfer", () => {
   it("walks dropped folder entries", async () => {
     const dt = {
