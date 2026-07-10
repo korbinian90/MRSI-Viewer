@@ -37,13 +37,16 @@
   let folderName = $state<string | null>(null);
   let studies = $state<StudyPackage[]>([]);
   let selectedStudyIndex = $state<number>(0);
-  /** Folder drag-and-drop is disabled for now: the production target is a
-   *  single-file HTML opened directly in a browser (file:// origin), where
-   *  Chromium blocks reading dropped folders
-   *  (EncodingError). The picker buttons work there; drag-drop only works over
-   *  http. Flip to `true` to re-enable (e.g. if the app is later served over
-   *  http) — all the drag/drop plumbing below stays intact. */
-  const DRAG_DROP_ENABLED: boolean = false;
+  /** Folder drag-and-drop only works when the page is served over http(s).
+   *  Chromium blocks the directory-read API (webkitGetAsEntry / readEntries) on
+   *  a file:// origin, so a dropped folder throws EncodingError or yields no
+   *  files there. A release build is a single HTML file, often opened directly
+   *  in the browser (file:// origin), where we keep the dropzone hidden and rely on the
+   *  picker buttons. Served over http (npm run dev / preview, or any host) the
+   *  drop path works, so enable it automatically. onDrop still guards file:// as
+   *  a belt-and-braces fallback. */
+  const DRAG_DROP_ENABLED: boolean =
+    typeof location !== "undefined" && location.protocol !== "file:";
   /** True while a drag is hovering the dropzone (drives the highlight / split). */
   let dragOver = $state(false);
   /** Which half of the split the pointer is over while dragging. Only meaningful
