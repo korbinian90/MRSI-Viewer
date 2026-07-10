@@ -106,6 +106,35 @@
     };
   });
 
+  /** NiiVue's crosshairWidth is in world mm, so a small-FOV volume gets a
+   *  proportionally huge crosshair: a 18x18x17 DMI cube with a 1 mm placeholder
+   *  affine spans ~18 mm, where the default 1 mm crosshair is a whole voxel
+   *  thick, while a ~220 mm 1H FOV looks fine. Scale it to ~0.5% of the volume's
+   *  world extent so it reads the same at any resolution. */
+  function scaleCrosshairToFov(): void {
+    if (!nv) return;
+    const bg = nv.volumes[0];
+    if (!bg) return;
+    let fov = 0;
+    if (bg.extentsMin && bg.extentsMax) {
+      fov = Math.max(
+        bg.extentsMax[0] - bg.extentsMin[0],
+        bg.extentsMax[1] - bg.extentsMin[1],
+        bg.extentsMax[2] - bg.extentsMin[2],
+      );
+    } else if (bg.dimsRAS && bg.pixDimsRAS) {
+      fov = Math.max(
+        (bg.dimsRAS[1] || 1) * Math.abs(bg.pixDimsRAS[1] || 1),
+        (bg.dimsRAS[2] || 1) * Math.abs(bg.pixDimsRAS[2] || 1),
+        (bg.dimsRAS[3] || 1) * Math.abs(bg.pixDimsRAS[3] || 1),
+      );
+    }
+    if (fov > 0) {
+      nv.crosshairWidth = fov / 220; // ~1 mm on a 220 mm FOV (the prior default)
+      nv.drawScene?.();
+    }
+  }
+
   $effect(() => {
     if (!nv || !ready) return;
 
@@ -135,6 +164,7 @@
         .then(() => {
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
+          scaleCrosshairToFov();
         })
         .catch((err: unknown) => console.error("loadVolumes failed:", err));
     } else if (nv.volumes.length >= 2 && overlay) {
