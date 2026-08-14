@@ -24,3 +24,18 @@ __marimo__/
 Thumbs.db
 .idea/
 .vscode/
+
+# Agent / editor local config
+.claude/
+
+# Loose dev screenshots, not referenced by README, docs or CHANGELOG
+screenshot*.png
+
+# One-off CSA / DICOM header investigation scripts
+viewer/check_*.py
+viewer/inspect_*.py
+viewer/search_*.py
+viewer/test_sv10.py
+viewer/extract_transcript_code.py
+viewer/recovered_parser.js
+viewer/csa_tags.txt
