@@ -36,11 +36,14 @@ export interface SpectraCube {
   /** True if the DICOM declared `SignalDomainColumns = "TIME"` (FID). */
   isTimeDomain: boolean;
   /**
-   * Sign of the imaginary part when unpacking the complex FID. The XA Enhanced
-   * export uses the spec2nii conjugate convention (`complex = real - 1j*imag`);
-   * the classic Siemens CSA (VE) export uses the opposite sign, which mirrors
-   * the spectrum about the carrier if applied wrongly. `-1` = conjugate (XA),
-   * `+1` = as-stored (CSA/VE).
+   * Sign of the imaginary part when unpacking the complex FID. `-1` applies the
+   * spec2nii conjugate (`complex = real - 1j*imag`), `+1` takes the data as
+   * stored. Getting it wrong mirrors the spectrum about the water carrier.
+   *
+   * Both export paths this viewer sees use `+1`. A stock XA Enhanced export
+   * would need `-1`, but the scanner reconstruction conjugates every pipeline
+   * series once more (so the spectra come out the right way round on the
+   * scanner), and that extra conjugation cancels the spec2nii one.
    */
   imagSign: 1 | -1;
   /**
@@ -457,8 +460,15 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
       referencePpm,
       spectralWidthHz,
       isTimeDomain,
-      // XA spec2nii convention: complex = real - 1j*imag.
-      imagSign: -1,
+      // Take the data as stored. A stock XA Enhanced export would want the
+      // spec2nii conjugate (-1), but the scanner reconstruction
+      // conjugates every pipeline series once more so they display correctly on
+      // the scanner, and that cancels it. With the wrong sign the model window
+      // lands on the mirror side of the carrier, where no metabolite exists.
+      //
+      // Water alone cannot show this: it sits ON the carrier, the symmetric
+      // point of the axis, so a mirrored axis puts it in the same place.
+      imagSign: 1,
       voxelToRasMm: aff?.fwd ?? null,
       rasMmToVoxel: aff?.inv ?? null,
       file: firstFile,
