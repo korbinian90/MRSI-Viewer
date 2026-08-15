@@ -4,6 +4,8 @@ import {
   resampleOntoPpm,
   mmToCube,
   anatomicalVoxelToCube,
+  loadGridGeometry,
+  mmToCubeViaGrid,
   type SpectraCube,
 } from "./spectra";
 
@@ -70,5 +72,104 @@ describe("anatomicalVoxelToCube", () => {
   });
   it("returns null for degenerate dims", () => {
     expect(anatomicalVoxelToCube([0, 0, 0], [0, 4, 4], geomCube)).toBeNull();
+  });
+});
+
+// --- loadGridGeometry: per-frame functional groups --------------------------
+//
+// The XA Enhanced MR *Image* export (PatrefImage / PrescanImage) puts
+// PixelMeasures and PlaneOrientation in the PER-FRAME groups and leaves them
+// out of the shared group. Reading only the shared group yields a null grid,
+// which silently demotes voxel picking to the proportional fallback.
+
+/** Explicit-VR little-endian DICOM writing, just enough for the loader. */
+function bytes(...parts: number[][]): number[] {
+  return ([] as number[]).concat(...parts);
+}
+function u16(v: number): number[] {
+  return [v & 0xff, (v >> 8) & 0xff];
+}
+function u32(v: number): number[] {
+  return [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff];
+}
+function ascii(s: string): number[] {
+  // DICOM string values must have even length.
+  const padded = s.length % 2 === 0 ? s : s + " ";
+  return [...padded].map((c) => c.charCodeAt(0));
+}
+/** Short-form element: tag, VR, 16-bit length. */
+function el(group: number, elem: number, vr: string, value: number[]): number[] {
+  return bytes(u16(group), u16(elem), ascii(vr), u16(value.length), value);
+}
+/** Long-form element (SQ and friends): tag, VR, 2 reserved, 32-bit length. */
+function elLong(group: number, elem: number, vr: string, value: number[]): number[] {
+  return bytes(u16(group), u16(elem), ascii(vr), [0, 0], u32(value.length), value);
+}
+function sqItem(value: number[]): number[] {
+  return bytes(u16(0xfffe), u16(0xe000), u32(value.length), value);
+}
+/** A sequence holding exactly one item. */
+function sq1(group: number, elem: number, inner: number[]): number[] {
+  return elLong(group, elem, "SQ", sqItem(inner));
+}
+
+function enhancedMrFile(): File {
+  const pixelMeasures = sq1(
+    0x0028,
+    0x9110,
+    bytes(
+      el(0x0018, 0x0050, "DS", ascii("5")), // SliceThickness
+      el(0x0028, 0x0030, "DS", ascii("2\\3")), // PixelSpacing = [row, column]
+    ),
+  );
+  const planeOrient = sq1(
+    0x0020,
+    0x9116,
+    el(0x0020, 0x0037, "DS", ascii("1\\0\\0\\0\\1\\0")),
+  );
+  const planePos = (z: number) =>
+    sq1(0x0020, 0x9113, el(0x0020, 0x0032, "DS", ascii(`10\\20\\${z}`)));
+
+  // Three frames, each carrying its own geometry. The shared group is present
+  // but deliberately holds none of it.
+  const frames = [30, 35, 40].map((z) =>
+    sqItem(bytes(planePos(z), planeOrient, pixelMeasures)),
+  );
+  const perFrame = elLong(0x5200, 0x9230, "SQ", bytes(...frames));
+  const shared = sq1(0x5200, 0x9229, el(0x0008, 0x0008, "CS", ascii("DERIVED")));
+
+  const dataset = bytes(
+    el(0x0028, 0x0008, "IS", ascii("3")), // NumberOfFrames
+    el(0x0028, 0x0010, "US", u16(4)), // Rows
+    el(0x0028, 0x0011, "US", u16(5)), // Columns
+    shared,
+    perFrame,
+  );
+
+  const ts = "1.2.840.10008.1.2.1\0"; // Explicit VR Little Endian
+  const tsEl = el(0x0002, 0x0010, "UI", ascii(ts));
+  const meta = bytes(el(0x0002, 0x0000, "UL", u32(tsEl.length)), tsEl);
+  const all = Uint8Array.from(bytes(new Array(128).fill(0), ascii("DICM"), meta, dataset));
+  // jsdom's Blob.slice() has no arrayBuffer(), so back the File structurally.
+  return {
+    name: "PatrefImage.dcm",
+    size: all.length,
+    slice: (start: number, end: number) => ({
+      arrayBuffer: async () => all.slice(start, end).buffer,
+    }),
+  } as unknown as File;
+}
+
+describe("loadGridGeometry", () => {
+  it("reads geometry from per-frame groups when the shared group lacks it", async () => {
+    const g = await loadGridGeometry([enhancedMrFile()]);
+    expect(g).not.toBeNull();
+    // dims are [Columns, Rows, NumberOfFrames].
+    expect(g!.dims).toEqual([5, 4, 3]);
+
+    // voxel (1,1,1) -> LPS (10+3, 20+2, 30+5) -> RAS (-13, -22, 35).
+    const c = cube({ shape: [5, 4, 3, 8] });
+    expect(mmToCubeViaGrid(g!, c, [-13, -22, 35])).toEqual([1, 1, 1]);
+    expect(mmToCubeViaGrid(g!, c, [-10, -20, 30])).toEqual([0, 0, 0]);
   });
 });

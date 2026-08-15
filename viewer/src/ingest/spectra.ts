@@ -792,7 +792,14 @@ function readVoxelToRasAffine(
     if (!sfg || !pfg?.items || pfg.items.length === 0) return null;
     const pfgItems = pfg.items;
 
-    const pixelMeasures = sfg.elements["x00289110"]?.items?.[0]?.dataSet;
+    // Usually shared, but the XA Enhanced MR *Image* export (PatrefImage /
+    // PrescanImage) carries PixelMeasures per-frame instead, leaving the shared
+    // group without it. Without this fallback loadGridGeometry() returns null
+    // and picks silently degrade to the proportional path.
+    let pixelMeasures = sfg.elements["x00289110"]?.items?.[0]?.dataSet;
+    if (!pixelMeasures) {
+      pixelMeasures = pfgItems[0].dataSet?.elements["x00289110"]?.items?.[0]?.dataSet;
+    }
     const ps = readDS(pixelMeasures, "x00280030");
     const st = readDS(pixelMeasures, "x00180050")?.[0];
     if (!ps || ps.length < 2 || st == null) return null;
