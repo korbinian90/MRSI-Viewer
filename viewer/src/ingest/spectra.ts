@@ -467,6 +467,53 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
   }
 }
 
+/**
+ * Cross-check the spectral grids of a loaded study, returning a human-readable
+ * warning when one is provably inconsistent (null when everything is sane).
+ *
+ * A windowed series (`Spectra_window*`, `Fits*`, `Baselines*`) is a ppm-cropped
+ * sub-band of the parent acquisition, so it spans a NARROWER bandwidth than the
+ * full-length `Spectra*`. The reconstruction only rewrites RealDwellTime (and hence
+ * SpectralWidth) on its spectral zero-fill path; the FID zero-fill path leaves
+ * the acquisition dwell untouched. A sub-band that still carries the parent's
+ * SpectralWidth was therefore FID-filled, which stretches it across the full
+ * acquired bandwidth and adds a sinc ripple from the padding.
+ *
+ * We can detect that but not repair it: the true sub-band width is not written
+ * anywhere in the file. So the caller should warn rather than silently "fix"
+ * the trace, since the ripple is the only visible symptom.
+ */
+export function checkSpectralGrids(
+  cubes: Map<string, SpectraCube>,
+): string | null {
+  const isWindowed = (n: string) =>
+    n.startsWith("Spectra_window") || n.startsWith("Fits") || n.startsWith("Baselines");
+  const isFull = (n: string) => /^Spectra(_walinet|_L2)?$/.test(n);
+
+  const parent = [...cubes.entries()].find(([n]) => isFull(n))?.[1];
+  if (!parent || !Number.isFinite(parent.spectralWidthHz)) return null;
+
+  const suspect = [...cubes.entries()]
+    .filter(([n, c]) => {
+      if (!isWindowed(n) || !Number.isFinite(c.spectralWidthHz)) return false;
+      const rel =
+        Math.abs(c.spectralWidthHz - parent.spectralWidthHz) /
+        Math.abs(parent.spectralWidthHz);
+      return rel < 1e-6;
+    })
+    .map(([n]) => n);
+
+  if (suspect.length === 0) return null;
+  return (
+    `${suspect.join(", ")} report the same spectral width as the full spectrum ` +
+    `(${parent.spectralWidthHz.toFixed(2)} Hz). A model-window series covers a ` +
+    `narrower band, so these were zero-filled as FIDs instead of being placed on ` +
+    `the ppm grid. They are stretched across the full bandwidth and carry a ripple ` +
+    `from the padding. Their ppm positions are not trustworthy; the full spectrum is ` +
+    `unaffected.`
+  );
+}
+
 /** Flat-byte-offset (within SpectroscopyData) for voxel (x, y, z, 0). */
 function voxelByteOffset(
   shape: [number, number, number, number],
@@ -705,6 +752,11 @@ function findSpectroscopyDataOffset(buf: Uint8Array): number {
  * Walk the per-frame functional groups sequence for the Siemens private
  * ISMRMRD-meta block injected by FIRE. Returns the Window* quartet if
  * found, null otherwise.
+ *
+ * Current scanner exports do NOT carry this: the custom MetaAttributes do not
+ * survive the export, so the scanner reconstruction writes the model window grid
+ * instead. Kept as a no-cost fallback for older studies that
+ * still have it; the caller falls back to the series' own header tags.
  *
  * Layout:
  *   (5200,9230) PerFrameFunctionalGroupsSequence -> item[0]

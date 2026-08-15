@@ -25,6 +25,7 @@
     anatomicalVoxelToCube,
     loadGridGeometry,
     mmToCubeViaGrid,
+    checkSpectralGrids,
     type GridGeometry,
     type SpectraCube,
   } from "./ingest/spectra";
@@ -101,6 +102,8 @@
    *  what the spectrum panel labels — not the displayed anatomical's grid. */
   let cubeVoxel = $state<{ x: number; y: number; z: number } | null>(null);
   let error = $state<string | null>(null);
+  /** Set when a loaded series' spectral grid is provably inconsistent. */
+  let gridWarning = $state<string | null>(null);
   let loading = $state(false);
 
   // Loaded spectra cubes, keyed by canonical array name (Spectra_walinet, …).
@@ -320,6 +323,7 @@
     addNote = null;
     pendingAdd = null;
     error = null;
+    gridWarning = null;
     loading = true;
 
     try {
@@ -434,6 +438,7 @@
     addNote = null;
     pendingAdd = null;
     error = null;
+    gridWarning = null;
     loading = true;
     try {
       const incoming = await classify(files);
@@ -571,6 +576,7 @@
 
     loading = true;
     error = null;
+    gridWarning = null;
 
     // Reset study-specific display states
     selectedMapName = null;
@@ -630,6 +636,8 @@
         const loaded = new Map<string, SpectraCube>();
         for (const r of results) if (r) loaded.set(r[0], r[1]);
         spectraCubes = loaded;
+        gridWarning = checkSpectralGrids(loaded);
+        if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         activeVariant = pickPreferredVariantFromAvailable(availableVariants(loaded));
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
@@ -1218,6 +1226,7 @@
         {#if loading}<p class="info">Loading…</p>{/if}
         {#if addNote}<p class="info">✓ {addNote}</p>{/if}
         {#if error}<p class="err">⚠ {error}</p>{/if}
+        {#if gridWarning}<p class="warn" role="alert">⚠ {gridWarning}</p>{/if}
         {#if pendingAdd}
           <div class="add-warn" role="alert">
             <p>⚠ This looks like a different acquisition.</p>
@@ -1666,6 +1675,12 @@
   .folder { margin: 0.25rem 0; color: #ccc; }
   .info { color: #6bd; margin: 0.25rem 0; }
   .err { color: #f77; margin: 0.25rem 0; }
+  .warn {
+    color: #fc6;
+    margin: 0.25rem 0;
+    max-width: 60ch;
+    line-height: 1.35;
+  }
   .manifest {
     flex: 1 1 18rem;
     align-self: stretch;

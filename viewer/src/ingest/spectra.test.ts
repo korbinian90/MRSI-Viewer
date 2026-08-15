@@ -6,6 +6,7 @@ import {
   anatomicalVoxelToCube,
   loadGridGeometry,
   mmToCubeViaGrid,
+  checkSpectralGrids,
   type SpectraCube,
 } from "./spectra";
 
@@ -72,6 +73,66 @@ describe("anatomicalVoxelToCube", () => {
   });
   it("returns null for degenerate dims", () => {
     expect(anatomicalVoxelToCube([0, 0, 0], [0, 4, 4], geomCube)).toBeNull();
+  });
+});
+
+describe("checkSpectralGrids", () => {
+  const mk = (sw: number) => cube({ spectralWidthHz: sw });
+
+  it("flags a windowed series that kept the parent's spectral width", () => {
+    const w = checkSpectralGrids(
+      new Map([
+        ["Spectra", mk(1289.99)],
+        ["Fits_walinet", mk(1289.99)],
+      ]),
+    );
+    expect(w).toMatch(/Fits_walinet/);
+    expect(w).toMatch(/1289\.99 Hz/);
+  });
+
+  it("names every affected series", () => {
+    const w = checkSpectralGrids(
+      new Map([
+        ["Spectra", mk(1289.99)],
+        ["Spectra_window_walinet", mk(1289.99)],
+        ["Fits_walinet", mk(1289.99)],
+        ["Baselines_walinet", mk(1289.99)],
+      ]),
+    );
+    for (const n of ["Spectra_window_walinet", "Fits_walinet", "Baselines_walinet"]) {
+      expect(w).toContain(n);
+    }
+  });
+
+  it("stays silent when the windowed series carries its own narrower width", () => {
+    expect(
+      checkSpectralGrids(
+        new Map([
+          ["Spectra", mk(3386.25)],
+          ["Fits_walinet", mk(2777.78)],
+          ["Baselines_walinet", mk(2777.78)],
+        ]),
+      ),
+    ).toBeNull();
+  });
+
+  it("stays silent without a full-length parent to compare against", () => {
+    expect(checkSpectralGrids(new Map([["Fits_walinet", mk(1289.99)]]))).toBeNull();
+  });
+
+  it("stays silent for a full-spectrum-only or single-cube (DMI) study", () => {
+    expect(checkSpectralGrids(new Map([["Spectra", mk(1289.99)]]))).toBeNull();
+    expect(checkSpectralGrids(new Map([["reco_deuterium", mk(5000)]]))).toBeNull();
+  });
+
+  it("treats the _walinet full series as a parent too", () => {
+    const w = checkSpectralGrids(
+      new Map([
+        ["Spectra_walinet", mk(1289.99)],
+        ["Fits_walinet", mk(1289.99)],
+      ]),
+    );
+    expect(w).toMatch(/Fits_walinet/);
   });
 });
 
