@@ -467,50 +467,97 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
   }
 }
 
+/** True for the ppm-cropped model-window series. */
+function isWindowedSeries(name: string): boolean {
+  return (
+    name.startsWith("Spectra_window") ||
+    name.startsWith("Fits") ||
+    name.startsWith("Baselines")
+  );
+}
+
 /**
- * Cross-check the spectral grids of a loaded study, returning a human-readable
- * warning when one is provably inconsistent (null when everything is sane).
- *
- * A windowed series (`Spectra_window*`, `Fits*`, `Baselines*`) is a ppm-cropped
- * sub-band of the parent acquisition, so it spans a NARROWER bandwidth than the
- * full-length `Spectra*`. The reconstruction only rewrites RealDwellTime (and hence
- * SpectralWidth) on its spectral zero-fill path; the FID zero-fill path leaves
- * the acquisition dwell untouched. A sub-band that still carries the parent's
- * SpectralWidth was therefore FID-filled, which stretches it across the full
- * acquired bandwidth and adds a sinc ripple from the padding.
- *
- * We can detect that but not repair it: the true sub-band width is not written
- * anywhere in the file. So the caller should warn rather than silently "fix"
- * the trace, since the ripple is the only visible symptom.
+ * Largest number of leading samples any of a few probe voxels uses, i.e. the
+ * stored FID's support. The reconstruction pads every voxel identically, so a handful of
+ * probes is enough; we take the max so an all-zero voxel outside the VOI does
+ * not masquerade as heavy padding.
  */
-export function checkSpectralGrids(
+async function fidSupport(cube: SpectraCube): Promise<number> {
+  const [X, Y, Z, T] = cube.shape;
+  const probes: Array<[number, number, number]> = [
+    [X >> 1, Y >> 1, Z >> 1],
+    [X >> 2, Y >> 1, Z >> 1],
+    [X >> 1, Y >> 2, Z >> 1],
+    [(3 * X) >> 2, Y >> 1, Z >> 1],
+    [X >> 1, (3 * Y) >> 2, Z >> 1],
+  ];
+  let best = 0;
+  for (const [x, y, z] of probes) {
+    if (x < 0 || x >= X || y < 0 || y >= Y || z < 0 || z >= Z) continue;
+    let file = cube.file;
+    let start = cube.dataOffset + (((z * Y + y) * X + x) * T) * 8;
+    if (cube.files && cube.dataOffsets) {
+      file = cube.files[z];
+      start = cube.dataOffsets[z] + (y * X + x) * T * 8;
+    }
+    const dv = new DataView(await file.slice(start, start + T * 8).arrayBuffer());
+    for (let i = T - 1; i >= 0; i--) {
+      // Bit-exact zero is the signature of padding; real samples are never 0.0.
+      if (dv.getFloat32(i * 8, true) !== 0 || dv.getFloat32(i * 8 + 4, true) !== 0) {
+        if (i + 1 > best) best = i + 1;
+        break;
+      }
+    }
+    if (best === T) break;
+  }
+  return best;
+}
+
+/**
+ * Cross-check the loaded spectra, returning a human-readable warning when a
+ * series is provably mis-scaled (null when everything is sane).
+ *
+ * A model-window series (`Spectra_window*`, `Fits*`, `Baselines*`) is meant to
+ * be *placed* on the ppm grid by the reconstruction's spectral zero-fill, which leaves the
+ * stored FID occupying the whole array. If it was instead FID-zero-filled - as
+ * it does when it fails to recognise the window - the sub-band's short FID is
+ * end-padded with bit-exact zeros, which stretches the content across the full
+ * acquired bandwidth and adds a sinc ripple of period `T / support` bins.
+ *
+ * So the tell is trailing zeros on a *windowed* series, not its SpectralWidth:
+ * a correctly placed window legitimately shares the parent's SpectralWidth
+ * whenever the acquisition and model grids coincide (they do at 7 T).
+ *
+ * Detectable but not repairable - the true sub-band width is written nowhere in
+ * the file - so the caller should warn rather than silently "fix" the trace.
+ */
+export async function checkSpectralGrids(
   cubes: Map<string, SpectraCube>,
-): string | null {
-  const isWindowed = (n: string) =>
-    n.startsWith("Spectra_window") || n.startsWith("Fits") || n.startsWith("Baselines");
-  const isFull = (n: string) => /^Spectra(_walinet|_L2)?$/.test(n);
-
-  const parent = [...cubes.entries()].find(([n]) => isFull(n))?.[1];
-  if (!parent || !Number.isFinite(parent.spectralWidthHz)) return null;
-
-  const suspect = [...cubes.entries()]
-    .filter(([n, c]) => {
-      if (!isWindowed(n) || !Number.isFinite(c.spectralWidthHz)) return false;
-      const rel =
-        Math.abs(c.spectralWidthHz - parent.spectralWidthHz) /
-        Math.abs(parent.spectralWidthHz);
-      return rel < 1e-6;
-    })
-    .map(([n]) => n);
-
+): Promise<string | null> {
+  const suspect: string[] = [];
+  for (const [name, cube] of cubes) {
+    if (!isWindowedSeries(name)) continue;
+    const T = cube.shape[3];
+    if (!T) continue;
+    let support: number;
+    try {
+      support = await fidSupport(cube);
+    } catch {
+      continue; // unreadable probe: say nothing rather than cry wolf
+    }
+    // A placed window fills the array. Allow a little slack for a genuinely
+    // tiny tail; a padded window falls far below it, so the threshold is loose.
+    if (support > 0 && support < 0.9 * T) {
+      suspect.push(`${name} (${support}/${T})`);
+    }
+  }
   if (suspect.length === 0) return null;
   return (
-    `${suspect.join(", ")} report the same spectral width as the full spectrum ` +
-    `(${parent.spectralWidthHz.toFixed(2)} Hz). A model-window series covers a ` +
-    `narrower band, so these were zero-filled as FIDs instead of being placed on ` +
-    `the ppm grid. They are stretched across the full bandwidth and carry a ripple ` +
-    `from the padding. Their ppm positions are not trustworthy; the full spectrum is ` +
-    `unaffected.`
+    `${suspect.join(", ")}: the stored FID is zero-padded rather than placed on ` +
+    `the ppm grid, so these model-window series are stretched across the full ` +
+    `bandwidth and carry a regular ripple. Their ppm positions are not ` +
+    `trustworthy. The full-length spectrum is unaffected - switch the variant to ` +
+    `"raw" for a clean trace.`
   );
 }
 

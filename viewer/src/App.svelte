@@ -636,7 +636,7 @@
         const loaded = new Map<string, SpectraCube>();
         for (const r of results) if (r) loaded.set(r[0], r[1]);
         spectraCubes = loaded;
-        gridWarning = checkSpectralGrids(loaded);
+        gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         activeVariant = pickPreferredVariantFromAvailable(availableVariants(loaded));
 

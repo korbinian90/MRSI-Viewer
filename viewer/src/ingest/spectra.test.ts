@@ -77,26 +77,72 @@ describe("anatomicalVoxelToCube", () => {
 });
 
 describe("checkSpectralGrids", () => {
-  const mk = (sw: number) => cube({ spectralWidthHz: sw });
+  /**
+   * A cube whose every voxel holds `support` nonzero samples followed by
+   * bit-exact zeros, which is what end-padding a short FID looks like.
+   */
+  function paddedCube(T: number, support: number): SpectraCube {
+    const X = 4, Y = 4, Z = 2;
+    const buf = new ArrayBuffer(X * Y * Z * T * 8);
+    const dv = new DataView(buf);
+    for (let v = 0; v < X * Y * Z; v++) {
+      for (let i = 0; i < support; i++) {
+        dv.setFloat32((v * T + i) * 8, 1 + i, true);
+        dv.setFloat32((v * T + i) * 8 + 4, 2 + i, true);
+      }
+    }
+    const bytes = new Uint8Array(buf);
+    const file = {
+      name: "x.dcm",
+      size: bytes.length,
+      slice: (a: number, b: number) => ({
+        arrayBuffer: async () => bytes.slice(a, b).buffer,
+      }),
+    } as unknown as File;
+    return cube({ shape: [X, Y, Z, T], file, dataOffset: 0 });
+  }
 
-  it("flags a windowed series that kept the parent's spectral width", () => {
-    const w = checkSpectralGrids(
+  it("flags a windowed series whose FID is end-padded (the 3T case)", async () => {
+    const w = await checkSpectralGrids(
       new Map([
-        ["Spectra", mk(1289.99)],
-        ["Fits_walinet", mk(1289.99)],
+        ["Spectra", paddedCube(512, 390)],
+        ["Fits_walinet", paddedCube(512, 137)],
       ]),
     );
-    expect(w).toMatch(/Fits_walinet/);
-    expect(w).toMatch(/1289\.99 Hz/);
+    expect(w).toMatch(/Fits_walinet \(137\/512\)/);
+    expect(w).toMatch(/raw/);
   });
 
-  it("names every affected series", () => {
-    const w = checkSpectralGrids(
+  it("stays silent when the window fills the array (the well-formed case)", async () => {
+    expect(
+      await checkSpectralGrids(
+        new Map([
+          ["Spectra", paddedCube(1024, 840)],
+          ["Spectra_window_walinet", paddedCube(1024, 1024)],
+          ["Fits_walinet", paddedCube(1024, 1024)],
+          ["Baselines_walinet", paddedCube(1024, 1024)],
+        ]),
+      ),
+    ).toBeNull();
+  });
+
+  it("never flags the full-length series, however short its FID", async () => {
+    expect(
+      await checkSpectralGrids(
+        new Map([
+          ["Spectra", paddedCube(512, 100)],
+          ["Spectra_walinet", paddedCube(512, 100)],
+        ]),
+      ),
+    ).toBeNull();
+  });
+
+  it("names every affected series", async () => {
+    const w = await checkSpectralGrids(
       new Map([
-        ["Spectra", mk(1289.99)],
-        ["Spectra_window_walinet", mk(1289.99)],
-        ["Fits_walinet", mk(1289.99)],
-        ["Baselines_walinet", mk(1289.99)],
+        ["Spectra_window_walinet", paddedCube(512, 137)],
+        ["Fits_walinet", paddedCube(512, 137)],
+        ["Baselines_walinet", paddedCube(512, 137)],
       ]),
     );
     for (const n of ["Spectra_window_walinet", "Fits_walinet", "Baselines_walinet"]) {
@@ -104,35 +150,21 @@ describe("checkSpectralGrids", () => {
     }
   });
 
-  it("stays silent when the windowed series carries its own narrower width", () => {
-    expect(
-      checkSpectralGrids(
-        new Map([
-          ["Spectra", mk(3386.25)],
-          ["Fits_walinet", mk(2777.78)],
-          ["Baselines_walinet", mk(2777.78)],
-        ]),
-      ),
-    ).toBeNull();
+  it("stays silent for a single-cube (DMI) study", async () => {
+    expect(await checkSpectralGrids(new Map([["reco_deuterium", paddedCube(256, 60)]]))).toBeNull();
   });
 
-  it("stays silent without a full-length parent to compare against", () => {
-    expect(checkSpectralGrids(new Map([["Fits_walinet", mk(1289.99)]]))).toBeNull();
-  });
-
-  it("stays silent for a full-spectrum-only or single-cube (DMI) study", () => {
-    expect(checkSpectralGrids(new Map([["Spectra", mk(1289.99)]]))).toBeNull();
-    expect(checkSpectralGrids(new Map([["reco_deuterium", mk(5000)]]))).toBeNull();
-  });
-
-  it("treats the _walinet full series as a parent too", () => {
-    const w = checkSpectralGrids(
-      new Map([
-        ["Spectra_walinet", mk(1289.99)],
-        ["Fits_walinet", mk(1289.99)],
-      ]),
-    );
-    expect(w).toMatch(/Fits_walinet/);
+  it("stays quiet rather than crying wolf when a probe is unreadable", async () => {
+    const bad = cube({
+      shape: [4, 4, 2, 512],
+      dataOffset: 0,
+      file: {
+        name: "x.dcm",
+        size: 10,
+        slice: () => ({ arrayBuffer: async () => { throw new Error("nope"); } }),
+      } as unknown as File,
+    });
+    expect(await checkSpectralGrids(new Map([["Fits_walinet", bad]]))).toBeNull();
   });
 });
 
