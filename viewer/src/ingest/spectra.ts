@@ -566,8 +566,9 @@ export async function checkSpectralGrids(
     `${suspect.join(", ")}: the stored FID is zero-padded rather than placed on ` +
     `the ppm grid, so these model-window series are stretched across the full ` +
     `bandwidth and carry a regular ripple. Their ppm positions are not ` +
-    `trustworthy. The full-length spectrum is unaffected - switch the variant to ` +
-    `"raw" for a clean trace.`
+    `trustworthy, and the fit and baseline drawn from them will not sit on the ` +
+    `peaks. Showing the full-range spectrum instead; press WINDOWED to see the ` +
+    `windowed series anyway.`
   );
 }
 

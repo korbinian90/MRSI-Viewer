@@ -760,12 +760,19 @@
     return spectraCubes.has(`Spectra_window${suffix}`);
   });
 
-  // Start with WINDOWED active whenever the selected suppression has a windowed
-  // series. Only depends on `windowedAvailable`, so switching suppression (or
-  // loading new data) resets the default, while a manual toggle within the same
-  // suppression sticks (toggling `useWindowed` doesn't re-trigger this effect).
+  // Start with WINDOWED active only when the selected suppression ships a
+  // windowed series AND that series is trustworthy. When checkSpectralGrids has
+  // flagged the windowed series as mis-scaled (zero-padded instead of placed on
+  // the ppm grid), default to the full-range series instead: it covers the whole
+  // spectrum, is present in every reconstructed voxel, and is unaffected by that
+  // defect. The toggle stays enabled either way so the windowed view is one
+  // click away.
+  //
+  // Only depends on `windowedAvailable` / `gridWarning`, so switching
+  // suppression or loading new data resets the default, while a manual toggle
+  // within the same suppression sticks.
   $effect(() => {
-    useWindowed = windowedAvailable;
+    useWindowed = windowedAvailable && !gridWarning;
   });
 
   function pickPreferredVariantFromAvailable(avail: Variant[]): Variant {
