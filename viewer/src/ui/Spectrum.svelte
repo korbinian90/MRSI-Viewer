@@ -19,11 +19,12 @@
     showZeroLine = true,
     lineWidth = 1,
     fontSize = 11,
-    traceVis = $bindable({ spectrum: true, fit: true, baseline: true, residual: false }),
+    traceVis = $bindable({ spectrum: true, compare: true, fit: true, baseline: true, residual: false }),
+    compareLabel = "compare",
     pngScale = 2,
   }: {
     ppm: Float32Array | null;
-    traces: { spectrum?: Float32Array; fit?: Float32Array; baseline?: Float32Array; residual?: Float32Array };
+    traces: { spectrum?: Float32Array; compare?: Float32Array; fit?: Float32Array; baseline?: Float32Array; residual?: Float32Array };
     voxel: { x: number; y: number; z: number } | null;
     ppmRange?: [number, number]; // [hi, lo] — inverted per MRS convention
     /** Fixed y-axis range. When non-null, overrides the data-driven autoscale
@@ -47,7 +48,10 @@
     fontSize?: number;
     /** Per-trace visibility flags. Series hidden here are skipped both on
      *  screen and in every export (PNG, SVG, PDF). */
-    traceVis?: { spectrum: boolean; fit: boolean; baseline: boolean; residual: boolean };
+    traceVis?: { spectrum: boolean; compare: boolean; fit: boolean; baseline: boolean; residual: boolean };
+    /** Legend label for the compare trace (e.g. "raw" when the primary is
+     *  walinet). */
+    compareLabel?: string;
     /** Multiplier on the PNG export canvas size for high-DPI output. */
     pngScale?: number;
   } = $props();
@@ -69,6 +73,7 @@
   function visibleTraces(): typeof traces {
     return {
       spectrum: traceVis.spectrum ? traces.spectrum : undefined,
+      compare:  traceVis.compare  ? traces.compare  : undefined,
       fit:      traceVis.fit      ? traces.fit      : undefined,
       baseline: traceVis.baseline ? traces.baseline : undefined,
       residual: traceVis.residual ? traces.residual : undefined,
@@ -83,6 +88,7 @@
    *  Each entry is `[dark, light]`. */
   const PALETTE = {
     spectrum: ["#eeeeee", "#000000"],
+    compare:  ["#80ed99", "#2ca02c"],
     fit:      ["#4cc9f0", "#1f77b4"],
     baseline: ["#f9844a", "#d62728"],
     residual: ["#888888", "#7f7f7f"],
@@ -156,6 +162,8 @@
       ],
       series: [
         { label: "ppm", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },
+        // compare first so the primary spectrum paints on top of it.
+        { label: compareLabel, stroke: colour("compare", t), width: 1.0 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.compare },
         { label: "spectrum", stroke: colour("spectrum", t), width: 1.25 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.spectrum },
         { label: "fit",      stroke: colour("fit", t),      width: 1.25 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.fit },
         { label: "baseline", stroke: colour("baseline", t), width: 1.0  * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.baseline },
@@ -237,7 +245,7 @@
   function dataArrays(
     ppmArr: Float32Array,
     t: typeof traces,
-  ): [number[], (number | null)[], (number | null)[], (number | null)[], (number | null)[]] {
+  ): [number[], (number | null)[], (number | null)[], (number | null)[], (number | null)[], (number | null)[]] {
     // uPlot requires monotonically-ascending x. MRS data come in
     // ppm-descending so we reverse both x and every y series here.
     const n = ppmArr.length;
@@ -255,7 +263,8 @@
       }
       return out;
     };
-    return [x, rev(t.spectrum), rev(t.fit), rev(t.baseline), rev(t.residual)];
+    // Order must match the series list in buildOptions (compare before spectrum).
+    return [x, rev(t.compare), rev(t.spectrum), rev(t.fit), rev(t.baseline), rev(t.residual)];
   }
 
   /** Two-point placeholder so the empty plot still draws axes + grid. All
@@ -266,6 +275,7 @@
     const hi = Math.max(ppmRange[0], ppmRange[1]);
     return [
       [lo, hi],
+      [null, null],
       [null, null],
       [null, null],
       [null, null],
@@ -287,6 +297,9 @@
     const list: { key: keyof typeof traceVis; label: string; color: string }[] = [];
     if (traces.spectrum) {
       list.push({ key: "spectrum", label: "Spectrum", color: colour("spectrum", theme) });
+    }
+    if (traces.compare) {
+      list.push({ key: "compare", label: compareLabel, color: colour("compare", theme) });
     }
     if (traces.fit) {
       list.push({ key: "fit", label: "Fit", color: colour("fit", theme) });
@@ -412,6 +425,8 @@
     return renderSpectrumSvg({
       ppm,
       spectrum: vis.spectrum,
+      compare: vis.compare,
+      compareLabel,
       fit: vis.fit,
       baseline: vis.baseline,
       residual: vis.residual,
@@ -495,9 +510,10 @@
     void theme;
     void showRefs; void showZeroLine;
     void lineWidth; void fontSize;
-    void traceVis.spectrum; void traceVis.fit; void traceVis.baseline; void traceVis.residual;
+    void traceVis.spectrum; void traceVis.compare; void traceVis.fit; void traceVis.baseline; void traceVis.residual;
+    void compareLabel;
     const vis = visibleTraces();
-    const haveAnyTrace = !!(vis.spectrum ?? vis.fit ?? vis.baseline ?? vis.residual);
+    const haveAnyTrace = !!(vis.spectrum ?? vis.compare ?? vis.fit ?? vis.baseline ?? vis.residual);
     if (!ppm || !haveAnyTrace) {
       // No real data — keep showing the placeholder axis frame.
       // (We don't rebuild here on every ppmRange change while empty — it'd

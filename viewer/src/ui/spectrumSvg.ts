@@ -8,6 +8,10 @@ export type Trace = Float32Array | null | undefined;
 export interface SvgInput {
   ppm: Float32Array;
   spectrum?: Trace;
+  /** Second, independently scaled spectrum (e.g. raw vs walinet comparison). */
+  compare?: Trace;
+  /** Legend label for the compare trace, e.g. "raw". */
+  compareLabel?: string;
   fit?: Trace;
   baseline?: Trace;
   residual?: Trace;
@@ -43,6 +47,7 @@ const PALETTE = {
     grid: "#222",
     text: "#ccc",
     spectrum: "#eeeeee",
+    compare: "#80ed99",
     fit: "#4cc9f0",
     baseline: "#f9844a",
     residual: "#888888",
@@ -53,13 +58,16 @@ const PALETTE = {
     grid: "#dddddd",
     text: "#222",
     spectrum: "#000000",
+    compare: "#2ca02c",
     fit: "#1f77b4",
     baseline: "#d62728",
     residual: "#7f7f7f",
   },
 };
 
-const SERIES: Array<{ key: keyof Omit<SvgInput, "ppm" | "ppmRange" | "yRange" | "voxel" | "theme" | "width" | "height" | "title">; label: string; width: number }> = [
+// Draw order: compare first so the primary spectrum paints on top of it.
+const SERIES: Array<{ key: "spectrum" | "compare" | "fit" | "baseline" | "residual"; label: string; width: number }> = [
+  { key: "compare",  label: "compare",  width: 1.0 },
   { key: "spectrum", label: "spectrum", width: 1.25 },
   { key: "fit",      label: "fit",      width: 1.25 },
   { key: "baseline", label: "baseline", width: 1.0 },
@@ -264,8 +272,9 @@ export function renderSpectrumSvg(input: SvgInput): string {
       lgItems.push(
         `<line x1="${r(swX)}" y1="${r(y)}" x2="${r(swX + 18)}" y2="${r(y)}" stroke="${p[s.key as keyof typeof p]}" stroke-width="${(s.width * lwMul + 1).toFixed(2)}"/>`,
       );
+      const label = s.key === "compare" && input.compareLabel ? input.compareLabel : s.label;
       lgItems.push(
-        `<text x="${r(swX + 24)}" y="${r(y + fs / 3)}" font-size="${fs}" fill="${p.text}" font-family="system-ui, sans-serif">${s.label}</text>`,
+        `<text x="${r(swX + 24)}" y="${r(y + fs / 3)}" font-size="${fs}" fill="${p.text}" font-family="system-ui, sans-serif">${escapeText(label)}</text>`,
       );
     });
   }

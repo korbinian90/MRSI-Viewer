@@ -136,6 +136,14 @@
   let fitIm = $state<Float32Array | null>(null);
   let baselineRe = $state<Float32Array | null>(null);
   let baselineIm = $state<Float32Array | null>(null);
+  /** Second full-range spectrum for the COMPARE overlay (raw vs suppressed),
+   *  already resampled onto the primary's ppm axis and independently scaled. */
+  let compareRe = $state<Float32Array | null>(null);
+  let compareIm = $state<Float32Array | null>(null);
+  /** Legend label for the compare trace ("raw", "walinet", ...). */
+  let compareSeriesLabel = $state("compare");
+  /** COMPARE toggle: overlay the other full-range spectrum. */
+  let compareOn = $state(false);
   /** ppm range [hi, lo] cropped to the model-fit window, or null for default. */
   let activePpmRange = $state<[number, number] | null>(null);
   /** Display mode for complex spectra. "real" = Re{·e^(iθ)}, "imag" = Im{·},
@@ -172,6 +180,7 @@
    *  show it. */
   let traceVis = $state({
     spectrum: true,
+    compare: true,
     fit: true,
     baseline: true,
     residual: false,
@@ -203,6 +212,7 @@
   }
 
   const spectrumTrace = $derived(rotatedReal(spectrumRe, spectrumIm, displayMode, phaseRad));
+  const compareTrace = $derived(rotatedReal(compareRe, compareIm, displayMode, phaseRad));
   const fitTrace = $derived(rotatedReal(fitRe, fitIm, displayMode, phaseRad));
   const baselineTrace = $derived(rotatedReal(baselineRe, baselineIm, displayMode, phaseRad));
   const residualTrace = $derived.by(() => {
@@ -750,6 +760,7 @@
   $effect(() => {
     activeVariant;
     useWindowed;
+    compareOn;
     if (lastPick) updateSpectrumPanel(lastPick);
   });
 
@@ -775,6 +786,14 @@
     useWindowed = windowedAvailable && !gridWarning;
   });
 
+  // The windowed view is the fit-inspection view: spectrum, fit, baseline AND
+  // residual belong on it, so switch the residual on when entering it (and off
+  // again for the full-range view, where it mostly duplicates the spectrum).
+  // A manual legend toggle afterwards sticks until the mode changes again.
+  $effect(() => {
+    traceVis.residual = useWindowed;
+  });
+
   function pickPreferredVariantFromAvailable(avail: Variant[]): Variant {
     for (const v of ["walinet", "L2", "raw"] as const) {
       if (avail.includes(v)) return v;
@@ -794,6 +813,21 @@
   }
 
   const variants = $derived(availableVariants(spectraCubes));
+
+  /** The "other" full-range spectrum for the COMPARE overlay: raw when a
+   *  suppressed variant is active, the first suppressed series when raw is.
+   *  Full-range only — the windowed view is for fit inspection instead. */
+  const comparePair = $derived.by((): { cube: SpectraCube; label: string } | null => {
+    if (activeVariant === "raw") {
+      for (const v of ["walinet", "L2"] as const) {
+        const c = spectraCubes.get(`Spectra_${v}`);
+        if (c) return { cube: c, label: v };
+      }
+      return null;
+    }
+    const c = spectraCubes.get("Spectra");
+    return c ? { cube: c, label: "raw" } : null;
+  });
 
   async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
     const myToken = ++pickToken;
@@ -829,6 +863,8 @@
       fitIm = null;
       baselineRe = null;
       baselineIm = null;
+      compareRe = null;
+      compareIm = null;
       return;
     }
 
@@ -857,17 +893,24 @@
       fitIm = null;
       baselineRe = null;
       baselineIm = null;
+      compareRe = null;
+      compareIm = null;
       cubeVoxel = null;
       return;
     }
     const [sx, sy, sz] = cubeIdx;
     cubeVoxel = { x: sx, y: sy, z: sz };
 
+    // COMPARE only applies to the full-range view; the windowed view is the
+    // fit-inspection view (spectrum / fit / baseline / residual).
+    const cmpSel = compareOn && !useWindowed ? comparePair : null;
+
     try {
-      const [spec, fit, base] = await Promise.all([
+      const [spec, fit, base, cmp] = await Promise.all([
         getVoxel(spectrumCube, sx, sy, sz),
         fitCube ? getVoxel(fitCube, sx, sy, sz) : Promise.resolve(null),
         baselineCube ? getVoxel(baselineCube, sx, sy, sz) : Promise.resolve(null),
+        cmpSel ? getVoxel(cmpSel.cube, sx, sy, sz) : Promise.resolve(null),
       ]);
       // A newer pick (or a variant change) superseded us — discard.
       if (myToken !== pickToken) return;
@@ -884,6 +927,38 @@
       fitIm = fitR?.imag ?? null;
       baselineRe = baseR?.real ?? null;
       baselineIm = baseR?.imag ?? null;
+
+      // COMPARE overlay: resample the other spectrum onto this ppm axis, then
+      // scale it INDEPENDENTLY so both traces are comparable in shape. The two
+      // series differ by a huge water line (raw keeps it, walinet removes it),
+      // so peak-normalising over everything would shrink the raw metabolites to
+      // nothing; instead match peak magnitudes over the non-water region
+      // (|ppm - 4.7| > 0.5). Magnitude-based, so the scale is phase-invariant.
+      if (cmp && cmpSel) {
+        const cmpR = resampleOntoPpm(cmp, cmpSel.cube, ax);
+        let mp = 0;
+        let mc = 0;
+        for (let i = 0; i < ax.length; i++) {
+          if (Math.abs(ax[i] - 4.7) < 0.5) continue;
+          const pm = Math.hypot(spec.real[i], spec.imag[i]);
+          if (pm > mp) mp = pm;
+          if (Number.isFinite(cmpR.real[i])) {
+            const cm = Math.hypot(cmpR.real[i], cmpR.imag[i]);
+            if (cm > mc) mc = cm;
+          }
+        }
+        const k = mp > 0 && mc > 0 ? mp / mc : 1;
+        for (let i = 0; i < ax.length; i++) {
+          cmpR.real[i] *= k;
+          cmpR.imag[i] *= k;
+        }
+        compareRe = cmpR.real;
+        compareIm = cmpR.imag;
+        compareSeriesLabel = cmpSel.label;
+      } else {
+        compareRe = null;
+        compareIm = null;
+      }
       // Auto-crop the x-axis to the SPECTRUM's own non-zero extent (magnitude,
       // so it's phase-independent). The full Spectra is non-zero across the
       // whole acquired range, so auto shows the full spectrum and only trims
@@ -1439,6 +1514,19 @@
           ? "Show the windowed spectrum series (masked to the model VOI, spectrally cropped) instead of the full Spectra."
           : "No windowed series available for the selected suppression."}
       >WINDOWED</button>
+      <button
+        type="button"
+        class="toggle-btn"
+        class:active={compareOn && !useWindowed}
+        aria-pressed={compareOn && !useWindowed}
+        disabled={!comparePair || useWindowed}
+        onclick={() => (compareOn = !compareOn)}
+        title={useWindowed
+          ? "COMPARE applies to the full-range view. Switch WINDOWED off first."
+          : comparePair
+            ? `Overlay the ${comparePair.label} full-range spectrum, independently scaled (peak-matched outside the water band), to judge the suppression.`
+            : "No second full-range spectrum available to compare against."}
+      >COMPARE</button>
       <label class="slider-input">
         Line ×
         <input type="range" min="0.5" max="3" step="0.25" bind:value={lineWidth} />
@@ -1500,10 +1588,12 @@
         {ppm}
         traces={{
           spectrum: spectrumTrace ?? undefined,
+          compare: compareTrace ?? undefined,
           fit: fitTrace ?? undefined,
           baseline: baselineTrace ?? undefined,
           residual: residualTrace ?? undefined,
         }}
+        compareLabel={compareSeriesLabel}
         voxel={cubeVoxel}
         ppmRange={effectivePpmRange}
         yRange={stableYRange}
