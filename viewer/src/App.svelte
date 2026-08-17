@@ -929,17 +929,19 @@
       baselineIm = baseR?.imag ?? null;
 
       // COMPARE overlay: resample the other spectrum onto this ppm axis, then
-      // scale it INDEPENDENTLY so both traces are comparable in shape. The two
-      // series differ by a huge water line (raw keeps it, walinet removes it),
-      // so peak-normalising over everything would shrink the raw metabolites to
-      // nothing; instead match peak magnitudes over the non-water region
-      // (|ppm - 4.7| > 0.5). Magnitude-based, so the scale is phase-invariant.
+      // scale it INDEPENDENTLY: each trace normalised to its own maximum, so
+      // both fill the panel. The raw series is dominated by the water line the
+      // suppressed one lacks; any shared-peak scaling lets that water peak
+      // autoscale the y-axis and squash the primary spectrum flat. Normalising
+      // each to its own max keeps the shared y-axis meaningful for the primary
+      // and makes the compare amplitude explicitly arbitrary (a.u.).
+      // Magnitude-based and zero-preserving (pure gain, no offset), so the
+      // scale is phase-invariant and y = 0 stays aligned between the traces.
       if (cmp && cmpSel) {
         const cmpR = resampleOntoPpm(cmp, cmpSel.cube, ax);
         let mp = 0;
         let mc = 0;
         for (let i = 0; i < ax.length; i++) {
-          if (Math.abs(ax[i] - 4.7) < 0.5) continue;
           const pm = Math.hypot(spec.real[i], spec.imag[i]);
           if (pm > mp) mp = pm;
           if (Number.isFinite(cmpR.real[i])) {
@@ -1524,7 +1526,7 @@
         title={useWindowed
           ? "COMPARE applies to the full-range view. Switch WINDOWED off first."
           : comparePair
-            ? `Overlay the ${comparePair.label} full-range spectrum, independently scaled (peak-matched outside the water band), to judge the suppression.`
+            ? `Overlay the ${comparePair.label} full-range spectrum, independently scaled (each trace normalised to its own maximum), to judge the suppression.`
             : "No second full-range spectrum available to compare against."}
       >COMPARE</button>
       <label class="slider-input">

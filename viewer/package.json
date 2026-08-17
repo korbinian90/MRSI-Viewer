@@ -1,6 +1,6 @@
 {
   "name": "voxelspectrum-viewer",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "private": true,
   "description": "Single-file HTML viewer for MRSI studies",
   "type": "module",
