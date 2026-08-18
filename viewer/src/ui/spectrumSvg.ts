@@ -30,14 +30,16 @@ export interface SvgInput {
 }
 
 /** Mirror of the canvas-side metabolite references — keep in sync with
- *  Spectrum.svelte's METABOLITE_REFS. */
+ *  Spectrum.svelte's METABOLITE_REFS (fitted metabolites only, sorted
+ *  high → low ppm so adjacent labels can stagger onto two rows). */
 const METABOLITE_REFS = [
-  { ppm: 2.01, label: "NAA" },
+  { ppm: 3.56, label: "mIns" },
+  { ppm: 3.42, label: "Tau" },
+  { ppm: 3.20, label: "tCho" },
+  { ppm: 3.03, label: "tCr" },
   { ppm: 2.35, label: "Glx" },
-  { ppm: 3.03, label: "Cr" },
-  { ppm: 3.20, label: "Cho" },
-  { ppm: 3.56, label: "mI" },
-  { ppm: 1.33, label: "Lac" },
+  { ppm: 2.28, label: "GABA+" },
+  { ppm: 2.01, label: "tNAA" },
 ];
 
 const PALETTE = {
@@ -240,14 +242,18 @@ export function renderSpectrumSvg(input: SvgInput): string {
     const refColor = t === "light" ? "#888" : "#555";
     const refLabelColor = t === "light" ? "#444" : "#aaa";
     const refFs = Math.max(9, fs - 1);
+    // Alternate two label rows so close neighbours stay readable (mirrors
+    // the canvas renderer).
+    let col = 0;
     for (const ref of METABOLITE_REFS) {
       if (ref.ppm < xLo || ref.ppm > xHi) continue;
       const x = xPx(ref.ppm);
       annotations.push(
         `<line x1="${r(x)}" y1="${r(margin.top)}" x2="${r(x)}" y2="${r(margin.top + plotH)}" stroke="${refColor}" stroke-width="0.75" stroke-dasharray="2 2"/>`,
       );
+      const rowY = margin.top + refFs + 2 + (col++ % 2) * (refFs + 3);
       annotations.push(
-        `<text x="${r(x + 3)}" y="${r(margin.top + refFs + 2)}" font-size="${refFs}" fill="${refLabelColor}" font-family="system-ui, sans-serif">${ref.label}</text>`,
+        `<text x="${r(x + 3)}" y="${r(rowY)}" font-size="${refFs}" fill="${refLabelColor}" font-family="system-ui, sans-serif">${escapeText(ref.label)}</text>`,
       );
     }
   }

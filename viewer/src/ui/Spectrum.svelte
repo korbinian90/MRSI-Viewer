@@ -22,6 +22,7 @@
     traceVis = $bindable({ spectrum: true, compare: true, fit: true, baseline: true, residual: false }),
     compareLabel = "compare",
     pngScale = 2,
+    onPpmSelect = undefined,
   }: {
     ppm: Float32Array | null;
     traces: { spectrum?: Float32Array; compare?: Float32Array; fit?: Float32Array; baseline?: Float32Array; residual?: Float32Array };
@@ -54,18 +55,24 @@
     compareLabel?: string;
     /** Multiplier on the PNG export canvas size for high-DPI output. */
     pngScale?: number;
+    /** Called when the user drag-selects a ppm section (with its [hi, lo]
+     *  range) or double-clicks the plot (with null = clear the section). */
+    onPpmSelect?: (range: [number, number] | null) => void;
   } = $props();
 
-  /** Common 1H MRS reference shifts at ~3T. Sources: standard MRS texts.
-   *  Pairs hi-resolution multiplet centres so the line lands roughly on
-   *  the peak the user is looking for. */
+  /** Reference shifts for the metabolites the pipeline actually
+   *  fits (Govindaraju 2000 multiplet centres). GABA+ is marked at its
+   *  2.28 ppm resonance — the 3.01 ppm one is buried under tCr. Sorted
+   *  high → low ppm so adjacent labels can stagger onto two rows.
+   *  Keep in sync with spectrumSvg.ts. */
   const METABOLITE_REFS = [
-    { ppm: 2.01, label: "NAA" },
+    { ppm: 3.56, label: "mIns" },
+    { ppm: 3.42, label: "Tau" },
+    { ppm: 3.20, label: "tCho" },
+    { ppm: 3.03, label: "tCr" },
     { ppm: 2.35, label: "Glx" },
-    { ppm: 3.03, label: "Cr" },
-    { ppm: 3.20, label: "Cho" },
-    { ppm: 3.56, label: "mI" },
-    { ppm: 1.33, label: "Lac" },
+    { ppm: 2.28, label: "GABA+" },
+    { ppm: 2.01, label: "tNAA" },
   ];
 
   /** Filtered traces — only the ones the user wants visible. Mutates a fresh
@@ -173,8 +180,21 @@
       padding: [12, 8, 8, 8],
       hooks: {
         draw: [(u: uPlot) => drawAnnotations(u, t)],
+        setSelect: [(u: uPlot) => emitPpmSelection(u)],
       },
     };
+  }
+
+  /** Drag-to-select a ppm section: report the selected [hi, lo] range and
+   *  clear the visual selection (the caller re-renders with the new window).
+   *  Tiny drags are ignored as accidental clicks. */
+  function emitPpmSelection(u: uPlot): void {
+    if (!onPpmSelect || u.select.width < 8) return;
+    const a = u.posToVal(u.select.left, "x");
+    const b = u.posToVal(u.select.left + u.select.width, "x");
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return;
+    u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
+    onPpmSelect([Math.max(a, b), Math.min(a, b)]);
   }
 
   /** Canvas-side draw hook: optional zero-line and metabolite reference
@@ -210,11 +230,15 @@
     }
 
     if (showRefs) {
+      const refFs = Math.max(9, fontSize - 1);
       ctx.strokeStyle = refColor;
       ctx.fillStyle = labelColor;
       ctx.lineWidth = 0.75;
       ctx.setLineDash([2, 2]);
-      ctx.font = `${Math.max(9, fontSize - 1)}px system-ui, sans-serif`;
+      ctx.font = `${refFs}px system-ui, sans-serif`;
+      // Alternate two label rows so close neighbours (Glx/GABA+, mIns/Tau)
+      // stay readable. Works because the refs list is sorted by ppm.
+      let col = 0;
       for (const ref of METABOLITE_REFS) {
         const xv = u.valToPos(ref.ppm, "x", true);
         if (xv < plotLeft || xv > plotLeft + plotW) continue;
@@ -222,7 +246,7 @@
         ctx.moveTo(xv, plotTop);
         ctx.lineTo(xv, plotTop + plotH);
         ctx.stroke();
-        ctx.fillText(ref.label, xv + 3, plotTop + 12);
+        ctx.fillText(ref.label, xv + 3, plotTop + 12 + (col++ % 2) * (refFs + 3));
       }
       ctx.setLineDash([]);
     }
@@ -575,7 +599,13 @@
       {/each}
     </div>
   {/if}
-  <div bind:this={container} class="plot"></div>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    bind:this={container}
+    class="plot"
+    ondblclick={() => onPpmSelect?.(null)}
+    title="Drag to zoom to a ppm section — double-click to reset"
+  ></div>
 </div>
 
 <!-- Close the menu when the user clicks anywhere else. Svelte 5 lets us

@@ -114,12 +114,16 @@
   // DICOM's own header. Null when no companion grid is available.
   let gridGeom = $state<GridGeometry | null>(null);
   let activeVariant = $state<Variant>("walinet");
-  // When on, the spectrum trace uses the windowed series (Spectra_window*,
-  // spatially masked to the model VOI and spectrally cropped) instead of the
-  // full Spectra. Defaults to on whenever the selected suppression actually
-  // has a windowed series (see effect below); the user can override per
-  // suppression.
-  let useWindowed = $state(false);
+  /** Model fit window in ppm [hi, lo] — the pipeline's default fit range
+   *  [1.8, 4.1]. */
+  const FIT_WINDOW_PPM: [number, number] = [4.1, 1.8];
+  // FIT-WINDOW toggle. Always restricts the displayed ppm range to the model
+  // fit window; when the selected suppression also ships a windowed series
+  // (Spectra_window*, spatially masked to the model VOI and spectrally
+  // cropped), it additionally switches the spectrum trace to that series.
+  // Defaults to on whenever such a series exists (see effect below); the user
+  // can override per suppression.
+  let fitWindowOn = $state(false);
   // Last pick is kept so that toggling activeVariant re-extracts the spectrum
   // at the same voxel from the new cubes.
   let lastPick = $state<PickedVoxel | null>(null);
@@ -136,14 +140,39 @@
   let fitIm = $state<Float32Array | null>(null);
   let baselineRe = $state<Float32Array | null>(null);
   let baselineIm = $state<Float32Array | null>(null);
+  /** Gain applied to fit + baseline (and hence the residual) so the windowed-
+   *  grid group sits on the displayed spectrum's amplitude scale. Calibrated
+   *  spectrum-to-spectrum (windowed vs full series of the same voxel — the
+   *  same data on two grids), so the fit is never matched to the data it fits.
+   *  1 when the displayed spectrum IS the windowed series (same grid already)
+   *  or no windowed series exists to calibrate against.
+   *  Why: a fitter may emit its window on its own numeric scale — the gpufit
+   *  export ships fits ~4.2× larger than the full Spectra_walinet, so the
+   *  uncalibrated overlay towers over the spectrum and the residual is junk. */
+  let fitGroupScale = $state(1);
+  /** The mirror of fitGroupScale for the COMPARE overlay: puts the full-range
+   *  compare series onto the DISPLAYED series' scale when the windowed series
+   *  is shown (1 in the full-range view). Peak matching absorbs it anyway;
+   *  AUTO-SCALE needs it so "true relative amplitudes" hold across grids. */
+  let compareGridScale = $state(1);
   /** Second full-range spectrum for the COMPARE overlay (raw vs suppressed),
-   *  already resampled onto the primary's ppm axis and independently scaled. */
+   *  resampled onto the primary's ppm axis and stored UNSCALED — the display
+   *  gain is applied reactively (see compareScale) so it can follow the
+   *  visible ppm window without re-reading the cube. */
   let compareRe = $state<Float32Array | null>(null);
   let compareIm = $state<Float32Array | null>(null);
   /** Legend label for the compare trace ("raw", "walinet", ...). */
   let compareSeriesLabel = $state("compare");
   /** COMPARE toggle: overlay the other full-range spectrum. */
   let compareOn = $state(false);
+  /** AUTO-SCALE toggle for the COMPARE overlay. Off (default): the overlay is
+   *  gain-matched to the primary within the visible window (individual
+   *  scaling). On: no display gain — every trace keeps its true relative
+   *  amplitude on one common autoscaled axis, so the real suppression factor
+   *  (e.g. how much water WALINET removed) is visible. The grid calibrations
+   *  (fitGroupScale / compareGridScale) still apply: they restore the true
+   *  common scale across grids rather than choosing a display gain. */
+  let autoScaleOn = $state(false);
   /** ppm range [hi, lo] cropped to the model-fit window, or null for default. */
   let activePpmRange = $state<[number, number] | null>(null);
   /** Display mode for complex spectra. "real" = Re{·e^(iθ)}, "imag" = Im{·},
@@ -211,10 +240,88 @@
     return out;
   }
 
+  /** Effective ppm window. Precedence: manual hi/lo numbers > the FIT-WINDOW
+   *  toggle (fixed model window) > the auto-cropped non-zero extent. Both
+   *  manual numbers must be finite for the override to apply. */
+  const effectivePpmRange = $derived.by<[number, number] | undefined>(() => {
+    if (
+      ppmHiInput != null && ppmLoInput != null &&
+      Number.isFinite(ppmHiInput) && Number.isFinite(ppmLoInput) &&
+      ppmHiInput !== ppmLoInput
+    ) {
+      const hi = Math.max(ppmHiInput, ppmLoInput);
+      const lo = Math.min(ppmHiInput, ppmLoInput);
+      return [hi, lo];
+    }
+    if (fitWindowOn) return FIT_WINDOW_PPM;
+    return activePpmRange ?? undefined;
+  });
+
+  /** Display gain for the COMPARE trace: matches its peak magnitude to the
+   *  primary's within the VISIBLE ppm window, so restricting the view (fit
+   *  window, manual ppm bounds, drag-select) rescales the overlay to the
+   *  section being compared. Over the water-free fit window this makes raw vs
+   *  suppressed directly comparable; over the full range it reproduces the
+   *  per-trace max normalisation. Pure gain: phase-invariant, zero-preserving.
+   *  Falls back to the whole axis when the window holds no usable samples. */
+  const compareScale = $derived.by(() => {
+    // True relative amplitudes: only the cross-grid calibration, no display
+    // gain. (In matched mode the peak match below absorbs the grid factor,
+    // so it needs no explicit compareGridScale term.)
+    if (autoScaleOn) return compareGridScale;
+    const ax = ppm;
+    const sr = spectrumRe;
+    const si = spectrumIm;
+    const cr = compareRe;
+    const ci = compareIm;
+    if (!ax || !sr || !si || !cr || !ci) return 1;
+    const gainOver = (r: [number, number] | undefined): number => {
+      let mp = 0;
+      let mc = 0;
+      for (let i = 0; i < ax.length; i++) {
+        if (r && (ax[i] > r[0] || ax[i] < r[1])) continue;
+        const pm = Math.hypot(sr[i], si[i]);
+        if (pm > mp) mp = pm;
+        if (Number.isFinite(cr[i])) {
+          const cm = Math.hypot(cr[i], ci[i]);
+          if (cm > mc) mc = cm;
+        }
+      }
+      return mp > 0 && mc > 0 ? mp / mc : 0;
+    };
+    return gainOver(effectivePpmRange) || gainOver(undefined) || 1;
+  });
+
+  /** Legend label for the compare trace, with the applied gain made explicit
+   *  — its amplitude is a display choice, not data. */
+  const compareDisplayLabel = $derived.by(() => {
+    const k = compareScale;
+    // AUTO-SCALE shows the true (grid-calibrated) amplitude — that is not an
+    // arbitrary display gain, so no × factor is advertised.
+    if (!compareRe || autoScaleOn || !Number.isFinite(k) || k === 1) return compareSeriesLabel;
+    const kTxt = k >= 100 || k < 0.01 ? k.toExponential(1) : k.toPrecision(2);
+    return `${compareSeriesLabel} ×${kTxt}`;
+  });
+
+  /** Multiply a rotated trace by a pure gain. k > 0 commutes with both the
+   *  phase rotation and |·|, so this is display-mode independent. rotatedReal
+   *  returns a fresh array, so in-place scaling never touches cached voxels. */
+  function scaledTrace(t: Float32Array | null, k: number): Float32Array | null {
+    if (!t || k === 1 || !Number.isFinite(k)) return t;
+    for (let i = 0; i < t.length; i++) t[i] *= k;
+    return t;
+  }
+
   const spectrumTrace = $derived(rotatedReal(spectrumRe, spectrumIm, displayMode, phaseRad));
-  const compareTrace = $derived(rotatedReal(compareRe, compareIm, displayMode, phaseRad));
-  const fitTrace = $derived(rotatedReal(fitRe, fitIm, displayMode, phaseRad));
-  const baselineTrace = $derived(rotatedReal(baselineRe, baselineIm, displayMode, phaseRad));
+  const compareTrace = $derived(
+    scaledTrace(rotatedReal(compareRe, compareIm, displayMode, phaseRad), compareScale),
+  );
+  const fitTrace = $derived(
+    scaledTrace(rotatedReal(fitRe, fitIm, displayMode, phaseRad), fitGroupScale),
+  );
+  const baselineTrace = $derived(
+    scaledTrace(rotatedReal(baselineRe, baselineIm, displayMode, phaseRad), fitGroupScale),
+  );
   const residualTrace = $derived.by(() => {
     if (!spectrumTrace || !fitTrace) return null;
     const n = spectrumTrace.length;
@@ -226,37 +333,27 @@
   });
 
   /** Phase-invariant max magnitude across all complex traces — feeds the
-   *  stable-axis range. Returns 0 when no traces are present. */
+   *  stable-axis range. Fit/baseline enter at their displayed (calibrated)
+   *  gain. Returns 0 when no traces are present. */
   function maxComplexMagnitude(): number {
     let m = 0;
-    const scan = (re: Float32Array | null, im: Float32Array | null) => {
+    const scan = (re: Float32Array | null, im: Float32Array | null, k = 1) => {
       if (!re || !im) return;
       const n = re.length;
       for (let i = 0; i < n; i++) {
-        const v = Math.hypot(re[i], im[i]);
+        const v = Math.hypot(re[i], im[i]) * k;
         if (v > m) m = v;
       }
     };
     scan(spectrumRe, spectrumIm);
-    scan(fitRe, fitIm);
-    scan(baselineRe, baselineIm);
+    scan(fitRe, fitIm, fitGroupScale);
+    scan(baselineRe, baselineIm, fitGroupScale);
+    // In AUTO-SCALE mode the compare overlay keeps its true (grid-calibrated)
+    // amplitude, so the stable axis must widen to fit it (NaN samples from
+    // resampling compare fail the > test and are skipped naturally).
+    if (autoScaleOn) scan(compareRe, compareIm, compareGridScale);
     return m;
   }
-
-  /** Effective ppm window — manual hi/lo numbers win over the auto-cropped
-   *  fit window. Both must be finite for the override to apply. */
-  const effectivePpmRange = $derived.by<[number, number] | undefined>(() => {
-    if (
-      ppmHiInput != null && ppmLoInput != null &&
-      Number.isFinite(ppmHiInput) && Number.isFinite(ppmLoInput) &&
-      ppmHiInput !== ppmLoInput
-    ) {
-      const hi = Math.max(ppmHiInput, ppmLoInput);
-      const lo = Math.min(ppmHiInput, ppmLoInput);
-      return [hi, lo];
-    }
-    return activePpmRange ?? undefined;
-  });
 
   /** Y-range passed to Spectrum.svelte when stable-axis is on. Null lets
    *  the spectrum component fall back to its autoscaling behaviour. */
@@ -754,24 +851,49 @@
     updateSpectrumPanel(picked);
   }
 
-  // Reactively re-extract the spectrum when the variant or windowed toggle
+  /** Drag-select on the plot → pin the manual ppm window to the selection;
+   *  double-click → clear it (back to FIT-WINDOW / auto). */
+  function handlePpmSelect(r: [number, number] | null): void {
+    if (!r) {
+      ppmHiInput = null;
+      ppmLoInput = null;
+      return;
+    }
+    // 3 decimals keeps the inputs tidy while surviving second-level zooms
+    // (at 0.01 ppm a narrow-window drag can round both ends to the same
+    // value). If the drag is below even that resolution, keep the current
+    // window instead of silently resetting the view.
+    const hi = Math.round(r[0] * 1000) / 1000;
+    const lo = Math.round(r[1] * 1000) / 1000;
+    if (hi === lo) return;
+    ppmHiInput = hi;
+    ppmLoInput = lo;
+  }
+
+  // Reactively re-extract the spectrum when the variant or fit-window toggle
   // changes (same voxel, different series). We re-read both here so Svelte
   // tracks them.
   $effect(() => {
     activeVariant;
-    useWindowed;
+    fitWindowOn;
     compareOn;
     if (lastPick) updateSpectrumPanel(lastPick);
   });
 
   // Whether the currently selected suppression actually ships a windowed
-  // (Spectra_window*) series. Gates the WINDOWED toggle and drives its default.
+  // (Spectra_window*) series. Drives the FIT-WINDOW default and decides
+  // whether the toggle also switches series or only restricts the range.
   const windowedAvailable = $derived.by(() => {
     const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
     return spectraCubes.has(`Spectra_window${suffix}`);
   });
 
-  // Start with WINDOWED active only when the selected suppression ships a
+  /** FIT-WINDOW switches the displayed series to the windowed one only when
+   *  it exists; for suppressions without one (e.g. raw) the toggle is a pure
+   *  ppm-range restriction on the full series. */
+  const useWindowedSeries = $derived(fitWindowOn && windowedAvailable);
+
+  // Start with FIT-WINDOW active only when the selected suppression ships a
   // windowed series AND that series is trustworthy. When checkSpectralGrids has
   // flagged the windowed series as mis-scaled (zero-padded instead of placed on
   // the ppm grid), default to the full-range series instead: it covers the whole
@@ -783,15 +905,16 @@
   // suppression or loading new data resets the default, while a manual toggle
   // within the same suppression sticks.
   $effect(() => {
-    useWindowed = windowedAvailable && !gridWarning;
+    fitWindowOn = windowedAvailable && !gridWarning;
   });
 
-  // The windowed view is the fit-inspection view: spectrum, fit, baseline AND
-  // residual belong on it, so switch the residual on when entering it (and off
-  // again for the full-range view, where it mostly duplicates the spectrum).
-  // A manual legend toggle afterwards sticks until the mode changes again.
+  // The windowed-series view is the fit-inspection view: spectrum, fit,
+  // baseline AND residual belong on it, so switch the residual on when
+  // entering it (and off again for the full-range view, where it mostly
+  // duplicates the spectrum). A manual legend toggle afterwards sticks until
+  // the mode changes again.
   $effect(() => {
-    traceVis.residual = useWindowed;
+    traceVis.residual = useWindowedSeries;
   });
 
   function pickPreferredVariantFromAvailable(avail: Variant[]): Variant {
@@ -816,7 +939,8 @@
 
   /** The "other" full-range spectrum for the COMPARE overlay: raw when a
    *  suppressed variant is active, the first suppressed series when raw is.
-   *  Full-range only — the windowed view is for fit inspection instead. */
+   *  Available in every view — in the windowed view it is resampled onto the
+   *  windowed axis and shows across the fit window. */
   const comparePair = $derived.by((): { cube: SpectraCube; label: string } | null => {
     if (activeVariant === "raw") {
       for (const v of ["walinet", "L2"] as const) {
@@ -842,13 +966,14 @@
     // Hz) at the same point count, so they are resampled onto the spectrum's ppm
     // axis by physical ppm below (not index-aligned, which would stretch them
     // off the peaks by the SW ratio).
-    // WINDOWED on prefers the masked/cropped window series; otherwise use the
-    // full Spectra. Either way fall back to whichever exists so brain voxels
-    // outside the VOI (full only) and window-only exports both still render.
+    // FIT-WINDOW (with a windowed series present) prefers the masked/cropped
+    // window series; otherwise use the full Spectra. Either way fall back to
+    // whichever exists so brain voxels outside the VOI (full only) and
+    // window-only exports both still render.
     const fullCube = spectraCubes.get(`Spectra${suffix}`);
     const windowCube = spectraCubes.get(`Spectra_window${suffix}`);
     const spectrumCube =
-      (useWindowed && windowCube ? windowCube : (fullCube ?? windowCube)) ??
+      (useWindowedSeries && windowCube ? windowCube : (fullCube ?? windowCube)) ??
       // DMI / single-cube studies don't use the Spectra/Fits/Baselines naming;
       // fall back to the only cube present.
       (spectraCubes.size === 1
@@ -901,16 +1026,30 @@
     const [sx, sy, sz] = cubeIdx;
     cubeVoxel = { x: sx, y: sy, z: sz };
 
-    // COMPARE only applies to the full-range view; the windowed view is the
-    // fit-inspection view (spectrum / fit / baseline / residual).
-    const cmpSel = compareOn && !useWindowed ? comparePair : null;
+    const cmpSel = compareOn ? comparePair : null;
+    // Cross-grid calibration probe: the "other" grid's spectrum of the same
+    // voxel. Full view -> the windowed spectrum (calibrates fit/baseline onto
+    // the full scale); windowed view -> the full spectrum (calibrates the
+    // compare overlay onto the windowed scale). Skipped entirely when the
+    // windowed series is flagged mis-scaled (gridWarning): its ppm positions
+    // are untrustworthy, so the [4.1, 1.8] ppm integral would be garbage and
+    // the pre-calibration behaviour (scale 1) is the safe fallback.
+    let calCube: SpectraCube | null = null;
+    if (!gridWarning) {
+      if (windowCube && windowCube !== spectrumCube && (fitCube || baselineCube)) {
+        calCube = windowCube;
+      } else if (spectrumCube === windowCube && fullCube && cmpSel) {
+        calCube = fullCube;
+      }
+    }
 
     try {
-      const [spec, fit, base, cmp] = await Promise.all([
+      const [spec, fit, base, cmp, cal] = await Promise.all([
         getVoxel(spectrumCube, sx, sy, sz),
         fitCube ? getVoxel(fitCube, sx, sy, sz) : Promise.resolve(null),
         baselineCube ? getVoxel(baselineCube, sx, sy, sz) : Promise.resolve(null),
         cmpSel ? getVoxel(cmpSel.cube, sx, sy, sz) : Promise.resolve(null),
+        calCube ? getVoxel(calCube, sx, sy, sz) : Promise.resolve(null),
       ]);
       // A newer pick (or a variant change) superseded us — discard.
       if (myToken !== pickToken) return;
@@ -918,6 +1057,27 @@
       ppm = ax;
       spectrumRe = spec.real;
       spectrumIm = spec.imag;
+      // Cross-grid calibration. The windowed and full series hold the SAME
+      // spectrum on two grids, so the ratio of their magnitude integrals over
+      // the fit window is the scale factor between the grids (1.0 for a
+      // well-behaved export; ~0.24 for the gpufit output, whose window grid
+      // runs ~4.2× hotter than the full series). Full view: bring the
+      // windowed-grid fit/baseline onto the full scale. Windowed view:
+      // fit/baseline already share the displayed grid — instead bring the
+      // full-grid compare overlay onto the windowed scale.
+      fitGroupScale = 1;
+      compareGridScale = 1;
+      if (cal && calCube) {
+        const disp = windowMagIntegral(spec, spectrumCube);
+        const other = windowMagIntegral(cal, calCube);
+        if (disp > 0 && other > 0) {
+          if (calCube === windowCube) {
+            fitGroupScale = disp / other;
+          } else {
+            compareGridScale = disp / other;
+          }
+        }
+      }
       // Resample overlays onto the spectrum's ppm axis (see note above): they
       // may carry a different SpectralWidth than the chosen spectrum series.
       const fitR = fit && fitCube ? resampleOntoPpm(fit, fitCube, ax) : null;
@@ -928,32 +1088,12 @@
       baselineRe = baseR?.real ?? null;
       baselineIm = baseR?.imag ?? null;
 
-      // COMPARE overlay: resample the other spectrum onto this ppm axis, then
-      // scale it INDEPENDENTLY: each trace normalised to its own maximum, so
-      // both fill the panel. The raw series is dominated by the water line the
-      // suppressed one lacks; any shared-peak scaling lets that water peak
-      // autoscale the y-axis and squash the primary spectrum flat. Normalising
-      // each to its own max keeps the shared y-axis meaningful for the primary
-      // and makes the compare amplitude explicitly arbitrary (a.u.).
-      // Magnitude-based and zero-preserving (pure gain, no offset), so the
-      // scale is phase-invariant and y = 0 stays aligned between the traces.
+      // COMPARE overlay: resample the other spectrum onto this ppm axis and
+      // store it UNSCALED. The display gain (peak-matched within the visible
+      // ppm window) is applied reactively by compareScale, so narrowing the
+      // view rescales the overlay without re-reading the cube.
       if (cmp && cmpSel) {
         const cmpR = resampleOntoPpm(cmp, cmpSel.cube, ax);
-        let mp = 0;
-        let mc = 0;
-        for (let i = 0; i < ax.length; i++) {
-          const pm = Math.hypot(spec.real[i], spec.imag[i]);
-          if (pm > mp) mp = pm;
-          if (Number.isFinite(cmpR.real[i])) {
-            const cm = Math.hypot(cmpR.real[i], cmpR.imag[i]);
-            if (cm > mc) mc = cm;
-          }
-        }
-        const k = mp > 0 && mc > 0 ? mp / mc : 1;
-        for (let i = 0; i < ax.length; i++) {
-          cmpR.real[i] *= k;
-          cmpR.imag[i] *= k;
-        }
         compareRe = cmpR.real;
         compareIm = cmpR.imag;
         compareSeriesLabel = cmpSel.label;
@@ -1027,6 +1167,27 @@
     // Tiny ranges aren't useful — fall back to default.
     if (!Number.isFinite(hi) || !Number.isFinite(lo) || hi - lo < 0.1) return null;
     return [hi, lo];
+  }
+
+  /**
+   * Magnitude integral of a voxel spectrum over the model fit window, on the
+   * cube's own ppm axis (sum |S| × bin width, so the value is grid-invariant
+   * for the same underlying spectrum). Feeds the fitGroupScale calibration.
+   */
+  function windowMagIntegral(
+    v: { real: Float32Array; imag: Float32Array },
+    cube: SpectraCube,
+  ): number {
+    const ax = ppmAxis(cube);
+    const stepPpm =
+      cube.spectralWidthHz / (cube.shape[3] * cube.spectrometerFrequencyMhz);
+    let s = 0;
+    for (let i = 0; i < ax.length; i++) {
+      if (ax[i] <= FIT_WINDOW_PPM[0] && ax[i] >= FIT_WINDOW_PPM[1]) {
+        s += Math.hypot(v.real[i], v.imag[i]);
+      }
+    }
+    return s * stepPpm;
   }
 
 
@@ -1465,7 +1626,7 @@
           class:active={showRefs}
           aria-pressed={showRefs}
           onclick={() => (showRefs = !showRefs)}
-          title="Vertical reference lines at common 1H metabolite ppm positions (NAA, Cr, Cho, mI, Glx, Lac)."
+          title="Vertical reference lines at the fitted metabolite ppm positions (tNAA, GABA+, Glx, tCr, tCho, Tau, mIns)."
         >REFS</button>
         <button
           type="button"
@@ -1508,27 +1669,33 @@
       <button
         type="button"
         class="toggle-btn"
-        class:active={useWindowed}
-        aria-pressed={useWindowed}
-        disabled={!windowedAvailable}
-        onclick={() => (useWindowed = !useWindowed)}
+        class:active={fitWindowOn}
+        aria-pressed={fitWindowOn}
+        onclick={() => (fitWindowOn = !fitWindowOn)}
         title={windowedAvailable
-          ? "Show the windowed spectrum series (masked to the model VOI, spectrally cropped) instead of the full Spectra."
-          : "No windowed series available for the selected suppression."}
-      >WINDOWED</button>
+          ? "Restrict the view to the model fit window [4.1, 1.8] ppm and show the windowed spectrum series (masked to the model VOI)."
+          : "Restrict the view to the model fit window [4.1, 1.8] ppm."}
+      >FIT-WINDOW</button>
       <button
         type="button"
         class="toggle-btn"
-        class:active={compareOn && !useWindowed}
-        aria-pressed={compareOn && !useWindowed}
-        disabled={!comparePair || useWindowed}
+        class:active={compareOn}
+        aria-pressed={compareOn}
+        disabled={!comparePair}
         onclick={() => (compareOn = !compareOn)}
-        title={useWindowed
-          ? "COMPARE applies to the full-range view. Switch WINDOWED off first."
-          : comparePair
-            ? `Overlay the ${comparePair.label} full-range spectrum, independently scaled (each trace normalised to its own maximum), to judge the suppression.`
-            : "No second full-range spectrum available to compare against."}
+        title={comparePair
+          ? `Overlay the ${comparePair.label} full-range spectrum, gain-matched to the primary within the visible ppm window (the applied × factor shows in the legend).`
+          : "No second full-range spectrum available to compare against."}
       >COMPARE</button>
+      <button
+        type="button"
+        class="toggle-btn"
+        class:active={autoScaleOn}
+        aria-pressed={autoScaleOn}
+        disabled={!compareOn || !comparePair}
+        onclick={() => (autoScaleOn = !autoScaleOn)}
+        title="Show all traces at their true relative amplitudes on one common autoscaled axis (no display gain on the compare overlay). Off = the overlay is gain-matched to the primary within the visible window."
+      >AUTO-SCALE</button>
       <label class="slider-input">
         Line ×
         <input type="range" min="0.5" max="3" step="0.25" bind:value={lineWidth} />
@@ -1595,9 +1762,10 @@
           baseline: baselineTrace ?? undefined,
           residual: residualTrace ?? undefined,
         }}
-        compareLabel={compareSeriesLabel}
+        compareLabel={compareDisplayLabel}
         voxel={cubeVoxel}
         ppmRange={effectivePpmRange}
+        onPpmSelect={handlePpmSelect}
         yRange={stableYRange}
         theme={lightTheme ? "light" : "dark"}
         title={plotTitle}
