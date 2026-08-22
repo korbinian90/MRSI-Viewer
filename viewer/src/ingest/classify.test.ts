@@ -271,3 +271,13 @@ describe("offline pipeline output folder", () => {
     expect(study.metaJson).not.toBeNull();
   });
 });
+
+describe("complex anatomicals (regression)", () => {
+  it("files a complex PrescanImage as anatomical, not as a spectra cube", async () => {
+    // The offline pipeline writes PrescanImage.nii.gz complex64. Classifying by
+    // datatype first stole it into the spectra bucket and out of the base-image
+    // list.
+    const [r] = await classify([makeFile("PrescanImage.nii.gz")]);
+    expect(r.category).toBe("anatomical-nifti");
+  });
+});

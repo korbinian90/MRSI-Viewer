@@ -168,11 +168,16 @@ export async function loadDmi(
 
   const imagSign = meta.imagSign ?? 1;
 
-  // voxelSpectrum's FFT is radix-2, so zero-fill each FID to the next power of
-  // two (66 -> 128). Zero-filling is standard MRS practice and also interpolates
-  // the display; the spectral width (and thus the ppm span) is unchanged, only
-  // the sampling gets finer.
-  const Tpad = nextPow2(T);
+  // voxelSpectrum's FFT is radix-2, so a time-domain FID is zero-filled to the
+  // next power of two (66 -> 128). Zero-filling is standard MRS practice and
+  // also interpolates the display; the spectral width (and thus the ppm span)
+  // is unchanged, only the sampling gets finer.
+  //
+  // Frequency-domain data must NOT be padded. There is no FFT to satisfy, and
+  // appending zeros to a spectrum stretches it across a wider apparent
+  // bandwidth, putting every peak at the wrong ppm.
+  const timeDomain = meta.isTimeDomain ?? true;
+  const Tpad = timeDomain ? nextPow2(T) : T;
 
   // Reorder column-major [X,Y,Z,T] -> viewer stride [Z,Y,X,T] with T contiguous
   // per voxel (zero-filled to Tpad), and collapse to per-voxel total signal for

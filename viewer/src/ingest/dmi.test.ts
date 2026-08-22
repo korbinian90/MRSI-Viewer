@@ -108,3 +108,20 @@ describe("gzipped NIfTI (.nii.gz)", () => {
     expect(cube.spectralWidthHz).toBe(250);
   });
 });
+
+describe("frequency-domain cubes", () => {
+  it("does not zero-pad a spectrum, which would stretch the ppm axis", async () => {
+    // The pipeline writes Spectra*.nii.gz already transformed. Padding 3 -> 4
+    // here would spread the same peaks over a wider apparent bandwidth.
+    const nii = makeComplexNifti(2, 2, 2, 3, () => [1, 0]);
+    const { cube } = await loadDmi(nii, { ...META, isTimeDomain: false }, "Spectra");
+    expect(cube.shape).toEqual([2, 2, 2, 3]);
+    expect(cube.isTimeDomain).toBe(false);
+  });
+
+  it("still pads a time-domain FID so the radix-2 FFT can run", async () => {
+    const nii = makeComplexNifti(2, 2, 2, 3, () => [1, 0]);
+    const { cube } = await loadDmi(nii, { ...META, isTimeDomain: true }, "DMI");
+    expect(cube.shape).toEqual([2, 2, 2, 4]);
+  });
+});

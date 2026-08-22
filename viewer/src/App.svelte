@@ -726,7 +726,7 @@
               const first = files[0].file;
               try {
                 if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
-                  const meta = await dmiMetaFromStudy(studyGroup);
+                  const meta = await spectralMetaForSeries(studyGroup, sname);
                   const { cube, baseImage, baseName } = await loadDmi(first, meta, sname);
                   dmiBaseImage = { name: baseName, niftiFile: baseImage };
                   return [sname, cube];
@@ -1227,28 +1227,86 @@
    *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
    *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
    *  so the reconstruction writes them alongside. */
-  async function dmiMetaFromStudy(g: ClassifiedStudy): Promise<DmiSidecar> {
+  /** Spectral axis metadata for one NIfTI series.
+   *
+   *  1H MRSI is what this pipeline produces, so that is the baseline. Numbers
+   *  come from the study's own files wherever they exist:
+   *
+   *    - `<series>.grid.json` gives the dwell time, hence the spectral width.
+   *      This is per-series, which matters: a model-window series is sampled on
+   *      the fitter's grid, not the acquisition's.
+   *    - `meta.json` gives the spectrometer frequency, under the NIfTI-MRS name
+   *      `SpectrometerFrequency` (MHz) or the study-meta `larmor_frequency_hz`.
+   *
+   *  2H DMI reconstructions carry none of that and are not 1H, so they must
+   *  declare their own numbers in meta.json (`SW_Hz`, `larmor_MHz`,
+   *  `central_voxel_peak_ppm`, `isTimeDomain`, `imagSign`, `fovMm`). Those keys
+   *  win when present. Nothing here silently substitutes deuterium values for a
+   *  proton study, which produced an 11x wrong ppm axis.
+   */
+  async function spectralMetaForSeries(
+    g: ClassifiedStudy,
+    seriesName: string,
+  ): Promise<DmiSidecar> {
     const d: DmiSidecar = {
-      spectralWidthHz: 250,
-      spectrometerFrequencyMhz: 18.91827,
-      referencePpm: 4.8,
-      isTimeDomain: true,
+      // 1H water, and the series written by the pipeline are already
+      // frequency-domain: the pipeline transforms them before saving.
+      spectralWidthHz: NaN,
+      spectrometerFrequencyMhz: NaN,
+      referencePpm: 4.7,
+      isTimeDomain: false,
       imagSign: 1,
     };
-    if (!g.metaJson) return d;
-    try {
-      const j = JSON.parse(await g.metaJson.file.text());
-      return {
-        spectralWidthHz: j.spectralWidthHz ?? j.SW_Hz ?? d.spectralWidthHz,
-        spectrometerFrequencyMhz:
-          j.spectrometerFrequencyMhz ?? j.larmor_MHz ?? d.spectrometerFrequencyMhz,
-        referencePpm: j.referencePpm ?? j.central_voxel_peak_ppm ?? d.referencePpm,
-        isTimeDomain: j.isTimeDomain ?? d.isTimeDomain,
-        imagSign: j.imagSign ?? d.imagSign,
-      };
-    } catch {
-      return d;
+
+    const sidecar = g.gridSidecars.get(seriesName);
+    if (sidecar) {
+      try {
+        const j = JSON.parse(await sidecar.file.text());
+        if (typeof j.dwelltime_ns === "number" && j.dwelltime_ns > 0) {
+          d.spectralWidthHz = 1e9 / j.dwelltime_ns;
+        }
+      } catch {
+        /* fall through to meta.json */
+      }
     }
+
+    if (g.metaJson) {
+      try {
+        const j = JSON.parse(await g.metaJson.file.text());
+        const freq = Array.isArray(j.SpectrometerFrequency)
+          ? j.SpectrometerFrequency[0]
+          : undefined;
+        if (typeof freq === "number") d.spectrometerFrequencyMhz = freq;
+        else if (typeof j.larmor_frequency_hz === "number")
+          d.spectrometerFrequencyMhz = j.larmor_frequency_hz / 1e6;
+        if (!Number.isFinite(d.spectralWidthHz) && typeof j.dwelltime_ns === "number")
+          d.spectralWidthHz = 1e9 / j.dwelltime_ns;
+
+        // DMI overrides. A 2H study declares these; a 1H study has none of them.
+        if (typeof j.SW_Hz === "number") d.spectralWidthHz = j.SW_Hz;
+        if (typeof j.spectralWidthHz === "number") d.spectralWidthHz = j.spectralWidthHz;
+        if (typeof j.larmor_MHz === "number") d.spectrometerFrequencyMhz = j.larmor_MHz;
+        if (typeof j.spectrometerFrequencyMhz === "number")
+          d.spectrometerFrequencyMhz = j.spectrometerFrequencyMhz;
+        if (typeof j.central_voxel_peak_ppm === "number")
+          d.referencePpm = j.central_voxel_peak_ppm;
+        if (typeof j.referencePpm === "number") d.referencePpm = j.referencePpm;
+        if (typeof j.isTimeDomain === "boolean") d.isTimeDomain = j.isTimeDomain;
+        if (j.imagSign === 1 || j.imagSign === -1) d.imagSign = j.imagSign;
+        if (typeof j.fovMm === "number") d.fovMm = j.fovMm;
+      } catch {
+        /* keep what we have */
+      }
+    }
+
+    if (!Number.isFinite(d.spectralWidthHz) || !Number.isFinite(d.spectrometerFrequencyMhz)) {
+      throw new Error(
+        `${seriesName}: no spectral axis. Need a ${seriesName}.grid.json with ` +
+          `dwelltime_ns and a meta.json with SpectrometerFrequency, or explicit ` +
+          `SW_Hz / larmor_MHz for a non-1H study.`,
+      );
+    }
+    return d;
   }
 
   /** Files of the anatomical that shares the spectra cubes' acquisition grid

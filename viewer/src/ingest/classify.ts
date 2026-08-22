@@ -130,12 +130,16 @@ async function classifyNifti(file: File): Promise<ClassifiedFile> {
       arrayName: stem.slice(0, -".mrs".length),
     };
   }
-  // A complex-valued NIfTI is a spectroscopy cube (e.g. 2H DMI reconstruction).
-  if (await isComplexNifti(file)) {
-    return { file, category: "spectra-nifti", arrayName: stem };
-  }
+  // Naming wins over datatype. PrescanImage is written complex by the offline
+  // pipeline, so a datatype-first order files the anatomical as a spectroscopy
+  // cube and drops it out of the base-image list.
   if (ANATOMICAL_NAME_TOKENS.some((t) => stem.includes(t))) {
     return { file, category: "anatomical-nifti", arrayName: stem };
+  }
+  // A complex-valued NIfTI with no recognised name is a spectroscopy cube
+  // (e.g. a 2H DMI reconstruction, which follows no naming convention).
+  if (await isComplexNifti(file)) {
+    return { file, category: "spectra-nifti", arrayName: stem };
   }
   if (stem.startsWith("Spectra") || stem.startsWith("Fits") || stem.startsWith("Baselines")) {
     return { file, category: "spectra-nifti", arrayName: stem };
