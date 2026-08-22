@@ -85,3 +85,26 @@ describe("dmi loader", () => {
     expect(data[0]).toBe(0); // voxel (0,0,0) empty
   });
 });
+
+describe("gzipped NIfTI (.nii.gz)", () => {
+  /** gzip a buffer with the platform's own CompressionStream. */
+  async function gzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
+    const cs = new CompressionStream("gzip");
+    const stream = new Blob([buf]).stream().pipeThrough(cs);
+    return await new Response(stream).arrayBuffer();
+  }
+
+  it("loads a gzipped complex cube the same as the uncompressed one", async () => {
+    // The pipeline writes .nii.gz, so this is the only shape the offline
+    // pipeline ever produces. Parsing the raw bytes yields "bad sizeof_hdr".
+    const plain = makeComplexNifti(2, 2, 2, 3, (x, y, z, t) =>
+      x === 1 && y === 0 && z === 1 ? [t + 1, 0] : [0, 0],
+    );
+    const gz = new File([await gzip(await plain.arrayBuffer())], "Spectra.nii.gz");
+
+    const { cube } = await loadDmi(gz, META, "Spectra");
+
+    expect(cube.shape).toEqual([2, 2, 2, 4]);
+    expect(cube.spectralWidthHz).toBe(250);
+  });
+});

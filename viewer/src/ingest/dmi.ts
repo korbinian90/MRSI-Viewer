@@ -42,6 +42,26 @@ const DT_FLOAT32 = 16;
 const DT_COMPLEX64 = 32; // 2 x float32
 
 /** Parse a NIfTI-1 (.nii, uncompressed) header. */
+/** Read a NIfTI file, transparently decompressing `.nii.gz`.
+ *
+ * The pipeline writes gzipped NIfTI, which is the only shape its offline
+ * pipeline produces; parsing those bytes directly fails on the gzip magic with
+ * "bad sizeof_hdr". DecompressionStream is native in Edge and Chrome, so this
+ * costs no dependency and keeps the viewer a single self-contained file.
+ *
+ * Detection is by magic bytes rather than extension: a `.nii` that is really
+ * gzipped is common enough, and the check is two bytes.
+ */
+export async function readNiftiBuffer(file: File): Promise<ArrayBuffer> {
+  const buf = await file.arrayBuffer();
+  const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+  if (head.length < 2 || head[0] !== 0x1f || head[1] !== 0x8b) return buf;
+  const stream = new Blob([buf])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"));
+  return await new Response(stream).arrayBuffer();
+}
+
 export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
   const dv = new DataView(buf);
   // sizeof_hdr is 348; if it doesn't read as 348 either endianness is swapped.
@@ -140,7 +160,7 @@ export async function loadDmi(
   meta: DmiSidecar,
   name = "DMI",
 ): Promise<DmiLoad> {
-  const buf = await niftiFile.arrayBuffer();
+  const buf = await readNiftiBuffer(niftiFile);
   const h = parseNifti1Header(buf);
   if (h.dims[0] < 4) throw new Error(`dmi: expected a 4D+ cube, got ${h.dims[0]}D`);
   const [, X, Y, Z, T] = h.dims;
