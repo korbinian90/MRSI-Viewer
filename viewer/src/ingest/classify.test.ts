@@ -164,3 +164,110 @@ describe("crossCheckStudy", () => {
     expect(r.verdict).toBe("mismatch");
   });
 });
+
+describe("NIfTI-MRS companions (newer pipeline builds)", () => {
+  it("classifies *.mrs.nii.gz as nifti-mrs, not as a second Spectra series", async () => {
+    const res = await classify([
+      makeFile("Spectra.nii.gz"),
+      makeFile("Spectra.mrs.nii.gz"),
+      makeFile("Spectra_walinet.mrs.nii.gz"),
+    ]);
+    expect(res.map((r) => r.category)).toEqual([
+      "spectra-nifti",
+      "nifti-mrs",
+      "nifti-mrs",
+    ]);
+    // The array name must drop the .mrs marker so the companion pairs with the
+    // series it belongs to rather than inventing "Spectra.mrs".
+    expect(res[1].arrayName).toBe("Spectra");
+    expect(res[2].arrayName).toBe("Spectra_walinet");
+  });
+
+  it("keeps CITATIONS.txt out of the way", async () => {
+    const [r] = await classify([makeFile("CITATIONS.txt")]);
+    expect(r.category).toBe("ignored");
+  });
+});
+
+describe("offline pipeline output folder", () => {
+  // A representative slice of what the offline pipeline writes into
+  // <out>/results/rep_N/ : flat maps + spectra + sidecars + the NIfTI-MRS
+  // companions and CITATIONS.txt added in 2026-08.
+  const PRODUCED = [
+    "NAA_walinet.nii.gz",
+    "NAA_crlb_walinet.nii.gz",
+    "NAA_tCr_walinet.nii.gz",
+    "B0map_Hz.nii.gz",
+    "PatrefImage.nii.gz",
+    "PrescanImage_bet.nii.gz",
+    "Spectra.nii.gz",
+    "Spectra.grid.json",
+    "Spectra.mrs.nii.gz",
+    "Spectra_walinet.nii.gz",
+    "Spectra_walinet.grid.json",
+    "Spectra_walinet.mrs.nii.gz",
+    "Spectra_window_walinet.nii.gz",
+    "Fits_walinet.nii.gz",
+    "Baselines_walinet.nii.gz",
+    "meta.json",
+    "CITATIONS.txt",
+  ];
+
+  it("groups the flat rep folder into the expected buckets", async () => {
+    const study = group(
+      await classify(PRODUCED.map((n) => makeFile(n, `rep_1/${n}`))),
+    );
+
+    // Spectra series keep their sidecar-based identity; the .mrs companions do
+    // not appear among them as extra series.
+    expect([...study.spectra.keys()].sort()).toEqual([
+      "Baselines_walinet",
+      "Fits_walinet",
+      "Spectra",
+      "Spectra_walinet",
+      "Spectra_window_walinet",
+    ]);
+    expect([...study.niftiMrs.keys()].sort()).toEqual([
+      "Spectra",
+      "Spectra_walinet",
+    ]);
+    expect([...study.anatomicals.keys()].sort()).toEqual([
+      "PatrefImage",
+      "PrescanImage_bet",
+    ]);
+    expect([...study.maps.keys()].sort()).toEqual([
+      "B0map_Hz",
+      "NAA_crlb_walinet",
+      "NAA_tCr_walinet",
+      "NAA_walinet",
+    ]);
+    expect(study.metaJson).not.toBeNull();
+    expect(study.ignored).toBe(1); // CITATIONS.txt
+  });
+
+  it("keeps one study when the results/ parent is dropped", async () => {
+    const pkgs = groupFilesByStudy(
+      await classify(PRODUCED.map((n) => makeFile(n, `results/rep_1/${n}`))),
+    );
+    expect(pkgs.length).toBe(1);
+  });
+
+  it("still groups a subfoldered study, which the schema also allows", async () => {
+    const nested = [
+      "spectra/Spectra.nii.gz",
+      "spectra/Spectra.grid.json",
+      "spectra/Spectra.mrs.nii.gz",
+      "maps/NAA_walinet.nii.gz",
+      "structural/PatrefImage.nii.gz",
+      "meta.json",
+    ];
+    const study = group(
+      await classify(nested.map((p) => makeFile(p.split("/").pop()!, `study/${p}`))),
+    );
+    expect([...study.spectra.keys()]).toEqual(["Spectra"]);
+    expect([...study.niftiMrs.keys()]).toEqual(["Spectra"]);
+    expect([...study.maps.keys()]).toEqual(["NAA_walinet"]);
+    expect([...study.anatomicals.keys()]).toEqual(["PatrefImage"]);
+    expect(study.metaJson).not.toBeNull();
+  });
+});

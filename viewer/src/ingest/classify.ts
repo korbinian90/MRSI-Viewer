@@ -14,6 +14,7 @@ export type FileCategory =
   | "anatomical-nifti"   // *.nii(.gz) matching anatomical naming
   | "map-nifti"          // *.nii(.gz) matching map naming
   | "spectra-nifti"      // *.nii(.gz) matching spectra naming
+  | "nifti-mrs"          // *.mrs.nii.gz — NIfTI-MRS companion of a spectra series
   | "grid-sidecar"       // *.grid.json
   | "meta-json"          // meta.json at the study root
   | "ignored";           // .ima / .IceHead / .evp / .IRIS / .dat / non-DICOM rubbish
@@ -71,6 +72,12 @@ const IGNORED_EXTENSIONS = new Set([
   ".evp",
   ".iris",
   ".dat",
+  // Human-readable companions the pipeline drops beside the data (CITATIONS.txt,
+  // logs). Without these the DICOM header fallback tries to parse them and
+  // throws on the missing arrayBuffer.
+  ".txt",
+  ".log",
+  ".md",
 ]);
 
 export async function classify(files: File[]): Promise<ClassifiedFile[]> {
@@ -110,6 +117,19 @@ async function classifyOne(file: File): Promise<ClassifiedFile> {
 
 async function classifyNifti(file: File): Promise<ClassifiedFile> {
   const stem = stripNiftiSuffix(file.name);
+  // NIfTI-MRS companion written alongside a full-grid spectra series by
+  // newer pipeline builds. It holds the same voxels as <name>.nii.gz but in the
+  // time domain, with the spectral grid in an ecode-44 header extension instead
+  // of a .grid.json sidecar. Give it its own category: the stem starts with
+  // "Spectra", so without this it is ingested as a second, grid-less series
+  // whose data is an FID where a spectrum is expected.
+  if (stem.endsWith(".mrs")) {
+    return {
+      file,
+      category: "nifti-mrs",
+      arrayName: stem.slice(0, -".mrs".length),
+    };
+  }
   // A complex-valued NIfTI is a spectroscopy cube (e.g. 2H DMI reconstruction).
   if (await isComplexNifti(file)) {
     return { file, category: "spectra-nifti", arrayName: stem };
@@ -294,6 +314,11 @@ export interface ClassifiedStudy {
   maps: Map<string, ClassifiedFile[]>;
   spectra: Map<string, ClassifiedFile[]>;
   gridSidecars: Map<string, ClassifiedFile>; // arrayName -> sidecar
+  /** NIfTI-MRS companions, keyed by the series they belong to. The spectral
+   *  grid lives inside these files, so they are a sidecar-free alternative to
+   *  gridSidecars; the loader still prefers the plain series + .grid.json so
+   *  that older folders behave identically. */
+  niftiMrs: Map<string, ClassifiedFile[]>;
   metaJson: ClassifiedFile | null;
   ignored: number;
 }
@@ -304,6 +329,7 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
     maps: new Map(),
     spectra: new Map(),
     gridSidecars: new Map(),
+    niftiMrs: new Map(),
     metaJson: null,
     ignored: 0,
   };
@@ -320,6 +346,9 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
       case "spectroscopy-dicom":
       case "spectra-nifti":
         pushTo(study.spectra, cf.arrayName ?? "spectra", cf);
+        break;
+      case "nifti-mrs":
+        pushTo(study.niftiMrs, cf.arrayName ?? "spectra", cf);
         break;
       case "grid-sidecar":
         if (cf.arrayName) study.gridSidecars.set(cf.arrayName, cf);
