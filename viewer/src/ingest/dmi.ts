@@ -271,11 +271,16 @@ export async function loadDmi(
     shape: [X, Y, Z, Tpad],
     // Prefer the study's own grid. Falling back to the padded length makes the
     // cube its own parent, which is right only for a full-grid series.
+    //
+    // The sidecar describes the UNPADDED grid, but zero-filling interpolates the
+    // spectrum by exactly Tpad/T, so every index moves with it. Carrying the
+    // unpadded grid over padded samples gives ppmAxis the wrong step and centre:
+    // an 840-point FID padded to 1024 then puts water at 3.7 ppm instead of 4.7.
     grid: {
-      signal_length: meta.signalLength ?? Tpad,
+      signal_length: Math.round((meta.signalLength ?? T) * (Tpad / T)),
       dwelltime_ns: 1e9 / meta.spectralWidthHz,
-      interval_a: meta.intervalA ?? 0,
-      interval_b: meta.intervalB ?? Tpad,
+      interval_a: Math.round((meta.intervalA ?? 0) * (Tpad / T)),
+      interval_b: Math.round((meta.intervalB ?? T) * (Tpad / T)),
     },
     spectrometerFrequencyMhz: meta.spectrometerFrequencyMhz,
     referencePpm: meta.referencePpm,

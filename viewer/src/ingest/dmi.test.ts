@@ -124,4 +124,17 @@ describe("frequency-domain cubes", () => {
     const { cube } = await loadDmi(nii, { ...META, isTimeDomain: true }, "DMI");
     expect(cube.shape).toEqual([2, 2, 2, 4]);
   });
+
+  it("rescales a sidecar grid onto the padded length", async () => {
+    // The sidecar describes the unpadded grid. Zero-filling interpolates by
+    // Tpad/T, so the grid must move with it or ppmAxis uses the wrong centre.
+    const nii = makeComplexNifti(2, 2, 2, 3, () => [1, 0]);
+    const { cube } = await loadDmi(
+      nii,
+      { ...META, isTimeDomain: true, signalLength: 3, intervalA: 0, intervalB: 3 },
+      "DMI",
+    );
+    expect(cube.shape[3]).toBe(4);
+    expect(cube.grid).toMatchObject({ signal_length: 4, interval_a: 0, interval_b: 4 });
+  });
 });

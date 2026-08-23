@@ -380,6 +380,16 @@ describe("ppmAxis: pipeline NIfTI grids", () => {
     expect(ax[136]).toBeCloseTo(4.1, 2);
   });
 
+  it("keeps water at 4.7 ppm after an 840-point FID is padded to 1024", () => {
+    // The .mrs companion is a time-domain FID, so loadDmi zero-fills 840 -> 1024
+    // and water moves from index 418 to 418*1024/840. Pairing those padded
+    // samples with the unpadded 840 grid drew water at 3.7 ppm instead.
+    const ax = ppmAxis(cube(1024, { signal_length: 1024, interval_a: 0, interval_b: 1024 }, false));
+    expect(ax[Math.round((418 * 1024) / 840)]).toBeCloseTo(4.7, 1);
+    expect(ax[0]).toBeCloseTo(9.37, 1);
+    expect(ax[1023]).toBeCloseTo(0.04, 1);
+  });
+
   it("leaves the DICOM convention descending and unwindowed", () => {
     const ax = ppmAxis(cube(840, { signal_length: 840, interval_a: 0, interval_b: 840 }, false));
     expect(ax[0]).toBeGreaterThan(ax[839]); // ppm falls as the index rises
