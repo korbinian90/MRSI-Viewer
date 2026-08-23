@@ -14,7 +14,7 @@
   } from "./ingest/classify";
   import { filesFromDataTransfer } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
-  import { loadDmi, type DmiSidecar } from "./ingest/dmi";
+  import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
   import { loadMap, type MetaboliteMap } from "./ingest/map";
   import {
     loadSpectraCube,
@@ -726,8 +726,29 @@
               const first = files[0].file;
               try {
                 if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
-                  const meta = await spectralMetaForSeries(studyGroup, sname);
-                  const { cube, baseImage, baseName } = await loadDmi(first, meta, sname);
+                  let meta = await spectralMetaForSeries(studyGroup, sname);
+                  let source = first;
+
+                  // Prefer the NIfTI-MRS companion when the study ships one. It
+                  // carries the FID plus its own spectral axis, so the standard
+                  // transform gives the standard descending ppm axis and nothing
+                  // has to know how the producer oriented its spectrum.
+                  const mrs = studyGroup.niftiMrs.get(sname)?.[0]?.file;
+                  if (mrs) {
+                    const h = await readNiftiMrsHeader(mrs);
+                    if (h) {
+                      source = mrs;
+                      meta = {
+                        ...meta,
+                        spectralWidthHz: 1e9 / h.dwelltimeNs,
+                        spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
+                        isTimeDomain: true,
+                        ppmIncreasesWithIndex: false,
+                      };
+                      console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
+                    }
+                  }
+                  const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
                   dmiBaseImage = { name: baseName, niftiFile: baseImage };
                   return [sname, cube];
                 }
@@ -1255,6 +1276,10 @@
       spectrometerFrequencyMhz: NaN,
       referencePpm: 4.7,
       isTimeDomain: false,
+      // The pipeline writes fftshift(fft(conj(fid))). Conjugating before the
+      // transform mirrors the frequency axis; it is deliberate and is what the scanner
+      // expects, so the reader compensates rather than the pipeline changing.
+      ppmIncreasesWithIndex: true,
       imagSign: 1,
     };
 
@@ -1265,6 +1290,12 @@
         if (typeof j.dwelltime_ns === "number" && j.dwelltime_ns > 0) {
           d.spectralWidthHz = 1e9 / j.dwelltime_ns;
         }
+        // A model-window series is a slice of a longer grid. Without these the
+        // slice is spread over the full bandwidth and its ppm positions are
+        // meaningless.
+        if (typeof j.signal_length === "number") d.signalLength = j.signal_length;
+        if (typeof j.interval_a === "number") d.intervalA = j.interval_a;
+        if (typeof j.interval_b === "number") d.intervalB = j.interval_b;
       } catch {
         /* fall through to meta.json */
       }
@@ -1292,6 +1323,8 @@
           d.referencePpm = j.central_voxel_peak_ppm;
         if (typeof j.referencePpm === "number") d.referencePpm = j.referencePpm;
         if (typeof j.isTimeDomain === "boolean") d.isTimeDomain = j.isTimeDomain;
+        if (typeof j.ppmIncreasesWithIndex === "boolean")
+          d.ppmIncreasesWithIndex = j.ppmIncreasesWithIndex;
         if (j.imagSign === 1 || j.imagSign === -1) d.imagSign = j.imagSign;
         if (typeof j.fovMm === "number") d.fovMm = j.fovMm;
       } catch {

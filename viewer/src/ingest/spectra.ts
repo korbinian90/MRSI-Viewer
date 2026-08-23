@@ -36,6 +36,17 @@ export interface SpectraCube {
   /** True if the DICOM declared `SignalDomainColumns = "TIME"` (FID). */
   isTimeDomain: boolean;
   /**
+   * Direction of the stored spectrum along the sample axis.
+   *
+   * The DICOM path stores the fftshift-ed FFT of the FID as acquired, so ppm
+   * decreases as the index rises. The pipeline writes `fftshift(fft(conj(fid)))`
+   * -- conjugating before the transform mirrors the frequency axis, which is
+   * deliberate and is the convention the scanner expects -- so for those series ppm
+   * rises with the index instead. Getting this wrong reflects every peak about
+   * the carrier: NAA at 2.0 ppm reads as 7.4.
+   */
+  ppmIncreasesWithIndex: boolean;
+  /**
    * Sign of the imaginary part when unpacking the complex FID. `-1` applies the
    * spec2nii conjugate (`complex = real - 1j*imag`), `+1` takes the data as
    * stored. Getting it wrong mirrors the spectrum about the water carrier.
@@ -387,6 +398,8 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
       referencePpm,
       spectralWidthHz,
       isTimeDomain,
+      // DICOM stores the FFT of the FID as acquired: ppm falls as the index rises.
+      ppmIncreasesWithIndex: false,
       // Classic Siemens CSA (VE) stores the FID without the XA conjugate.
       imagSign: 1,
       voxelToRasMm,
@@ -460,6 +473,8 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
       referencePpm,
       spectralWidthHz,
       isTimeDomain,
+      // DICOM stores the FFT of the FID as acquired: ppm falls as the index rises.
+      ppmIncreasesWithIndex: false,
       // Take the data as stored. A stock XA Enhanced export would want the
       // spec2nii conjugate (-1), but the scanner reconstruction
       // conjugates every pipeline series once more so they display correctly on
@@ -709,10 +724,20 @@ export function ppmAxis(cube: SpectraCube): Float32Array {
   const sw = cube.spectralWidthHz;
   const f0 = cube.spectrometerFrequencyMhz;
   const ref = cube.referencePpm;
-  const step = sw / (T * f0);
-  const half = T >> 1;
+
+  // A model-window series holds a slice of a longer grid, so the step must come
+  // from the PARENT length and the samples must start at interval_a. Using the
+  // slice's own length instead spreads its points across the full bandwidth,
+  // which is how a fit that belongs in 1.8-4.1 ppm ends up drawn over 0-9 ppm.
+  const g = cube.grid;
+  const parent = g && g.signal_length > 0 ? g.signal_length : T;
+  const offset = g && g.interval_b - g.interval_a === T ? g.interval_a : 0;
+
+  const step = sw / (parent * f0);
+  const half = parent >> 1;
+  const dir = cube.ppmIncreasesWithIndex ? 1 : -1;
   const out = new Float32Array(T);
-  for (let k = 0; k < T; k++) out[k] = ref - (k - half) * step;
+  for (let k = 0; k < T; k++) out[k] = ref + dir * (offset + k - half) * step;
   return out;
 }
 

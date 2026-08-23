@@ -20,6 +20,13 @@ export interface DmiSidecar {
   isTimeDomain?: boolean;
   /** Imaginary-part sign for the FFT (see SpectraCube.imagSign). Default +1. */
   imagSign?: 1 | -1;
+  /** Parent grid this series is a slice of, from `<series>.grid.json`. Absent
+   *  for a cube that is its own parent. */
+  signalLength?: number;
+  intervalA?: number;
+  intervalB?: number;
+  /** See SpectraCube.ppmIncreasesWithIndex. Default false (DICOM convention). */
+  ppmIncreasesWithIndex?: boolean;
   /** Total field of view in mm across the largest matrix dimension. The Julia
    *  reco writes a 1 mm placeholder affine (no real geometry), which makes the
    *  NiiVue crosshair a whole voxel thick and the display mm-less. Given the FOV
@@ -155,6 +162,54 @@ export interface DmiLoad {
  * Build a SpectraCube + a 3D base image from a complex NIfTI DMI cube.
  * `niftiFile` is the reco_deuterium.nii; `meta` comes from its JSON sidecar.
  */
+/** Spectral metadata carried inside a NIfTI-MRS file (extension code 44).
+ *
+ *  Self-describing, so a reader needs no sidecar and no knowledge of how the
+ *  producer oriented its spectrum: the file holds the time-domain FID and the
+ *  standard transform yields the standard descending ppm axis.
+ */
+export interface NiftiMrsHeader {
+  spectrometerFrequencyMhz: number;
+  dwelltimeNs: number;
+  processingApplied?: { Method: string; Details: string }[];
+}
+
+export async function readNiftiMrsHeader(
+  file: File,
+): Promise<NiftiMrsHeader | null> {
+  try {
+    const buf = await readNiftiBuffer(file);
+    const h = parseNifti1Header(buf);
+    const dv = new DataView(buf);
+    // Extensions start at byte 348; a 4-byte marker then [size, code, payload].
+    if (buf.byteLength < 352 || dv.getUint8(348) === 0) return null;
+    let off = 352;
+    while (off + 8 <= h.voxOffset && off + 8 <= buf.byteLength) {
+      const esize = dv.getInt32(off, true);
+      const ecode = dv.getInt32(off + 4, true);
+      if (esize <= 0) break;
+      if (ecode === 44) {
+        const bytes = new Uint8Array(buf, off + 8, Math.min(esize - 8, buf.byteLength - off - 8));
+        const j = JSON.parse(new TextDecoder().decode(bytes).replace(/\u0000+$/, ""));
+        const f = Array.isArray(j.SpectrometerFrequency) ? j.SpectrometerFrequency[0] : NaN;
+        // pixdim[] is 8 float32 from byte 76, so pixdim[4] (the dwell time in
+        // seconds, per the standard) sits at 76 + 4*4.
+        const dwell = dv.getFloat32(92, h.little);
+        if (!Number.isFinite(f) || !Number.isFinite(dwell) || dwell <= 0) return null;
+        return {
+          spectrometerFrequencyMhz: f,
+          dwelltimeNs: dwell * 1e9,
+          processingApplied: j.ProcessingApplied,
+        };
+      }
+      off += esize;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadDmi(
   niftiFile: File,
   meta: DmiSidecar,
@@ -214,16 +269,19 @@ export async function loadDmi(
   const cube: SpectraCube = {
     name,
     shape: [X, Y, Z, Tpad],
+    // Prefer the study's own grid. Falling back to the padded length makes the
+    // cube its own parent, which is right only for a full-grid series.
     grid: {
-      signal_length: Tpad,
+      signal_length: meta.signalLength ?? Tpad,
       dwelltime_ns: 1e9 / meta.spectralWidthHz,
-      interval_a: 0,
-      interval_b: Tpad,
+      interval_a: meta.intervalA ?? 0,
+      interval_b: meta.intervalB ?? Tpad,
     },
     spectrometerFrequencyMhz: meta.spectrometerFrequencyMhz,
     referencePpm: meta.referencePpm,
     spectralWidthHz: meta.spectralWidthHz,
     isTimeDomain: meta.isTimeDomain ?? true,
+    ppmIncreasesWithIndex: meta.ppmIncreasesWithIndex ?? false,
     imagSign,
     voxelToRasMm: aff,
     rasMmToVoxel: invert4x4(aff),

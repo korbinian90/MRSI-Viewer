@@ -336,3 +336,53 @@ describe("loadGridGeometry", () => {
     expect(mmToCubeViaGrid(g!, c, [-10, -20, 30])).toEqual([0, 0, 0]);
   });
 });
+
+describe("ppmAxis: pipeline NIfTI grids", () => {
+  // Typical 7T acquisition constants: dwelltime 360000 ns, 297.223001 MHz.
+  const SW = 1e9 / 360000;
+  const F0 = 297.223001;
+
+  function cube(
+    T: number,
+    grid: { signal_length: number; interval_a: number; interval_b: number },
+    ppmIncreasesWithIndex: boolean,
+  ): SpectraCube {
+    return {
+      name: "t",
+      shape: [1, 1, 1, T],
+      grid: { ...grid, dwelltime_ns: 360000 },
+      spectrometerFrequencyMhz: F0,
+      referencePpm: 4.7,
+      spectralWidthHz: SW,
+      isTimeDomain: false,
+      ppmIncreasesWithIndex,
+      imagSign: 1,
+      voxelToRasMm: null,
+      rasMmToVoxel: null,
+      file: new File([], "t"),
+      dataOffset: 0,
+    } as SpectraCube;
+  }
+
+  it("puts NAA at 2.0 ppm on the full 840-point series", () => {
+    // Index 177 of this axis sits at 2.0 ppm, where NAA belongs.
+    const ax = ppmAxis(cube(840, { signal_length: 840, interval_a: 0, interval_b: 840 }, true));
+    expect(ax[177]).toBeCloseTo(2.0, 1);
+    expect(ax.length).toBe(840);
+  });
+
+  it("confines the 137-point model window to 1.82-4.10 ppm", () => {
+    // Fits_walinet.grid.json: signal_length 558, interval [107,244). Building
+    // the axis from the slice's own length instead spread it over 0.06-9.34.
+    const ax = ppmAxis(cube(137, { signal_length: 558, interval_a: 107, interval_b: 244 }, true));
+    expect(ax.length).toBe(137);
+    expect(ax[0]).toBeCloseTo(1.82, 2);
+    expect(ax[136]).toBeCloseTo(4.1, 2);
+  });
+
+  it("leaves the DICOM convention descending and unwindowed", () => {
+    const ax = ppmAxis(cube(840, { signal_length: 840, interval_a: 0, interval_b: 840 }, false));
+    expect(ax[0]).toBeGreaterThan(ax[839]); // ppm falls as the index rises
+    expect(ax[420]).toBeCloseTo(4.7, 3); // carrier at the centre
+  });
+});
