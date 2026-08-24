@@ -178,3 +178,33 @@ describe("model-window overlays", () => {
     for (let i = 1; i < 839; i++) expect(r.real[i]).toBeCloseTo(re[i], 4);
   });
 });
+
+describe("the resampling inverse matches ppmAxis exactly", () => {
+  // Both routes must round-trip: scanner DICOM series descend and carry their
+  // own WindowIntervalA/B, pipeline NIfTI series ascend.
+  type Grid = { signal_length: number; interval_a: number; interval_b: number };
+  const cases: [string, number, Grid, boolean][] = [
+    ["DICOM full", 840, { signal_length: 840, interval_a: 0, interval_b: 840 }, false],
+    ["DICOM window", 137, { signal_length: 558, interval_a: 107, interval_b: 244 }, false],
+    ["NIfTI full", 840, { signal_length: 840, interval_a: 0, interval_b: 840 }, true],
+    ["NIfTI window", 137, { signal_length: 558, interval_a: 107, interval_b: 244 }, true],
+  ];
+
+  for (const [label, T, grid, up] of cases) {
+    it(`is identity on its own axis: ${label}`, () => {
+      const re = new Float32Array(T);
+      const im = new Float32Array(T);
+      for (let i = 0; i < T; i++) {
+        re[i] = Math.sin(i / 5);
+        im[i] = Math.cos(i / 9);
+      }
+      const c = cubeOf(re, im, { ...grid, ppmIncreasesWithIndex: up });
+      const ax = ppmAxis(c);
+      const r = resampleOntoPpm({ real: re, imag: im }, c, ax);
+      for (let i = 1; i < T - 1; i++) {
+        expect(r.real[i]).toBeCloseTo(re[i], 3);
+        expect(r.imag[i]).toBeCloseTo(im[i], 3);
+      }
+    });
+  }
+});
