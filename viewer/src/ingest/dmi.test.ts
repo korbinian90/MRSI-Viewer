@@ -179,3 +179,19 @@ describe("voxel picking must land on the voxel that is drawn", () => {
     expect(Math.abs(a[0])).toBeCloseTo(220 / 18, 6);
   });
 });
+
+describe("degenerate geometry is rejected, not silently accepted", () => {
+  it("leaves rasMmToVoxel null when the affine is singular", async () => {
+    // A zero third row: the old local inverter returned the identity here, so
+    // world mm were read straight off as voxel indices instead of falling back.
+    const singular = [
+      [0, 3.4375, 0, -110.5],
+      [3.4375, 0, 0, -120.25],
+      [0, 0, 0, -5.5],
+    ];
+    const nii = makeComplexNifti(64, 64, 1, 2, () => [1, 0], singular);
+    const { cube } = await loadDmi(nii, { ...META, isTimeDomain: false }, "Spectra");
+    expect(cube.rasMmToVoxel).toBeNull();
+    expect(mmToCube(cube, [0, 0, 0])).toBeNull();
+  });
+});

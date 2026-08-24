@@ -1017,7 +1017,7 @@ function crossProductStep(iop: number[], st: number): [number, number, number] {
 }
 
 /** Invert a row-major affine 4x4 with [M | t; 0 0 0 1] structure. */
-function invertAffine4(m: Float64Array): Float64Array | null {
+export function invertAffine4(m: Float64Array): Float64Array | null {
   const a = m[0], b = m[1], c = m[2];
   const d = m[4], e = m[5], f = m[6];
   const g = m[8], h = m[9], i = m[10];
