@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   ppmAxis,
+  ppmAxisParams,
+  resampleOntoPpm,
   resampleOntoPpm,
   mmToCube,
   anatomicalVoxelToCube,
@@ -388,6 +390,37 @@ describe("ppmAxis: pipeline NIfTI grids", () => {
     expect(ax[Math.round((418 * 1024) / 840)]).toBeCloseTo(4.7, 1);
     expect(ax[0]).toBeCloseTo(9.37, 1);
     expect(ax[1023]).toBeCloseTo(0.04, 1);
+  });
+
+  it("keeps a windowed cube's step tied to the parent grid", () => {
+    // shape[3] instead of signal_length makes the bin 558/137 = 4.07x too wide,
+    // which windowMagIntegral then reports as a 0.246 scale between the grids.
+    const p = ppmAxisParams(cube(137, { signal_length: 558, interval_a: 107, interval_b: 244 }, true));
+    expect(p.step).toBeCloseTo(SW / (558 * F0), 9);
+    expect(p.offset).toBe(107);
+    expect(p.half).toBe(279);
+  });
+
+  it("resamples a windowed fit onto the ppm it was fitted at", () => {
+    // A spike at local index 11 is NAA: 4.7 + (107 + 11 - 279) * step558.
+    const fit = cube(137, { signal_length: 558, interval_a: 107, interval_b: 244 }, true);
+    const real = new Float32Array(137);
+    real[11] = 1;
+    const full = ppmAxis(cube(840, { signal_length: 840, interval_a: 0, interval_b: 840 }, true));
+    const r = resampleOntoPpm({ real, imag: new Float32Array(137) }, fit, full);
+
+    let peak = -1;
+    let bestv = 0;
+    for (let j = 0; j < full.length; j++) {
+      if (Number.isFinite(r.real[j]) && r.real[j] > bestv) {
+        bestv = r.real[j];
+        peak = j;
+      }
+      // The old formula spread these 137 points over 0.06-9.34 ppm; outside the
+      // fitted window the overlay must not be drawn at all.
+      if (full[j] < 1.7 || full[j] > 4.2) expect(Number.isNaN(r.real[j])).toBe(true);
+    }
+    expect(full[peak]).toBeCloseTo(2.0, 1);
   });
 
   it("leaves the DICOM convention descending and unwindowed", () => {

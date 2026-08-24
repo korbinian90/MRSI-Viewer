@@ -780,16 +780,15 @@ export function resampleOntoPpm(
   dstPpm: Float32Array,
 ): { real: Float32Array; imag: Float32Array } {
   const T = srcCube.shape[3];
-  const step = srcCube.spectralWidthHz / (T * srcCube.spectrometerFrequencyMhz);
-  const ref = srcCube.referencePpm;
-  const half = T >> 1;
+  const { ref, step, half, offset, dir } = ppmAxisParams(srcCube);
   const n = dstPpm.length;
   const real = new Float32Array(n);
   const imag = new Float32Array(n);
   for (let j = 0; j < n; j++) {
-    // Invert ppmAxis's  ppm[k] = ref - (k - half) * step  for the fractional
-    // source index that lands on this target ppm.
-    const kf = half + (ref - dstPpm[j]) / step;
+    // Exact inverse of ppmAxis's ppm[k] = ref + dir*(offset + k - half)*step,
+    // so a windowed overlay lands on the ppm it was fitted at and reads NaN
+    // outside it. dir is +/-1, so dividing by it is multiplying by it.
+    const kf = dir * (dstPpm[j] - ref) / step + half - offset;
     const k0 = Math.floor(kf);
     if (k0 < 0 || k0 > T - 1) {
       real[j] = NaN;

@@ -19,6 +19,7 @@
   import {
     loadSpectraCube,
     ppmAxis,
+    ppmAxisParams,
     resampleOntoPpm,
     voxelSpectrum,
     mmToCube,
@@ -1200,8 +1201,10 @@
     cube: SpectraCube,
   ): number {
     const ax = ppmAxis(cube);
-    const stepPpm =
-      cube.spectralWidthHz / (cube.shape[3] * cube.spectrometerFrequencyMhz);
+    // The bin width must come from the parent grid, not the slice length, or a
+    // windowed series integrates at 558/137 = 4.07x the true width and the
+    // resulting ratio is read as a real scale difference between the grids.
+    const stepPpm = ppmAxisParams(cube).step;
     let s = 0;
     for (let i = 0; i < ax.length; i++) {
       if (ax[i] <= FIT_WINDOW_PPM[0] && ax[i] >= FIT_WINDOW_PPM[1]) {
