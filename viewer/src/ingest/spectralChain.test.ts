@@ -208,3 +208,38 @@ describe("the resampling inverse matches ppmAxis exactly", () => {
     });
   }
 });
+
+describe("scanner DICOM route is unchanged", () => {
+  // Real scanner exports carry no WindowSignalLength/IntervalA/IntervalB in their
+  // SDI XML, so readWindowMeta yields null and every cube is its own parent;
+  // the fit ships full length with zeros outside the model window. Under those
+  // grids the shared inverse must reduce to the formula that shipped before.
+  it("matches the legacy inverse on an unwindowed descending cube", () => {
+    const T = 1024;
+    const re = new Float32Array(T);
+    const im = new Float32Array(T);
+    for (let i = 0; i < T; i++) {
+      re[i] = Math.sin(i / 11);
+      im[i] = Math.cos(i / 13);
+    }
+    const c = cubeOf(re, im, { ppmIncreasesWithIndex: false });
+    const step = SW / (T * F0);
+    const half = T >> 1;
+
+    const target = new Float32Array(300);
+    for (let j = 0; j < target.length; j++) target[j] = 1.5 + j * 0.01;
+
+    const got = resampleOntoPpm({ real: re, imag: im }, c, target);
+    for (let j = 0; j < target.length; j++) {
+      const kf = half + (REF - target[j]) / step;
+      const k0 = Math.floor(kf);
+      if (k0 < 0 || k0 > T - 1) {
+        expect(Number.isNaN(got.real[j])).toBe(true);
+        continue;
+      }
+      const w = kf - k0;
+      const want = k0 === T - 1 ? re[k0] : re[k0] * (1 - w) + re[k0 + 1] * w;
+      expect(got.real[j]).toBeCloseTo(want, 5);
+    }
+  });
+});
