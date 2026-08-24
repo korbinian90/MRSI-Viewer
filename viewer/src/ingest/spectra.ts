@@ -601,20 +601,9 @@ function voxelByteOffset(
 /**
  * Pull one voxel's spectrum, transformed for display.
  *
- * Reads exactly `T * 8` bytes from disk (~8 KB for T=1024) starting at the
- * voxel's byte offset within (5600,0020). Then unpacks with the XA conj
- * convention (`complex = real - 1j*imag`) and FFTs in place if the cube is
- * time-domain.
- *
- * We deliberately do NOT fftshift — the WindowIntervalA/IntervalB metadata
- * the FIRE pipeline carries is in *unshifted* FFT coordinates, where
- * index 0 = DC = water carrier. With the XA conj convention, positive bin
- * indices map to lower ppm via `ppm = ref - k*(sw/N)/f0`.
- *
- * Returns the full T samples so the caller can show a wide ppm range
- * (e.g. for `Spectra`) or let the model window (`Fits` / `Baselines`,
- * zero outside `[interval_a, interval_b)`) speak for itself. The matching
- * ppm axis is built by {@link ppmAxis} below.
+ * Reads exactly `T * 8` bytes at the voxel's byte offset and unpacks with the
+ * cube's `imagSign`. A time-domain cube is transformed and its DC centred at
+ * T/2. Returns all T samples; {@link ppmAxis} builds the matching axis.
  */
 export async function voxelSpectrum(
   cube: SpectraCube,
@@ -709,16 +698,6 @@ function fftshiftInPlace(a: Float32Array): void {
   }
 }
 
-/**
- * Build the ppm axis for the fftshift-ed FFT output (length T).
- *
- * After {@link voxelSpectrum} centres DC at index T/2, bin k sits at frequency
- * `(k - T/2) * sw/T`, so the chemical shift is
- *   ppm[k] = ref - (k - T/2) * (sw / T) / f0
- * with the carrier (DC) at index T/2 mapping to `ref` (≈ 4.7 ppm, water).
- * Positive frequencies (k > T/2) map below ref, negative ones above, giving a
- * monotonic descending axis suitable for the inverted MRS plot.
- */
 /** The affine index<->ppm mapping for a cube:
  *
  *     ppm[k] = ref + dir * (offset + k - half) * step

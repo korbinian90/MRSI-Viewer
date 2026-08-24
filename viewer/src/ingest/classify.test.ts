@@ -3,8 +3,6 @@ import {
   classify,
   group,
   groupFilesByStudy,
-  commonPrefix,
-  stripPrefix,
   crossCheckStudy,
   type ClassifiedFile,
 } from "./classify";
@@ -71,18 +69,6 @@ describe("classify (name-based fast path)", () => {
     expect(res[1].category).toBe("grid-sidecar");
     expect(res[1].arrayName).toBe("Spectra_walinet");
     expect(res[2].category).toBe("ignored");
-  });
-});
-
-describe("commonPrefix / stripPrefix", () => {
-  it("finds the token-aware common prefix", () => {
-    expect(commonPrefix(["a_b_c", "a_b_d"])).toBe("a_b_");
-    expect(commonPrefix(["x", "y"])).toBe("");
-    expect(commonPrefix([])).toBe("");
-  });
-  it("strips a present prefix only", () => {
-    expect(stripPrefix("a_b_c", "a_b_")).toBe("c");
-    expect(stripPrefix("zzz", "a_b_")).toBe("zzz");
   });
 });
 

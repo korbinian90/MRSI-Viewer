@@ -235,25 +235,6 @@ function classifyDicomByName(file: File): ClassifiedFile | null {
   return null;
 }
 
-/** Find the longest common prefix shared by a list of names (token-aware). */
-export function commonPrefix(names: string[]): string {
-  if (names.length === 0) return "";
-  const tokens = names.map((n) => n.split("_"));
-  const first = tokens[0];
-  let i = 0;
-  outer: for (; i < first.length; i++) {
-    for (let j = 1; j < tokens.length; j++) {
-      if (tokens[j][i] !== first[i]) break outer;
-    }
-  }
-  return first.slice(0, i).join("_") + (i > 0 ? "_" : "");
-}
-
-/** Strip a common prefix for display. No-op if prefix isn't present. */
-export function stripPrefix(name: string, prefix: string): string {
-  return prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
-}
-
 async function classifyDicomByHeader(file: File): Promise<ClassifiedFile> {
   const header = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
   if (!isDicom(header)) return { file, category: "ignored" };
