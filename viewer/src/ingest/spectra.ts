@@ -719,11 +719,21 @@ function fftshiftInPlace(a: Float32Array): void {
  * Positive frequencies (k > T/2) map below ref, negative ones above, giving a
  * monotonic descending axis suitable for the inverted MRS plot.
  */
-export function ppmAxis(cube: SpectraCube): Float32Array {
-  const [, , , T] = cube.shape;
-  const sw = cube.spectralWidthHz;
-  const f0 = cube.spectrometerFrequencyMhz;
-  const ref = cube.referencePpm;
+/** The affine index<->ppm mapping for a cube:
+ *
+ *     ppm[k] = ref + dir * (offset + k - half) * step
+ *
+ * Every consumer must go through this. Re-deriving it locally is what put the
+ * fit and baseline on a different axis than the spectrum they annotate.
+ */
+export function ppmAxisParams(cube: SpectraCube): {
+  ref: number;
+  step: number;
+  half: number;
+  offset: number;
+  dir: 1 | -1;
+} {
+  const T = cube.shape[3];
 
   // A model-window series holds a slice of a longer grid, so the step must come
   // from the PARENT length and the samples must start at interval_a. Using the
@@ -733,9 +743,18 @@ export function ppmAxis(cube: SpectraCube): Float32Array {
   const parent = g && g.signal_length > 0 ? g.signal_length : T;
   const offset = g && g.interval_b - g.interval_a === T ? g.interval_a : 0;
 
-  const step = sw / (parent * f0);
-  const half = parent >> 1;
-  const dir = cube.ppmIncreasesWithIndex ? 1 : -1;
+  return {
+    ref: cube.referencePpm,
+    step: cube.spectralWidthHz / (parent * cube.spectrometerFrequencyMhz),
+    half: parent >> 1,
+    offset,
+    dir: cube.ppmIncreasesWithIndex ? 1 : -1,
+  };
+}
+
+export function ppmAxis(cube: SpectraCube): Float32Array {
+  const { ref, step, half, offset, dir } = ppmAxisParams(cube);
+  const T = cube.shape[3];
   const out = new Float32Array(T);
   for (let k = 0; k < T; k++) out[k] = ref + dir * (offset + k - half) * step;
   return out;
