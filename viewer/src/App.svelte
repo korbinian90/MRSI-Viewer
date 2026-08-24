@@ -19,7 +19,6 @@
   import {
     loadSpectraCube,
     ppmAxis,
-    ppmAxisParams,
     resampleOntoPpm,
     voxelSpectrum,
     mmToCube,
@@ -30,6 +29,11 @@
     type GridGeometry,
     type SpectraCube,
   } from "./ingest/spectra";
+  import {
+    activePpmRange as computeActivePpmRange,
+    ppmWindowMagIntegral,
+    rotatedProjection,
+  } from "./ingest/spectralMath";
   import { onMount } from "svelte";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
@@ -219,28 +223,6 @@
    *  resolution; 2-4 makes slide- and paper-suitable bitmaps. */
   let pngScale = $state(2);
 
-  function rotatedReal(
-    re: Float32Array | null,
-    im: Float32Array | null,
-    mode: "real" | "imag" | "abs",
-    theta: number,
-  ): Float32Array | null {
-    if (!re || !im) return null;
-    const n = re.length;
-    const out = new Float32Array(n);
-    if (mode === "abs") {
-      for (let i = 0; i < n; i++) out[i] = Math.hypot(re[i], im[i]);
-      return out;
-    }
-    // Both "real" and "imag" show the real projection Re{·e^(iθ)}; the only
-    // difference is the phase the buttons preset (0° vs 90°), so the phase dial
-    // stays the single source of truth for the rotation angle.
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
-    for (let i = 0; i < n; i++) out[i] = re[i] * c - im[i] * s;
-    return out;
-  }
-
   /** Effective ppm window. Precedence: manual hi/lo numbers > the FIT-WINDOW
    *  toggle (fixed model window) > the auto-cropped non-zero extent. Both
    *  manual numbers must be finite for the override to apply. */
@@ -313,15 +295,15 @@
     return t;
   }
 
-  const spectrumTrace = $derived(rotatedReal(spectrumRe, spectrumIm, displayMode, phaseRad));
+  const spectrumTrace = $derived(rotatedProjection(spectrumRe, spectrumIm, displayMode, phaseRad));
   const compareTrace = $derived(
-    scaledTrace(rotatedReal(compareRe, compareIm, displayMode, phaseRad), compareScale),
+    scaledTrace(rotatedProjection(compareRe, compareIm, displayMode, phaseRad), compareScale),
   );
   const fitTrace = $derived(
-    scaledTrace(rotatedReal(fitRe, fitIm, displayMode, phaseRad), fitGroupScale),
+    scaledTrace(rotatedProjection(fitRe, fitIm, displayMode, phaseRad), fitGroupScale),
   );
   const baselineTrace = $derived(
-    scaledTrace(rotatedReal(baselineRe, baselineIm, displayMode, phaseRad), fitGroupScale),
+    scaledTrace(rotatedProjection(baselineRe, baselineIm, displayMode, phaseRad), fitGroupScale),
   );
   const residualTrace = $derived.by(() => {
     if (!spectrumTrace || !fitTrace) return null;
@@ -1090,8 +1072,8 @@
       fitGroupScale = 1;
       compareGridScale = 1;
       if (cal && calCube) {
-        const disp = windowMagIntegral(spec, spectrumCube);
-        const other = windowMagIntegral(cal, calCube);
+        const disp = ppmWindowMagIntegral(spec, spectrumCube, FIT_WINDOW_PPM);
+        const other = ppmWindowMagIntegral(cal, calCube, FIT_WINDOW_PPM);
         if (disp > 0 && other > 0) {
           if (calCube === windowCube) {
             fitGroupScale = disp / other;
@@ -1127,93 +1109,13 @@
       // so it's phase-independent). The full Spectra is non-zero across the
       // whole acquired range, so auto shows the full spectrum and only trims
       // exact-zero padding; a windowed/masked series would trim its zero tails.
-      const probeMag = rotatedReal(spec.real, spec.imag, "abs", 0);
+      const probeMag = rotatedProjection(spec.real, spec.imag, "abs", 0);
       activePpmRange = computeActivePpmRange(ax, probeMag);
     } catch (e: unknown) {
       if (myToken !== pickToken) return;
       console.error("voxelSpectrum failed:", e);
     }
   }
-
-  /**
-   * Find the first/last indices in `probe` whose magnitude is materially
-   * above the noise floor, then return the corresponding ppm range as
-   * `[hi, lo]`. Returns null if the trace is empty / all-zero (in which
-   * case the Spectrum component falls back to its default range).
-   */
-  function computeActivePpmRange(
-    ax: Float32Array,
-    probe: Float32Array | null,
-  ): [number, number] | null {
-    if (!probe || probe.length === 0) return null;
-    let maxAbs = 0;
-    for (let i = 0; i < probe.length; i++) {
-      const a = Math.abs(probe[i]);
-      if (a > maxAbs) maxAbs = a;
-    }
-    if (maxAbs === 0) return null;
-    // 1e-6 of peak: only the exact zeros the FIRE pipeline writes outside the
-    // model window / VOI are below this; real spectrum noise is far above it.
-    // This keeps the full acquired range for the raw spectrum and trims only
-    // genuine zero padding.
-    const threshold = maxAbs * 1e-6;
-    let s = 0;
-    while (s < probe.length - 2) {
-      if (
-        Math.abs(probe[s]) > threshold &&
-        Math.abs(probe[s + 1]) > threshold &&
-        Math.abs(probe[s + 2]) > threshold
-      ) {
-        break;
-      }
-      s++;
-    }
-    if (s >= probe.length - 2) return null;
-    let e = probe.length - 1;
-    while (e > s + 2) {
-      if (
-        Math.abs(probe[e]) > threshold &&
-        Math.abs(probe[e - 1]) > threshold &&
-        Math.abs(probe[e - 2]) > threshold
-      ) {
-        break;
-      }
-      e--;
-    }
-    // ppm axis is descending (ax[0] = high ppm, ax[last] = low ppm), so the
-    // earlier index gives the higher ppm — return [hi, lo].
-    const a = ax[s];
-    const b = ax[e];
-    const hi = Math.max(a, b);
-    const lo = Math.min(a, b);
-    // Tiny ranges aren't useful — fall back to default.
-    if (!Number.isFinite(hi) || !Number.isFinite(lo) || hi - lo < 0.1) return null;
-    return [hi, lo];
-  }
-
-  /**
-   * Magnitude integral of a voxel spectrum over the model fit window, on the
-   * cube's own ppm axis (sum |S| × bin width, so the value is grid-invariant
-   * for the same underlying spectrum). Feeds the fitGroupScale calibration.
-   */
-  function windowMagIntegral(
-    v: { real: Float32Array; imag: Float32Array },
-    cube: SpectraCube,
-  ): number {
-    const ax = ppmAxis(cube);
-    // The bin width must come from the parent grid, not the slice length, or a
-    // windowed series integrates at 558/137 = 4.07x the true width and the
-    // resulting ratio is read as a real scale difference between the grids.
-    const stepPpm = ppmAxisParams(cube).step;
-    let s = 0;
-    for (let i = 0; i < ax.length; i++) {
-      if (ax[i] <= FIT_WINDOW_PPM[0] && ax[i] >= FIT_WINDOW_PPM[1]) {
-        s += Math.hypot(v.real[i], v.imag[i]);
-      }
-    }
-    return s * stepPpm;
-  }
-
 
   function pickPreferredAnatomical(
     g: ClassifiedStudy,
