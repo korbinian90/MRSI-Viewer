@@ -3,7 +3,6 @@ import {
   ppmAxis,
   ppmAxisParams,
   resampleOntoPpm,
-  resampleOntoPpm,
   mmToCube,
   anatomicalVoxelToCube,
   loadGridGeometry,
