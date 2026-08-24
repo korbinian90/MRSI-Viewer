@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dataArrays } from "./plotData";
   // uPlot-backed spectrum panel. Renders raw / fit / baseline / residual
   // traces against a ppm axis. Inverted x-axis per MRS convention (high to low).
   import { onMount } from "svelte";
@@ -266,30 +267,6 @@
     return v == null ? "—" : formatSignal(v);
   }
 
-  function dataArrays(
-    ppmArr: Float32Array,
-    t: typeof traces,
-  ): [number[], (number | null)[], (number | null)[], (number | null)[], (number | null)[], (number | null)[]] {
-    // uPlot requires monotonically-ascending x. MRS data come in
-    // ppm-descending so we reverse both x and every y series here.
-    const n = ppmArr.length;
-    const x = new Array<number>(n);
-    for (let i = 0; i < n; i++) x[i] = ppmArr[n - 1 - i];
-    const rev = (a: Float32Array | undefined): (number | null)[] => {
-      if (!a) return new Array<number | null>(n).fill(null);
-      const out = new Array<number | null>(n);
-      // Non-finite samples (e.g. NaN where a narrower overlay was resampled
-      // onto a wider ppm axis) become null so uPlot draws a gap and the
-      // y-autoscale ignores them rather than collapsing to NaN.
-      for (let i = 0; i < n; i++) {
-        const v = a[n - 1 - i];
-        out[i] = Number.isFinite(v) ? v : null;
-      }
-      return out;
-    };
-    // Order must match the series list in buildOptions (compare before spectrum).
-    return [x, rev(t.compare), rev(t.spectrum), rev(t.fit), rev(t.baseline), rev(t.residual)];
-  }
 
   /** Two-point placeholder so the empty plot still draws axes + grid. All
    *  traces are null — the y.range fallback in buildOptions gives a neutral
