@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { loadDmi, parseNifti1Header, type DmiSidecar } from "./dmi";
+import { mmToCube } from "./spectra";
 import { voxelSpectrum } from "./spectra";
 
 // Build a tiny complex64 NIfTI-1 in memory: dims [X,Y,Z,T], data in NIfTI
@@ -11,6 +12,7 @@ function makeComplexNifti(
   Z: number,
   T: number,
   fill: (x: number, y: number, z: number, t: number) => [number, number],
+  srow?: number[][],
 ): File {
   const HDR = 352;
   const n = X * Y * Z * T;
@@ -26,9 +28,14 @@ function makeComplexNifti(
   dv.setInt16(72, 64, true); // bitpix
   dv.setFloat32(108, HDR, true); // vox_offset
   dv.setInt16(254, 1, true); // sform_code
-  dv.setFloat32(280, 1, true); // srow_x diag
-  dv.setFloat32(296 + 4, 1, true); // srow_y diag
-  dv.setFloat32(312 + 8, 1, true); // srow_z diag
+  if (srow) {
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 4; c++) dv.setFloat32(280 + r * 16 + c * 4, srow[r][c], true);
+  } else {
+    dv.setFloat32(280, 1, true); // srow_x diag
+    dv.setFloat32(296 + 4, 1, true); // srow_y diag
+    dv.setFloat32(312 + 8, 1, true); // srow_z diag
+  }
   const f = new Float32Array(buf, HDR);
   for (let t = 0; t < T; t++)
     for (let z = 0; z < Z; z++)
@@ -136,5 +143,39 @@ describe("frequency-domain cubes", () => {
     );
     expect(cube.shape[3]).toBe(4);
     expect(cube.grid).toMatchObject({ signal_length: 4, interval_a: 0, interval_b: 4 });
+  });
+});
+
+describe("voxel picking must land on the voxel that is drawn", () => {
+  // A 64x64x1 grid at 3.4375 mm whose affine
+  // is a transpose (voxel X -> world A, voxel Y -> world R), not a diagonal.
+  const SROW = [
+    [0, 3.4375, 0, -110.5],
+    [3.4375, 0, 0, -120.25],
+    [0, 0, 111, -5.5],
+  ];
+  const mmOf = (x: number, y: number): [number, number, number] => [
+    SROW[0][1] * y + SROW[0][3],
+    SROW[1][0] * x + SROW[1][3],
+    SROW[2][3],
+  ];
+
+  it("keeps a real affine so world mm round-trips to the same voxel", async () => {
+    const nii = makeComplexNifti(64, 64, 1, 2, () => [1, 0], SROW);
+    const { cube } = await loadDmi(nii, { ...META, isTimeDomain: false }, "Spectra");
+    // Substituting a diagonal affine mirrored X: (12,37) read back as (51,37).
+    expect(mmToCube(cube, mmOf(12, 37))).toEqual([12, 37, 0]);
+    expect(mmToCube(cube, mmOf(51, 33))).toEqual([51, 33, 0]);
+    for (const [x, y] of [[0, 0], [63, 0], [0, 63], [63, 63], [24, 24]]) {
+      expect(mmToCube(cube, mmOf(x, y))?.map((v) => v + 0)).toEqual([x, y, 0]);
+    }
+  });
+
+  it("still rebuilds the DMI 1 mm placeholder affine", async () => {
+    const nii = makeComplexNifti(18, 18, 17, 4, () => [1, 0]);
+    const { cube } = await loadDmi(nii, META, "DMI");
+    const a = cube.voxelToRasMm!;
+    // 220 mm across 18 voxels, not the 1 mm the file claims.
+    expect(Math.abs(a[0])).toBeCloseTo(220 / 18, 6);
   });
 });

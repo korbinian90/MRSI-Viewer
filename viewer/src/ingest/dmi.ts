@@ -125,6 +125,18 @@ function nextPow2(n: number): number {
   return p;
 }
 
+const PLACEHOLDER_FOV_MM = 50;
+
+/** Largest field of view the affine spans, in mm. */
+function affineSpanMm(a: Float64Array, dims: [number, number, number]): number {
+  let span = 0;
+  for (let c = 0; c < 3; c++) {
+    const s = Math.hypot(a[c], a[4 + c], a[8 + c]) * dims[c];
+    if (s > span) span = s;
+  }
+  return span;
+}
+
 /** Centred isotropic voxel->world (RAS) affine: `fovMm` across the largest
  *  matrix dimension, orientation signs from `orient` (the source affine's
  *  diagonal), volume centred on the origin. */
@@ -258,13 +270,14 @@ export async function loadDmi(
     }
   }
 
-  // The reco writes a 1 mm placeholder affine, which gives an ~18 mm FOV where
-  // NiiVue's crosshair (clamped to a 1 mm-in-world minimum) is a whole voxel
-  // thick, and the display carries no real mm. Rebuild a centred isotropic
-  // affine from the FOV (default a plausible whole-head 2H FOV), preserving the
-  // source orientation signs. The cube and base image share it, so voxel picking
-  // stays 1:1.
-  const aff = centredAffine(X, Y, Z, meta.fovMm ?? 220, h.affine);
+  // A study with real geometry must keep its own affine: the crosshair is mapped
+  // to a voxel through it, and substituting a diagonal one silently mirrors or
+  // transposes the axes, so the plotted voxel is not the one under the cursor.
+  // Only the DMI reco's 1 mm placeholder (~18 mm FOV) is rebuilt.
+  const aff =
+    affineSpanMm(h.affine, [X, Y, Z]) >= PLACEHOLDER_FOV_MM
+      ? h.affine
+      : centredAffine(X, Y, Z, meta.fovMm ?? 220, h.affine);
 
   const cube: SpectraCube = {
     name,
@@ -322,9 +335,12 @@ function buildNifti3dFloat32(
   dv.setInt16(72, 32, true); // bitpix
   dv.setFloat32(76, 0, true); // slice_start
   dv.setFloat32(80, 1, true); // pixdim[0]
-  dv.setFloat32(84, Math.abs(affine[0]) || 1, true); // pixdim[1..3]
-  dv.setFloat32(88, Math.abs(affine[5]) || 1, true);
-  dv.setFloat32(92, Math.abs(affine[10]) || 1, true);
+  // Column norms, not the diagonal: a rotated or transposed affine has zeros on
+  // the diagonal and would report a 1 mm voxel.
+  for (let c = 0; c < 3; c++) {
+    const mm = Math.hypot(affine[c], affine[4 + c], affine[8 + c]) || 1;
+    dv.setFloat32(84 + c * 4, mm, true); // pixdim[1..3]
+  }
   dv.setFloat32(108, HDR, true); // vox_offset
   dv.setFloat32(112, 1, true); // scl_slope
   // sform: copy the source affine so the base image and cube share geometry.
