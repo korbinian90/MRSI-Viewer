@@ -34,18 +34,27 @@
      *  default for MRSI grids), it uses nearest-neighbour — crisp per-voxel
      *  blocks that match the underlying spectroscopy grid 1:1. */
     smooth = false,
+    /** Intensity window for the overlay. Null keeps NiiVue's own full range. */
+    calMin = null,
+    calMax = null,
     onVoxelPick = undefined,
     onColormaps = undefined,
+    onOverlayRange = undefined,
   }: {
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
     overlayOpacity: number;
     colormap?: string;
     smooth?: boolean;
+    calMin?: number | null;
+    calMax?: number | null;
     onVoxelPick?: (v: PickedVoxel) => void;
     /** Reports the full list of NiiVue colormap names once the canvas is
      *  initialised, so the parent can populate a colormap dropdown. */
     onColormaps?: (names: string[]) => void;
+    /** Reports the overlay's own value range once loaded, so the parent can
+     *  bound the window control. */
+    onOverlayRange?: (min: number, max: number) => void;
   } = $props();
 
   /** Resolve the overlay colormap: explicit choice wins, else per-variant. */
@@ -165,6 +174,12 @@
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
           scaleCrosshairToFov();
+          const v = nv!.volumes[1];
+          const lo = Number(v?.global_min);
+          const hi = Number(v?.global_max);
+          if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
+            onOverlayRange?.(lo, hi);
+          }
         })
         .catch((err: unknown) => console.error("loadVolumes failed:", err));
     } else if (nv.volumes.length >= 2 && overlay) {
@@ -182,6 +197,19 @@
       nv.volumeIsNearestInterpolation = !smooth;
       nv.drawScene?.();
     }
+  });
+
+  // Apply the intensity window. cal_min/cal_max are what NiiVue maps the
+  // colormap across, so this is contrast and brightness for the overlay.
+  $effect(() => {
+    const lo = calMin;
+    const hi = calMax;
+    if (!nv || !ready || nv.volumes.length < 2) return;
+    const v = nv.volumes[1];
+    if (!v || lo === null || hi === null || !(hi > lo)) return;
+    v.cal_min = lo;
+    v.cal_max = hi;
+    nv.updateGLVolume?.();
   });
 
   // Update the overlay colormap in place when the selection (or overlay)

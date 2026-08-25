@@ -101,3 +101,15 @@ export function suggestColormap(variant: MapVariant): string {
       return "warm";    // hot-style for amplitudes
   }
 }
+
+/** Colormaps offered before the full NiiVue list, in this order. */
+export const FAVOURITE_COLORMAPS = ["actc", "hsv", "jet", "nih", "turbo", "x_rain"];
+
+/** The favourites a given NiiVue build actually provides, in favourite order.
+ *  Names are matched case-insensitively and returned as NiiVue spells them. */
+export function favouriteColormaps(all: string[]): string[] {
+  const byLower = new Map(all.map((n) => [n.toLowerCase(), n]));
+  return FAVOURITE_COLORMAPS.map((f) => byLower.get(f)).filter(
+    (n): n is string => n !== undefined,
+  );
+}

@@ -15,7 +15,7 @@
   import { filesFromDataTransfer } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
-  import { loadMap, type MetaboliteMap } from "./ingest/map";
+  import { favouriteColormaps, loadMap, type MetaboliteMap } from "./ingest/map";
   import {
     loadSpectraCube,
     ppmAxis,
@@ -38,6 +38,7 @@
   import { onMount } from "svelte";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
+  import RangeSlider from "./ui/RangeSlider.svelte";
   import PhaseDial from "./ui/PhaseDial.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
   import VariantPicker, { type Variant } from "./ui/VariantPicker.svelte";
@@ -98,6 +99,29 @@
   /** Every colormap NiiVue defines, reported by BrainView once initialised
    *  (sorted for the dropdown). Empty until the canvas mounts. */
   let availableColormaps = $state<string[]>([]);
+
+  /** Sentinel option that reveals the full NiiVue colormap list. */
+  const MORE_COLORMAPS = "__more__";
+  let showAllColormaps = $state(false);
+  const colormapChoices = $derived(
+    showAllColormaps ? availableColormaps : favouriteColormaps(availableColormaps),
+  );
+  function chooseColormap(v: string) {
+    if (v === MORE_COLORMAPS) {
+      showAllColormaps = true;
+      return;
+    }
+    mapColormap = v;
+  }
+
+  /** Figure-export settings, collapsed by default. */
+  let showFigureSpecs = $state(false);
+
+  /** Overlay intensity window: the map's own range, and the selected part of
+   *  it that the colormap is stretched across. */
+  let mapDataRange = $state<[number, number] | null>(null);
+  let mapWinLo = $state(0);
+  let mapWinHi = $state(1);
   /** When true, NiiVue uses trilinear interpolation (smooth). When false
    *  (the default — closer to the underlying-voxel ground truth), it uses
    *  nearest-neighbour, which is usually what you want for low-res MRSI grids. */
@@ -1486,13 +1510,34 @@
         />
         <label class="cmap-picker">
           Colormap
-          <select bind:value={mapColormap} disabled={selectedMapName === null}>
+          <select
+            value={mapColormap}
+            disabled={selectedMapName === null}
+            onchange={(e) => chooseColormap(e.currentTarget.value)}
+          >
             <option value="">(auto)</option>
-            {#each availableColormaps as cm}
+            {#each colormapChoices as cm}
               <option value={cm}>{cm}</option>
             {/each}
+            {#if !showAllColormaps}
+              <option value={MORE_COLORMAPS}>more...</option>
+            {/if}
           </select>
         </label>
+        {#if selectedMapName !== null && mapDataRange}
+          <RangeSlider
+            label="Window"
+            min={mapDataRange[0]}
+            max={mapDataRange[1]}
+            step={(mapDataRange[1] - mapDataRange[0]) / 200}
+            bind:lo={mapWinLo}
+            bind:hi={mapWinHi}
+            onreset={() => {
+              mapWinLo = mapDataRange![0];
+              mapWinHi = mapDataRange![1];
+            }}
+          />
+        {/if}
       </div>
 
       <div class="spectrum-controls">
@@ -1530,14 +1575,6 @@
         <button
           type="button"
           class="toggle-btn"
-          class:active={lightTheme}
-          aria-pressed={lightTheme}
-          onclick={() => (lightTheme = !lightTheme)}
-          title="Light theme for figure export — white background, dark labels, print-friendly palette."
-        >LIGHT</button>
-        <button
-          type="button"
-          class="toggle-btn"
           class:active={showLegend}
           aria-pressed={showLegend}
           onclick={() => (showLegend = !showLegend)}
@@ -1562,15 +1599,6 @@
       </div>
 
       <div class="figure-row">
-      <label class="title-input">
-        Title
-        <input
-          type="text"
-          bind:value={plotTitle}
-          placeholder="(voxel coordinates)"
-          maxlength="120"
-        />
-      </label>
       <label class="num-input">
         ppm hi
         <input
@@ -1619,18 +1647,37 @@
         onclick={() => (autoScaleOn = !autoScaleOn)}
         title="Show all traces at their true relative amplitudes on one common autoscaled axis (no display gain on the compare overlay). Off = the overlay is gain-matched to the primary within the visible window."
       >AUTO-SCALE</button>
-      <label class="slider-input">
+      <button
+        type="button"
+        class="toggle-btn"
+        class:active={showFigureSpecs}
+        aria-pressed={showFigureSpecs}
+        aria-expanded={showFigureSpecs}
+        onclick={() => (showFigureSpecs = !showFigureSpecs)}
+        title="Figure export settings: title, line width, font size, PNG scale, light theme."
+      >FIGURE</button>
+      {#if showFigureSpecs}
+        <label class="title-input">
+        Title
+        <input
+          type="text"
+          bind:value={plotTitle}
+          placeholder="(voxel coordinates)"
+          maxlength="120"
+        />
+        </label>
+        <label class="slider-input">
         Line ×
         <input type="range" min="0.5" max="3" step="0.25" bind:value={lineWidth} />
         <span class="value">{lineWidth.toFixed(2)}</span>
-      </label>
-      <label class="slider-input">
+        </label>
+        <label class="slider-input">
         Font
         <input type="range" min="8" max="20" step="1" bind:value={fontSize} />
         <span class="value">{fontSize}</span>
-      </label>
+        </label>
 
-      <label class="dpi-input">
+        <label class="dpi-input">
         PNG ×
         <select bind:value={pngScale}>
           <option value={1}>1</option>
@@ -1638,7 +1685,16 @@
           <option value={3}>3</option>
           <option value={4}>4</option>
         </select>
-      </label>
+        </label>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={lightTheme}
+          aria-pressed={lightTheme}
+          onclick={() => (lightTheme = !lightTheme)}
+          title="Light theme for figure export — white background, dark labels, print-friendly palette."
+        >LIGHT</button>
+      {/if}
       </div>
     </div>
   {/if}
@@ -1653,6 +1709,13 @@
         {smooth}
         onVoxelPick={handleVoxelPick}
         onColormaps={(names) => (availableColormaps = [...names].sort())}
+        calMin={mapDataRange ? mapWinLo : null}
+        calMax={mapDataRange ? mapWinHi : null}
+        onOverlayRange={(lo, hi) => {
+          mapDataRange = [lo, hi];
+          mapWinLo = lo;
+          mapWinHi = hi;
+        }}
       />
       {#if showShortcuts}
         <div class="shortcuts" role="note">

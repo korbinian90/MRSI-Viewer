@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { suggestColormap } from "./map";
+import { favouriteColormaps, suggestColormap } from "./map";
 
 describe("suggestColormap", () => {
   it("maps each variant to its palette", () => {
@@ -8,5 +8,19 @@ describe("suggestColormap", () => {
     expect(suggestColormap("walinet")).toBe("warm");
     expect(suggestColormap("L2")).toBe("warm");
     expect(suggestColormap("raw")).toBe("warm");
+  });
+});
+
+describe("favouriteColormaps", () => {
+  it("keeps favourite order and NiiVue's own spelling", () => {
+    expect(favouriteColormaps(["Turbo", "gray", "JET", "actc", "hot"])).toEqual([
+      "actc",
+      "JET",
+      "Turbo",
+    ]);
+  });
+
+  it("drops favourites the build does not provide", () => {
+    expect(favouriteColormaps(["gray", "hot"])).toEqual([]);
   });
 });
