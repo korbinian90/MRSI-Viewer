@@ -313,7 +313,7 @@ export async function loadDmi(
 
 /** Synthesize a minimal NIfTI-1 (.nii) File from a 3D float32 volume in
  *  [Z,Y,X]-slowest order (NIfTI column-major X-fastest), for NiiVue. */
-function buildNifti3dFloat32(
+export function buildNifti3dFloat32(
   data: Float32Array, // indexed (z*Y+y)*X+x
   [X, Y, Z]: [number, number, number],
   affine: Float64Array,

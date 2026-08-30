@@ -7,6 +7,24 @@ import {
   type ClassifiedFile,
 } from "./classify";
 
+/** A Part1 / LCModel study folder, as Part1 writes it. */
+const PART1 = [
+  "chain/spectra/CoordFiles/NoName_x07_y07_z03.coord",
+  "chain/spectra/CoordFiles/NoName_x08_y07_z03.coord",
+  "chain/spectra/NoName_x07_y07_z03.table",
+  "chain/spectra/NoName_x07_y07_z03.ps",
+  "chain/maps/magnitude.mnc",
+  "chain/maps/csi_template.mnc",
+  "chain/maps/mask.raw",
+  "chain/CombinedCSI.mat",
+  "chain/Parameters.mat",
+  "chain/log.txt",
+];
+
+function classifyPart1() {
+  return classify(PART1.map((p) => makeFile(p.split("/").pop()!, p)));
+}
+
 /** Build a File carrying a webkitRelativePath (read-only native prop). */
 function makeFile(name: string, relPath?: string): File {
   const f = new File([], name);
@@ -69,6 +87,73 @@ describe("classify (name-based fast path)", () => {
     expect(res[1].category).toBe("grid-sidecar");
     expect(res[1].arrayName).toBe("Spectra_walinet");
     expect(res[2].category).toBe("ignored");
+  });
+});
+
+describe("classify (Part1 / LCModel layout)", () => {
+  it("classifies the per-voxel LCModel output", async () => {
+    const [coord, , table] = await classifyPart1();
+    expect(coord.category).toBe("lcmodel-coord");
+    expect(coord.arrayName).toBe("NoName_x07_y07_z03");
+    expect(table.category).toBe("lcmodel-table");
+    expect(table.arrayName).toBe("NoName_x07_y07_z03");
+  });
+
+  it("ignores the companions nothing in the stack reads", async () => {
+    const res = await classifyPart1();
+    const ignored = res.filter((r) => r.category === "ignored").map((r) => r.file.name);
+    expect(ignored).toEqual([
+      "NoName_x07_y07_z03.ps",
+      "magnitude.mnc",
+      "csi_template.mnc",
+      "mask.raw",
+      "CombinedCSI.mat",
+      "log.txt",
+    ]);
+  });
+
+  it("keeps Parameters.mat, the only geometry the layout ships readably", async () => {
+    const study = group(await classifyPart1());
+    expect(study.lcmodelParams?.file.name).toBe("Parameters.mat");
+    expect(study.lcmodelCoords.length).toBe(2);
+    expect(study.lcmodelTables.length).toBe(1);
+  });
+
+  it("groups a NIfTI study with no LCModel output", async () => {
+    const nifti = group(
+      await classify(
+        ["Spectra.nii.gz", "PatrefImage.nii.gz", "meta.json"].map((n) => makeFile(n)),
+      ),
+    );
+    expect(nifti.lcmodelCoords).toEqual([]);
+    expect(nifti.lcmodelParams).toBeNull();
+  });
+
+  it("surfaces both layouts when one folder holds both", async () => {
+    // Part1 writes its CoordFiles under the same spectra/ directory a NIfTI
+    // bundle uses, so a folder can carry real series AND per-voxel fits.
+    // Treating the .coord files as proof there is nothing else to load is what
+    // dropped the series; group has to report both and the loader has to
+    // choose (see chooseSpectralSource).
+    const mixed = group(
+      await classify(
+        [
+          "chain/spectra/Spectra.nii",
+          "chain/spectra/CoordFiles/NoName_x02_y02_z01.coord",
+        ].map((rel) => makeFile(rel.split("/").pop()!, rel)),
+      ),
+    );
+    expect([...mixed.spectra.keys()]).toEqual(["Spectra"]);
+    expect(mixed.lcmodelCoords.length).toBe(1);
+  });
+
+  it("keeps the two-deep CoordFiles subfolder in one study", async () => {
+    // The generic study-dir rule takes the third path segment from the end,
+    // which for spectra/CoordFiles/*.coord is "spectra" and would split the
+    // coords off from maps/ and the study root.
+    const pkgs = groupFilesByStudy(await classifyPart1());
+    expect(pkgs.length).toBe(1);
+    expect(pkgs[0].name).toBe("chain");
   });
 });
 

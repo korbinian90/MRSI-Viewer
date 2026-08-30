@@ -35,6 +35,11 @@
     rotatedProjection,
   } from "./ingest/spectralMath";
   import { spectralMetaFrom } from "./ingest/spectralMeta";
+  import {
+    chooseSpectralSource,
+    loadLcmodelStudy,
+    type LcmodelStudyLoad,
+  } from "./ingest/lcmodelStudy";
   import { onMount } from "svelte";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
@@ -83,9 +88,17 @@
         : studyGroup.maps,
   );
   let anatomical = $state<AnatomicalVolume | null>(null);
-  /** Base image synthesized from a DMI cube (total-signal collapse) when the
-   *  study has no anatomical/map to click on. */
-  let dmiBaseImage = $state<AnatomicalVolume | null>(null);
+  /** What the Part1 / LCModel ingest placed, so the manifest can report the
+   *  voxels actually in the cubes against the files seen. Null for every other
+   *  layout. */
+  let lcmodelLoad = $state<LcmodelStudyLoad | null>(null);
+  /** .coord files present but left unloaded because the same folder ships
+   *  NIfTI / DICOM spectroscopy series, which win. */
+  let lcmodelUnused = $state(0);
+  /** Base image synthesized from the spectral data itself (total-signal
+   *  collapse) when the study has no anatomical/map to click on: a DMI cube, or
+   *  a Part1 / LCModel study, neither of which ships one. */
+  let synthBaseImage = $state<AnatomicalVolume | null>(null);
   /** Which anatomical series is shown as the NiiVue base image. The pick->cube
    *  mapping always goes through the PatrefImage grid, so the base image is a
    *  free choice (PatrefImage, PrescanImage variants, an MPRAGE, …). */
@@ -706,7 +719,9 @@
     baselineIm = null;
     cubeVoxel = null;
     gridGeom = null;
-    dmiBaseImage = null;
+    synthBaseImage = null;
+    lcmodelLoad = null;
+    lcmodelUnused = 0;
     mapCache.clear();
     voxelCache.clear();
 
@@ -724,53 +739,14 @@
         });
 
         // Load all spectroscopy series first — they are the point of the viewer
-        // and do not depend on the base image. A complex NIfTI cube (2H DMI)
-        // goes through loadDmi (which also yields a collapsed 3D base image);
-        // DICOM series go through loadSpectraCube.
-        const entries = [...studyGroup.spectra.entries()];
-        const results = await Promise.all(
-          entries.map(
-            async ([sname, files]): Promise<[string, SpectraCube] | null> => {
-              const first = files[0].file;
-              try {
-                if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
-                  let meta = await spectralMetaForSeries(studyGroup, sname);
-                  let source = first;
-
-                  // Prefer the NIfTI-MRS companion when the study ships one. It
-                  // carries the FID plus its own spectral axis, so the standard
-                  // transform gives the standard descending ppm axis and nothing
-                  // has to know how the producer oriented its spectrum.
-                  const mrs = studyGroup.niftiMrs.get(sname)?.[0]?.file;
-                  if (mrs) {
-                    const h = await readNiftiMrsHeader(mrs);
-                    if (h) {
-                      source = mrs;
-                      meta = {
-                        ...meta,
-                        spectralWidthHz: 1e9 / h.dwelltimeNs,
-                        spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
-                        isTimeDomain: true,
-                        ppmIncreasesWithIndex: false,
-                      };
-                      console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
-                    }
-                  }
-                  const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
-                  dmiBaseImage = { name: baseName, niftiFile: baseImage };
-                  return [sname, cube];
-                }
-                const cube = await loadSpectraCube(files.map((cf) => cf.file), sname);
-                return [sname, cube];
-              } catch (e: unknown) {
-                console.warn(`spectra load failed for ${sname}:`, e);
-                return null;
-              }
-            },
-          ),
-        );
-        const loaded = new Map<string, SpectraCube>();
-        for (const r of results) if (r) loaded.set(r[0], r[1]);
+        // and do not depend on the base image.
+        let loaded = await loadSeriesCubes(studyGroup);
+        const coords = studyGroup.lcmodelCoords.length;
+        if (chooseSpectralSource(loaded.size, coords) === "lcmodel") {
+          loaded = await loadLcmodelCubes(studyGroup);
+        } else if (coords > 0) {
+          lcmodelUnused = coords;
+        }
         spectraCubes = loaded;
         gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
@@ -792,9 +768,9 @@
           pickPreferredAnatomical(studyGroup) ?? firstBaseChoice(studyGroup);
         if (base) {
           selectedAnatomicalName = base[0];
-        } else if (dmiBaseImage) {
-          // DMI: no anatomical/map series — the base-loading effect below uses
-          // the collapsed cube image directly.
+        } else if (synthBaseImage) {
+          // DMI or LCModel: no anatomical/map series, so the base-loading
+          // effect below uses the collapsed cube image directly.
           selectedAnatomicalName = null;
         } else {
           selectedAnatomicalName = null;
@@ -824,9 +800,9 @@
       return;
     }
     if (!name) {
-      // No anatomical/map series selected — fall back to the DMI collapse (or
-      // null when there is nothing to show).
-      anatomical = dmiBaseImage;
+      // No anatomical/map series selected — fall back to the synthesized
+      // collapse (or null when there is nothing to show).
+      anatomical = synthBaseImage;
       return;
     }
     const files = studyGroup.anatomicals.get(name) ?? studyGroup.maps.get(name);
@@ -1140,6 +1116,96 @@
       if (myToken !== pickToken) return;
       console.error("voxelSpectrum failed:", e);
     }
+  }
+
+  /** Every spectroscopy series of a scanner DICOM folder or a NIfTI bundle
+   *  (schema Form A / Form B). A complex NIfTI cube (2H DMI) goes through
+   *  loadDmi, which also yields a collapsed 3D base image; DICOM series go
+   *  through loadSpectraCube. */
+  async function loadSeriesCubes(
+    g: ClassifiedStudy,
+  ): Promise<Map<string, SpectraCube>> {
+    const entries = [...g.spectra.entries()];
+    const results = await Promise.all(
+      entries.map(
+        async ([sname, files]): Promise<[string, SpectraCube] | null> => {
+          const first = files[0].file;
+          try {
+            if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
+              let meta = await spectralMetaForSeries(g, sname);
+              let source = first;
+
+              // Prefer the NIfTI-MRS companion when the study ships one. It
+              // carries the FID plus its own spectral axis, so the standard
+              // transform gives the standard descending ppm axis and nothing
+              // has to know how the producer oriented its spectrum.
+              const mrs = g.niftiMrs.get(sname)?.[0]?.file;
+              if (mrs) {
+                const h = await readNiftiMrsHeader(mrs);
+                if (h) {
+                  source = mrs;
+                  meta = {
+                    ...meta,
+                    spectralWidthHz: 1e9 / h.dwelltimeNs,
+                    spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
+                    isTimeDomain: true,
+                    ppmIncreasesWithIndex: false,
+                  };
+                  console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
+                }
+              }
+              const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
+              synthBaseImage = { name: baseName, niftiFile: baseImage };
+              return [sname, cube];
+            }
+            const cube = await loadSpectraCube(files.map((cf) => cf.file), sname);
+            return [sname, cube];
+          } catch (e: unknown) {
+            console.warn(`spectra load failed for ${sname}:`, e);
+            return null;
+          }
+        },
+      ),
+    );
+    const loaded = new Map<string, SpectraCube>();
+    for (const r of results) if (r) loaded.set(r[0], r[1]);
+    return loaded;
+  }
+
+  /** A Part1 / LCModel folder (schema Form C) has one .coord per fitted voxel
+   *  and no series files at all, so the curves are reassembled into the same
+   *  Spectra / Fits / Baselines cubes the panel reads. Its grid comes from
+   *  Parameters.mat; it ships no readable anatomical (MINC), hence the
+   *  synthesized base image. */
+  async function loadLcmodelCubes(
+    g: ClassifiedStudy,
+  ): Promise<Map<string, SpectraCube>> {
+    const lc = await loadLcmodelStudy(
+      g.lcmodelCoords.map((cf) => cf.file),
+      g.lcmodelParams?.file ?? null,
+    );
+    synthBaseImage = { name: lc.baseName, niftiFile: lc.baseImage };
+    lcmodelLoad = lc;
+    console.info("[lcmodel] loaded", {
+      files: lc.files,
+      voxels: lc.voxels,
+      geometry: lc.geometry,
+    });
+    for (const line of lc.notes) console.warn(`[lcmodel] ${line}`);
+    for (const line of lc.skipped) console.warn(`[lcmodel] skipped ${line}`);
+    return lc.cubes;
+  }
+
+  /** Manifest text for a list of ingest complaints: the first few in full and
+   *  then a count, so a study with many does not crowd out the rest. */
+  function summarise(lines: string[], max = 3): string {
+    if (lines.length <= max) return lines.join("; ");
+    return `${lines.slice(0, max).join("; ")}; +${lines.length - max} more`;
+  }
+
+  /** "13.75 × 13.75 × 24" from a voxel size, trimmed to two decimals. */
+  function fmtMm(v: number[]): string {
+    return v.map((x) => String(Math.round(x * 100) / 100)).join(" × ");
   }
 
   function pickPreferredAnatomical(
@@ -1458,11 +1524,50 @@
             {studyGroup.maps.size} metabolite map series
           </li>
           <li>
-            {spectraCubes.size}/{studyGroup.spectra.size} spectroscopy cubes loaded
-            {#if spectraCubes.size > 0}
-              (active variant: <code>{activeVariant}</code>)
+            {#if lcmodelLoad}
+              {spectraCubes.size} series from {lcmodelLoad.voxels} of {lcmodelLoad.files}
+              LCModel voxel fits (<code>.coord</code>)
+            {:else}
+              {spectraCubes.size}/{studyGroup.spectra.size} spectroscopy cubes loaded
+              {#if spectraCubes.size > 0}
+                (active variant: <code>{activeVariant}</code>)
+              {/if}
             {/if}
           </li>
+          {#if lcmodelLoad}
+            <li>
+              {lcmodelLoad.geometry.dims.join(" × ")} grid,
+              {#if lcmodelLoad.geometry.voxelMm}
+                {fmtMm(lcmodelLoad.geometry.voxelMm)} mm voxels
+              {:else}
+                <strong>voxel size unknown</strong> — index grid, not scanner space
+              {/if}
+              <span class="muted">(from {lcmodelLoad.geometry.source})</span>
+            </li>
+            {#if lcmodelLoad.skipped.length > 0}
+              <li class="alert">
+                {lcmodelLoad.skipped.length}
+                <code>.coord</code> skipped: {summarise(lcmodelLoad.skipped)}
+              </li>
+            {/if}
+            {#if lcmodelLoad.notes.length > 0}
+              <li class="alert">{summarise(lcmodelLoad.notes)}</li>
+            {/if}
+          {/if}
+          {#if lcmodelUnused > 0}
+            <li class="alert">
+              {lcmodelUnused} LCModel <code>.coord</code> not loaded: this folder also
+              ships spectroscopy series, which are shown instead
+            </li>
+          {/if}
+          {#if studyGroup.lcmodelTables.length > 0}
+            <li class="muted">
+              {studyGroup.lcmodelTables.length} LCModel <code>.table</code> (not read)
+            </li>
+          {/if}
+          {#if studyGroup.lcmodelParams}
+            <li class="muted">Parameters.mat present</li>
+          {/if}
           {#if studyGroup.gridSidecars.size > 0}
             <li>{studyGroup.gridSidecars.size} grid.json sidecars</li>
           {/if}
@@ -1945,6 +2050,7 @@
   .manifest h2 { margin: 0 0 0.5rem; font-size: 1rem; }
   .manifest ul { margin: 0; padding-left: 1.5rem; }
   .manifest .muted { color: #777; }
+  .manifest .alert { color: #fc6; }
   /* Controls grid mirrors the brain | spectrum layout below, so each set
      sits visually above the panel it affects. Same breakpoint as .layout. */
   .controls {

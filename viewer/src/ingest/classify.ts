@@ -17,6 +17,9 @@ export type FileCategory =
   | "nifti-mrs"          // *.mrs.nii.gz — NIfTI-MRS companion of a spectra series
   | "grid-sidecar"       // *.grid.json
   | "meta-json"          // meta.json at the study root
+  | "lcmodel-coord"      // LCModel <voxel>.coord: ppm axis, data, fit, baseline
+  | "lcmodel-table"      // LCModel <voxel>.table: the .coord's tables, no curves
+  | "lcmodel-params"     // Parameters.mat: the Part1 study's matrix and FOV
   | "ignored";           // .ima / .IceHead / .evp / .IRIS / .dat / non-DICOM rubbish
 
 export interface ClassifiedFile {
@@ -78,6 +81,15 @@ const IGNORED_EXTENSIONS = new Set([
   ".txt",
   ".log",
   ".md",
+  // Part1 / LCModel companions nothing in this stack reads: MINC volumes
+  // (MINC 2 is HDF5, and NiiVue ships no MINC reader), raw masks, the
+  // PostScript plot beside each fit, source archives. Bulk MATLAB workspaces
+  // too - Parameters.mat is picked out by name before this set is consulted.
+  ".mnc",
+  ".raw",
+  ".mat",
+  ".ps",
+  ".xz",
 ]);
 
 export async function classify(files: File[]): Promise<ClassifiedFile[]> {
@@ -86,8 +98,23 @@ export async function classify(files: File[]): Promise<ClassifiedFile[]> {
 
 async function classifyOne(file: File): Promise<ClassifiedFile> {
   const ext = extension(file.name).toLowerCase();
+  // Part1's Parameters.mat is the only geometry the layout ships in a form we
+  // can read, so it is picked out before .mat lands in the ignored set.
+  if (file.name === "Parameters.mat") {
+    return { file, category: "lcmodel-params" };
+  }
   if (IGNORED_EXTENSIONS.has(ext)) {
     return { file, category: "ignored" };
+  }
+
+  // LCModel per-voxel output (Part1 layout). The .coord carries the curves;
+  // the .table repeats its concentration and misc tables and nothing else.
+  if (ext === ".coord" || ext === ".table") {
+    return {
+      file,
+      category: ext === ".coord" ? "lcmodel-coord" : "lcmodel-table",
+      arrayName: file.name.slice(0, -ext.length),
+    };
   }
 
   // Special sidecars
@@ -349,6 +376,13 @@ export interface ClassifiedStudy {
    *  gridSidecars; the loader still prefers the plain series + .grid.json so
    *  that older folders behave identically. */
   niftiMrs: Map<string, ClassifiedFile[]>;
+  /** LCModel per-voxel output, one file per fitted voxel (Part1 layout). The
+   *  .coord files are the study's only spectral data; the .table files repeat
+   *  their tables and are kept for the manifest. */
+  lcmodelCoords: ClassifiedFile[];
+  lcmodelTables: ClassifiedFile[];
+  /** Part1's Parameters.mat, the study's only readable geometry. */
+  lcmodelParams: ClassifiedFile | null;
   metaJson: ClassifiedFile | null;
   ignored: number;
 }
@@ -360,6 +394,9 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
     spectra: new Map(),
     gridSidecars: new Map(),
     niftiMrs: new Map(),
+    lcmodelCoords: [],
+    lcmodelTables: [],
+    lcmodelParams: null,
     metaJson: null,
     ignored: 0,
   };
@@ -382,6 +419,15 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         break;
       case "grid-sidecar":
         if (cf.arrayName) study.gridSidecars.set(cf.arrayName, cf);
+        break;
+      case "lcmodel-coord":
+        study.lcmodelCoords.push(cf);
+        break;
+      case "lcmodel-table":
+        study.lcmodelTables.push(cf);
+        break;
+      case "lcmodel-params":
+        study.lcmodelParams = cf;
         break;
       case "meta-json":
         study.metaJson = cf;
@@ -551,6 +597,11 @@ function getStudyDir(file: File): string {
   if (dicomIdx !== -1 && dicomIdx + 1 < parts.length) {
     return parts[dicomIdx + 1];
   }
+  // LCModel writes its coords two levels down, in <study>/spectra/CoordFiles/,
+  // where the generic rule below returns "spectra" and splits them off the rest
+  // of the study.
+  const coordIdx = parts.indexOf("CoordFiles");
+  if (coordIdx >= 2) return parts[coordIdx - 2];
   if (parts.length >= 3) {
     return parts[parts.length - 3];
   }
