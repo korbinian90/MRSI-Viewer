@@ -193,6 +193,16 @@ describe("group", () => {
     expect(g.metaJson).not.toBeNull();
     expect(g.ignored).toBe(1);
   });
+
+  it("prefers meta.json over another loose json whatever the order", () => {
+    const other: ClassifiedFile = {
+      file: makeFile("CombinedCSI_processing.json"),
+      category: "meta-json",
+    };
+    const meta: ClassifiedFile = { file: makeFile("meta.json"), category: "meta-json" };
+    expect(group([meta, other]).metaJson?.file.name).toBe("meta.json");
+    expect(group([other, meta]).metaJson?.file.name).toBe("meta.json");
+  });
 });
 
 describe("groupFilesByStudy", () => {

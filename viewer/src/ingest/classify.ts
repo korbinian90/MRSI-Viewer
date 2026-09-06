@@ -434,7 +434,11 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         study.lcmodelParams = cf;
         break;
       case "meta-json":
-        study.metaJson = cf;
+        // A study can carry several loose .json files; the schema's own
+        // meta.json wins over any of them regardless of enumeration order.
+        if (!study.metaJson || cf.file.name.toLowerCase() === "meta.json") {
+          study.metaJson = cf;
+        }
         break;
       case "ignored":
         study.ignored++;
