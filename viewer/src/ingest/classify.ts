@@ -90,6 +90,10 @@ const IGNORED_EXTENSIONS = new Set([
   ".mat",
   ".ps",
   ".xz",
+  // One LCModel control file per fitted voxel, so a single study holds
+  // thousands. Each would otherwise reach the DICOM header fallback and cost a
+  // read apiece.
+  ".control",
 ]);
 
 export async function classify(files: File[]): Promise<ClassifiedFile[]> {

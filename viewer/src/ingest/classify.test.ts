@@ -112,6 +112,23 @@ describe("classify (Part1 / LCModel layout)", () => {
     ]);
   });
 
+  it("ignores per-voxel LCModel control files without reading them", async () => {
+    // A study holds one per fitted voxel, so reaching the DICOM header
+    // fallback would cost thousands of reads.
+    const f = makeFile("NoName_x07_y07_z03.control");
+    let reads = 0;
+    Object.defineProperty(f, "arrayBuffer", {
+      value: () => {
+        reads++;
+        return Promise.resolve(new ArrayBuffer(0));
+      },
+      configurable: true,
+    });
+    const res = await classify([f]);
+    expect(res[0].category).toBe("ignored");
+    expect(reads).toBe(0);
+  });
+
   it("keeps Parameters.mat, the only geometry the layout ships readably", async () => {
     const study = group(await classifyPart1());
     expect(study.lcmodelParams?.file.name).toBe("Parameters.mat");
