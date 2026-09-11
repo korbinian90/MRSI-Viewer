@@ -865,7 +865,9 @@ function readWindowMeta(ds: DataSet): SpectralGrid | null {
   return { signal_length: sl, dwelltime_ns: dw, interval_a: a, interval_b: b };
 }
 
-function extractSdiXml(inner: DataSet | undefined): string | null {
+/** The ISMRMRD MetaAttributes XML FIRE attaches to a frame, from the Siemens
+ *  SDI private block of one per-frame functional group item. */
+export function extractSdiXml(inner: DataSet | undefined): string | null {
   if (!inner) return null;
   let creatorByte: number | null = null;
   for (const tag in inner.elements) {

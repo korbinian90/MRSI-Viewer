@@ -12,6 +12,7 @@ import {
   voxelSpectrum,
   type SpectraCube,
 } from "./spectra";
+import { ascii, bytes, el, elLong, sq1, sqItem, u16, u32 } from "./dicomFixture";
 
 /** Minimal SpectraCube literal for the pure ppm / geometry helpers. */
 function cube(partial: Partial<SpectraCube>): SpectraCube {
@@ -177,37 +178,6 @@ describe("checkSpectralGrids", () => {
 // PixelMeasures and PlaneOrientation in the PER-FRAME groups and leaves them
 // out of the shared group. Reading only the shared group yields a null grid,
 // which silently demotes voxel picking to the proportional fallback.
-
-/** Explicit-VR little-endian DICOM writing, just enough for the loader. */
-function bytes(...parts: number[][]): number[] {
-  return ([] as number[]).concat(...parts);
-}
-function u16(v: number): number[] {
-  return [v & 0xff, (v >> 8) & 0xff];
-}
-function u32(v: number): number[] {
-  return [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff];
-}
-function ascii(s: string): number[] {
-  // DICOM string values must have even length.
-  const padded = s.length % 2 === 0 ? s : s + " ";
-  return [...padded].map((c) => c.charCodeAt(0));
-}
-/** Short-form element: tag, VR, 16-bit length. */
-function el(group: number, elem: number, vr: string, value: number[]): number[] {
-  return bytes(u16(group), u16(elem), ascii(vr), u16(value.length), value);
-}
-/** Long-form element (SQ and friends): tag, VR, 2 reserved, 32-bit length. */
-function elLong(group: number, elem: number, vr: string, value: number[]): number[] {
-  return bytes(u16(group), u16(elem), ascii(vr), [0, 0], u32(value.length), value);
-}
-function sqItem(value: number[]): number[] {
-  return bytes(u16(0xfffe), u16(0xe000), u32(value.length), value);
-}
-/** A sequence holding exactly one item. */
-function sq1(group: number, elem: number, inner: number[]): number[] {
-  return elLong(group, elem, "SQ", sqItem(inner));
-}
 
 function enhancedMrFile(): File {
   const pixelMeasures = sq1(
