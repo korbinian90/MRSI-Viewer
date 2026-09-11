@@ -12,6 +12,7 @@
 // 8 KB slab on demand via File.slice().
 
 import dicomParser, { type DataSet } from "dicom-parser";
+import { extractSdiXml } from "./dicomHead";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
 export interface SpectralGrid {
@@ -837,12 +838,6 @@ function findSpectroscopyDataOffset(buf: Uint8Array): number {
  * survive the export, so the scanner reconstruction writes the model window grid
  * instead. Kept as a no-cost fallback for older studies that
  * still have it; the caller falls back to the series' own header tags.
- *
- * Layout:
- *   (5200,9230) PerFrameFunctionalGroupsSequence -> item[0]
- *     -> private creator (0021,0010..00FF) LO = "SIEMENS MR SDI 02"   (byte B)
- *     -> (0021,BBFE) SQ -> item[0]
- *       -> (0021,BB84) UT = XML with <name>Window*</name><value>...</value>
  */
 function readWindowMeta(ds: DataSet): SpectralGrid | null {
   const pfg = ds.elements["x52009230"];
@@ -863,42 +858,6 @@ function readWindowMeta(ds: DataSet): SpectralGrid | null {
   const b = grab("WindowIntervalB");
   if (sl == null || dw == null || a == null || b == null) return null;
   return { signal_length: sl, dwelltime_ns: dw, interval_a: a, interval_b: b };
-}
-
-/** The ISMRMRD MetaAttributes XML FIRE attaches to a frame, from the Siemens
- *  SDI private block of one per-frame functional group item. */
-export function extractSdiXml(inner: DataSet | undefined): string | null {
-  if (!inner) return null;
-  let creatorByte: number | null = null;
-  for (const tag in inner.elements) {
-    if (!tag.startsWith("x0021")) continue;
-    const lo = parseInt(tag.slice(5), 16);
-    if (lo < 0x10 || lo > 0xff) continue;
-    if (inner.string(tag) === "SIEMENS MR SDI 02") {
-      creatorByte = lo;
-      break;
-    }
-  }
-  if (creatorByte == null) return null;
-
-  const hex = (n: number) => n.toString(16).padStart(4, "0");
-  const seqTag = `x0021${hex(creatorByte * 0x100 + 0xfe)}`;
-  const xmlTag = `x0021${hex(creatorByte * 0x100 + 0x84)}`;
-  const seq = inner.elements[seqTag];
-  if (!seq?.items || seq.items.length === 0) return null;
-  const child = seq.items[0].dataSet;
-  if (!child) return null;
-  const xmlEl = child.elements[xmlTag];
-  if (!xmlEl) return null;
-  const bytes = child.byteArray.subarray(
-    xmlEl.dataOffset,
-    xmlEl.dataOffset + xmlEl.length,
-  );
-  try {
-    return new TextDecoder("utf-8").decode(bytes);
-  } catch {
-    return null;
-  }
 }
 
 // --- Geometry: DICOM IPP/IOP/PixelSpacing/SliceThickness -> 4x4 affine ---

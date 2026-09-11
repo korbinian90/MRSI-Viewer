@@ -8,8 +8,7 @@
 // each per-frame functional group, together with ImageProcessingHistory and
 // SequenceDescriptionAdditional, so that block is read as well.
 
-import dicomParser, { type DataSet } from "dicom-parser";
-import { extractSdiXml } from "./spectra";
+import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
 import { parseIsmrmrdMeta, type DicomProvenanceFields } from "./provenance";
 
 // The functional groups precede the pixel or spectroscopy data, and a slice of
@@ -18,15 +17,8 @@ const HEAD_BYTES = 4 * 1024 * 1024;
 
 /** Null when the file is not a parseable DICOM. */
 export async function readDicomProvenance(file: File): Promise<DicomProvenanceFields | null> {
-  const head = new Uint8Array(await file.slice(0, Math.min(file.size, HEAD_BYTES)).arrayBuffer());
-  let ds: DataSet;
-  try {
-    ds = dicomParser.parseDicom(head, { untilTag: "x56000020" });
-  } catch (e: unknown) {
-    const maybe = (e as { dataSet?: DataSet }).dataSet;
-    if (!maybe) return null;
-    ds = maybe;
-  }
+  const ds = await parseDicomHead(file, HEAD_BYTES);
+  if (!ds) return null;
   const out: DicomProvenanceFields = {};
   const imageType = ds.string("x00080008");
   if (imageType) out.imageType = imageType.split("\\").map((t) => t.trim());
@@ -34,7 +26,7 @@ export async function readDicomProvenance(file: File): Promise<DicomProvenanceFi
   out.imageComments = ds.string("x00204000")?.trim() || undefined;
   out.softwareVersions = ds.string("x00181020")?.trim() || undefined;
 
-  const xml = extractSdiXml(ds.elements["x52009230"]?.items?.[0]?.dataSet);
+  const xml = firstFrameSdiXml(ds);
   if (xml) {
     const meta = parseIsmrmrdMeta(xml);
     out.processingHistory = meta.get("ImageProcessingHistory");
