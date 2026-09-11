@@ -7,8 +7,11 @@
     PROVENANCE_SOURCE_LABELS,
     type ProvenanceRecord,
   } from "../ingest/provenance";
+  import { outwardName, stepDisplay } from "./outwardNames";
 
   let { record }: { record: ProvenanceRecord | null } = $props();
+
+  const steps = $derived((record?.steps ?? []).map(stepDisplay));
 
   const flagRows = $derived.by(() => {
     if (!record) return [] as [string, string][];
@@ -16,7 +19,7 @@
     const rows: [string, string][] = [];
     if (f.b0Corrected !== undefined) rows.push(["B0 correction", f.b0Corrected ? "yes" : "no"]);
     if (f.waterLipidRemoval) rows.push(["Water and lipid removal", f.waterLipidRemoval]);
-    if (f.fitter) rows.push(["Fitter", f.fitter]);
+    if (f.fitter) rows.push(["Fitter", outwardName(f.fitter)]);
     if (f.basis) rows.push(["Basis set", f.basis]);
     if (f.pipelineVersion) rows.push(["Pipeline", f.pipelineVersion]);
     if (f.sourceFile) rows.push(["Source file", f.sourceFile]);
@@ -31,13 +34,13 @@
       Provenance
       <span class="source">from {PROVENANCE_SOURCE_LABELS[record.source]}</span>
     </summary>
-    {#if record.steps.length > 0}
+    {#if steps.length > 0}
       <ol class="steps">
-        {#each record.steps as s}
+        {#each steps as s}
           <li>
             <span class="method">{s.method}</span>
-            {#if s.program || s.version}
-              <span class="program">{[s.program, s.version].filter(Boolean).join(" ")}</span>
+            {#if s.program}
+              <span class="program">{s.program}</span>
             {/if}
             {#if s.details}
               <span class="details">{s.details}</span>
