@@ -1,0 +1,117 @@
+<script lang="ts">
+  // Collapsible list of what produced the loaded study: the processing steps
+  // in order, the flags that decide comparability, and what no record says.
+  // Renders nothing when no source said anything.
+  import {
+    hasProvenance,
+    PROVENANCE_SOURCE_LABELS,
+    type ProvenanceRecord,
+  } from "../ingest/provenance";
+
+  let { record }: { record: ProvenanceRecord | null } = $props();
+
+  const flagRows = $derived.by(() => {
+    if (!record) return [] as [string, string][];
+    const f = record.flags;
+    const rows: [string, string][] = [];
+    if (f.b0Corrected !== undefined) rows.push(["B0 correction", f.b0Corrected ? "yes" : "no"]);
+    if (f.waterLipidRemoval) rows.push(["Water and lipid removal", f.waterLipidRemoval]);
+    if (f.fitter) rows.push(["Fitter", f.fitter]);
+    if (f.basis) rows.push(["Basis set", f.basis]);
+    if (f.pipelineVersion) rows.push(["Pipeline", f.pipelineVersion]);
+    if (f.sourceFile) rows.push(["Source file", f.sourceFile]);
+    if (f.gitState) rows.push(["Git state", f.gitState]);
+    return rows;
+  });
+</script>
+
+{#if record && hasProvenance(record)}
+  <details class="provenance">
+    <summary>
+      Provenance
+      <span class="source">from {PROVENANCE_SOURCE_LABELS[record.source]}</span>
+    </summary>
+    {#if record.steps.length > 0}
+      <ol class="steps">
+        {#each record.steps as s}
+          <li>
+            <span class="method">{s.method}</span>
+            {#if s.program || s.version}
+              <span class="program">{[s.program, s.version].filter(Boolean).join(" ")}</span>
+            {/if}
+            {#if s.details}
+              <span class="details">{s.details}</span>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+    {/if}
+    {#if flagRows.length > 0}
+      <dl class="flags">
+        {#each flagRows as [k, v]}
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        {/each}
+      </dl>
+    {/if}
+    {#if record.notRecorded.length > 0}
+      <p class="muted">Not recorded in this study: {record.notRecorded.join(", ")}.</p>
+    {/if}
+  </details>
+{/if}
+
+<style>
+  .provenance {
+    margin-top: 0.6rem;
+    border-top: 1px solid #2a2a2a;
+    padding-top: 0.4rem;
+    font-size: 0.85rem;
+  }
+  summary {
+    cursor: pointer;
+    color: #ccc;
+    user-select: none;
+  }
+  .source {
+    color: #777;
+    margin-left: 0.3rem;
+  }
+  .steps {
+    margin: 0.4rem 0 0;
+    padding-left: 1.5rem;
+  }
+  .steps li {
+    line-height: 1.4;
+  }
+  .method {
+    color: #eee;
+  }
+  .program {
+    color: #8ab;
+    margin-left: 0.4rem;
+    font-family: ui-monospace, monospace;
+    font-size: 0.78rem;
+  }
+  .details {
+    color: #aaa;
+    margin-left: 0.4rem;
+  }
+  .flags {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.1rem 0.75rem;
+    margin: 0.5rem 0 0;
+  }
+  .flags dt {
+    color: #aaa;
+  }
+  .flags dd {
+    margin: 0;
+    color: #eee;
+    word-break: break-word;
+  }
+  .muted {
+    color: #777;
+    margin: 0.5rem 0 0;
+  }
+</style>

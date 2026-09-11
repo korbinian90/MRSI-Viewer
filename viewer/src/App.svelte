@@ -35,6 +35,8 @@
     rotatedProjection,
   } from "./ingest/spectralMath";
   import { spectralMetaFrom } from "./ingest/spectralMeta";
+  import { buildProvenance, type ProvenanceRecord } from "./ingest/provenance";
+  import { readDicomProvenance } from "./ingest/provenanceDicom";
   import {
     availableVariants,
     pickPreferredVariant,
@@ -44,6 +46,7 @@
   import { onMount } from "svelte";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
+  import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import PhaseDial from "./ui/PhaseDial.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
@@ -150,6 +153,8 @@
   // DICOM's own header. Null when no companion grid is available.
   let gridGeom = $state<GridGeometry | null>(null);
   let activeVariant = $state<Variant>("walinet");
+  /** What produced the active variant's Spectra series; null until known. */
+  let provenance = $state<ProvenanceRecord | null>(null);
   /** Model fit window in ppm [hi, lo] — the pipeline's default fit range
    *  [1.8, 4.1]. */
   const FIT_WINDOW_PPM: [number, number] = [4.1, 1.8];
@@ -954,6 +959,59 @@
 
   const variants = $derived(availableVariants(spectraCubes.keys()));
 
+  /** Provenance of the active variant's Spectra series, from its NIfTI-MRS
+   *  companion or DICOM header, the study meta.json and the series names. */
+  async function studyProvenance(g: ClassifiedStudy, v: Variant): Promise<ProvenanceRecord> {
+    const suffix = v === "raw" ? "" : `_${v}`;
+    const series = g.spectra.get(`Spectra${suffix}`) ?? [...g.spectra.values()][0];
+    const first = series?.[0]?.file ?? null;
+    const isNifti = (f: File) => f.name.endsWith(".nii") || f.name.endsWith(".nii.gz");
+    const specDicom = first && !isNifti(first) ? first : null;
+    // A map keeps ImageComments as the pipeline set it; on a spectra series
+    // the scanner reconstruction writes its own string there.
+    const mapFirst = [...g.maps.values()][0]?.[0]?.file ?? null;
+    const mapDicom = mapFirst && !isNifti(mapFirst) ? mapFirst : null;
+    const mrs = g.niftiMrs.get(`Spectra${suffix}`)?.[0]?.file;
+    const [niftiMrs, metaJson, fromSpec, fromMap] = await Promise.all([
+      mrs ? readNiftiMrsHeader(mrs) : null,
+      g.metaJson ? readJson(g.metaJson.file) : null,
+      specDicom ? readDicomProvenance(specDicom).catch(() => null) : null,
+      mapDicom ? readDicomProvenance(mapDicom).catch(() => null) : null,
+    ]);
+    const dicom =
+      fromSpec || fromMap
+        ? {
+            ...(fromMap ?? {}),
+            ...(fromSpec ?? {}),
+            imageComments: fromMap?.imageComments ?? fromSpec?.imageComments,
+          }
+        : null;
+    return buildProvenance({
+      niftiMrs,
+      metaJson,
+      dicom,
+      names: [...g.spectra.keys(), ...g.maps.keys()],
+    });
+  }
+
+  $effect(() => {
+    const g = studyGroup;
+    const v = activeVariant;
+    if (!g || spectraCubes.size === 0) {
+      provenance = null;
+      return;
+    }
+    let stale = false;
+    studyProvenance(g, v)
+      .then((rec) => {
+        if (!stale) provenance = rec;
+      })
+      .catch((e: unknown) => console.warn("[provenance] failed:", e));
+    return () => {
+      stale = true;
+    };
+  });
+
   /** The "other" full-range spectrum for the COMPARE overlay: raw when a
    *  suppressed variant is active, the first suppressed series when raw is.
    *  Available in every view — in the windowed view it is resampled onto the
@@ -1459,6 +1517,7 @@
             <li class="muted">{studyGroup.ignored} ignored (.ima/.IceHead/etc.)</li>
           {/if}
         </ul>
+        <ProvenancePanel record={provenance} />
       </section>
     {/if}
   </div>
