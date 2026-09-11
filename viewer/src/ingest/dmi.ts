@@ -70,6 +70,58 @@ export async function readNiftiBuffer(file: File): Promise<ArrayBuffer> {
   return await new Response(stream).arrayBuffer();
 }
 
+/** The header and its extensions only: the bytes before vox_offset, inflating
+ *  just the leading slice of a gzipped file. A full-grid companion is hundreds
+ *  of MB, and inflating it whole to read a 1 kB header fails once the cube
+ *  itself holds the memory. */
+export async function readNiftiHeadBuffer(file: File): Promise<ArrayBuffer> {
+  const magic = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  const gzipped = magic.length === 2 && magic[0] === 0x1f && magic[1] === 0x8b;
+  if (!gzipped) {
+    const head = await file.slice(0, 352).arrayBuffer();
+    if (head.byteLength < 352) return head;
+    const voxOffset = parseNifti1Header(head).voxOffset || 352;
+    return file.slice(0, Math.max(352, voxOffset)).arrayBuffer();
+  }
+  // The stream ends mid-member, so the reader reports a truncation error after
+  // the chunks we want; take what arrived.
+  const reader = file
+    .slice(0, 256 * 1024)
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"))
+    .getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let want = 352;
+  try {
+    while (total < want) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      chunks.push(value);
+      total += value.length;
+      if (want === 352 && total >= 352) {
+        want = Math.max(352, parseNifti1Header(concat(chunks)).voxOffset || 352);
+      }
+    }
+  } catch {
+    // truncated member, expected
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  return concat(chunks).slice(0, Math.min(total, want));
+}
+
+function concat(chunks: Uint8Array[]): ArrayBuffer {
+  const out = new Uint8Array(new ArrayBuffer(chunks.reduce((n, c) => n + c.length, 0)));
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out.buffer;
+}
+
 export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
   const dv = new DataView(buf);
   // sizeof_hdr is 348; if it doesn't read as 348 either endianness is swapped.
@@ -190,7 +242,7 @@ export async function readNiftiMrsHeader(
   file: File,
 ): Promise<NiftiMrsHeader | null> {
   try {
-    const buf = await readNiftiBuffer(file);
+    const buf = await readNiftiHeadBuffer(file);
     const h = parseNifti1Header(buf);
     const dv = new DataView(buf);
     // Extensions start at byte 348; a 4-byte marker then [size, code, payload].
