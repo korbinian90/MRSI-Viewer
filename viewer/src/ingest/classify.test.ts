@@ -6,6 +6,7 @@ import {
   crossCheckStudy,
   type ClassifiedFile,
 } from "./classify";
+import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem } from "./dicomFixture";
 
 /** Build a File carrying a webkitRelativePath (read-only native prop). */
 function makeFile(name: string, relPath?: string): File {
@@ -255,6 +256,120 @@ describe("offline pipeline output folder", () => {
     expect([...study.maps.keys()]).toEqual(["NAA_walinet"]);
     expect([...study.anatomicals.keys()]).toEqual(["PatrefImage"]);
     expect(study.metaJson).not.toBeNull();
+  });
+});
+
+describe("FIRE DICOMs are classified by their tags", () => {
+  const SOP_ENHANCED_MR = "1.2.840.10008.5.1.4.1.1.4.1\0";
+  const SOP_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2\0";
+
+  /** A FIRE-produced file: standard tags, optionally the SDI block with the
+   *  pipeline's SequenceDescriptionAdditional, backed structurally for jsdom. */
+  function fireDicom(opts: {
+    name: string;
+    relPath: string;
+    sop: string;
+    seriesDescription?: string;
+    protocolName?: string;
+    sdiName?: string;
+  }): File {
+    const xml = opts.sdiName
+      ? '<?xml version="1.0"?>\n<ismrmrdMeta>\n\t<meta>\n\t\t<name>SequenceDescriptionAdditional</name>\n' +
+        `\t\t<value>${opts.sdiName}</value>\n\t</meta>\n</ismrmrdMeta>\n`
+      : null;
+    const sdi = xml
+      ? bytes(
+          el(0x0021, 0x0011, "LO", ascii("SIEMENS MR SDI 02")),
+          sq1(0x0021, 0x11fe, elLong(0x0021, 0x1184, "UT", ascii(xml))),
+        )
+      : [];
+    const dataset = bytes(
+      el(0x0008, 0x0016, "UI", ascii(opts.sop)),
+      opts.seriesDescription ? el(0x0008, 0x103e, "LO", ascii(opts.seriesDescription)) : [],
+      el(0x0010, 0x0010, "PN", ascii("ANONYMOUS")),
+      opts.protocolName ? el(0x0018, 0x1030, "LO", ascii(opts.protocolName)) : [],
+      el(0x0020, 0x000d, "UI", ascii("1.2.3\0")),
+      elLong(0x5200, 0x9230, "SQ", sqItem(sdi)),
+      elLong(0x7fe0, 0x0010, "OW", new Array(16).fill(0)),
+    );
+    const f = fileFromBytes(opts.name, part10(dataset));
+    Object.defineProperty(f, "webkitRelativePath", { value: opts.relPath, configurable: true });
+    return f;
+  }
+
+  it("names the offline-reconstruction ratio map by the pipeline's name and pairs it with its metabolite", async () => {
+    // An offline reconstruction turns the slash of "NAA/tCr" into a directory, so the ratio map is
+    // "tCr_00016.dcm" inside "EnhancedMRImage_2d_all_off_NAA/".
+    const res = await classify([
+      fireDicom({
+        name: "tCr_00016.dcm",
+        relPath: "dicoms/EnhancedMRImage_2d_all_off_NAA/tCr_00016.dcm",
+        sop: SOP_ENHANCED_MR,
+        seriesDescription: "2d_all_off_NAA/tCr",
+        protocolName: "2d_all_off",
+        sdiName: "NAA/tCr",
+      }),
+      fireDicom({
+        name: "EnhancedMRImage_2d_all_off_NAA_00007.dcm",
+        relPath: "dicoms/EnhancedMRImage_2d_all_off_NAA_00007.dcm",
+        sop: SOP_ENHANCED_MR,
+        seriesDescription: "2d_all_off_NAA",
+        protocolName: "2d_all_off",
+        sdiName: "NAA",
+      }),
+      fireDicom({
+        name: "MRSpectroscopy_2d_all_off_Spectra_00041.dcm",
+        relPath: "dicoms/MRSpectroscopy_2d_all_off_Spectra_00041.dcm",
+        sop: SOP_SPECTROSCOPY,
+        seriesDescription: "2d_all_off_Spectra",
+        protocolName: "2d_all_off",
+        sdiName: "Spectra",
+      }),
+    ]);
+    expect(res.map((r) => [r.category, r.arrayName])).toEqual([
+      ["map-dicom", "NAA/tCr"],
+      ["map-dicom", "NAA"],
+      ["spectroscopy-dicom", "Spectra"],
+    ]);
+    expect(res.every((r) => r.studyInstanceUid === "1.2.3")).toBe(true);
+    const g = group(res);
+    expect([...g.maps.keys()].sort()).toEqual(["NAA", "NAA/tCr"]);
+    expect([...g.spectra.keys()]).toEqual(["Spectra"]);
+  });
+
+  it("falls back to SeriesDescription minus the protocol prefix for an opaque file name", async () => {
+    const [map, anat] = await classify([
+      fireDicom({
+        name: "IM_0001.dcm",
+        relPath: "export/IM_0001.dcm",
+        sop: SOP_ENHANCED_MR,
+        seriesDescription: "csi_fid_v1_NAA_crlb_walinet",
+        protocolName: "csi_fid_v1",
+      }),
+      fireDicom({
+        name: "IM_0002.dcm",
+        relPath: "export/IM_0002.dcm",
+        sop: SOP_ENHANCED_MR,
+        seriesDescription: "csi_fid_v1_PatrefImage",
+        protocolName: "csi_fid_v1",
+      }),
+    ]);
+    expect(map.category).toBe("map-dicom");
+    expect(map.arrayName).toBe("NAA_crlb_walinet");
+    expect(anat.category).toBe("anatomical-dicom");
+    expect(anat.arrayName).toBe("PatrefImage");
+  });
+
+  it("uses the file-name rule only when the tags carry no name", async () => {
+    const [r] = await classify([
+      fireDicom({
+        name: "EnhancedMRImage_proto_NAA_00001.dcm",
+        relPath: "x/EnhancedMRImage_proto_NAA_00001.dcm",
+        sop: SOP_ENHANCED_MR,
+      }),
+    ]);
+    expect(r.category).toBe("map-dicom");
+    expect(r.arrayName).toBe("proto_NAA");
   });
 });
 
