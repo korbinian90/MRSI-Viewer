@@ -9,6 +9,7 @@
 // for the brain view to click on (2H has no separate anatomical).
 
 import { invertAffine4, type SpectraCube } from "./spectra";
+import type { NiftiMrsProvenance } from "./provenance";
 
 /** Metadata the complex NIfTI can't carry — emitted by reconstruct_dmi.jl. */
 export interface DmiSidecar {
@@ -180,10 +181,9 @@ export interface DmiLoad {
  *  producer oriented its spectrum: the file holds the time-domain FID and the
  *  standard transform yields the standard descending ppm axis.
  */
-export interface NiftiMrsHeader {
+export interface NiftiMrsHeader extends NiftiMrsProvenance {
   spectrometerFrequencyMhz: number;
   dwelltimeNs: number;
-  processingApplied?: { Method: string; Details: string }[];
 }
 
 export async function readNiftiMrsHeader(
@@ -211,7 +211,10 @@ export async function readNiftiMrsHeader(
         return {
           spectrometerFrequencyMhz: f,
           dwelltimeNs: dwell * 1e9,
-          processingApplied: j.ProcessingApplied,
+          processingApplied: Array.isArray(j.ProcessingApplied) ? j.ProcessingApplied : undefined,
+          conversionMethod: typeof j.ConversionMethod === "string" ? j.ConversionMethod : undefined,
+          softwareVersions: typeof j.SoftwareVersions === "string" ? j.SoftwareVersions : undefined,
+          originalFile: Array.isArray(j.OriginalFile) ? j.OriginalFile : undefined,
         };
       }
       off += esize;
