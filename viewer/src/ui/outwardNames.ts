@@ -7,7 +7,7 @@ import type { ProcessingStep } from "../ingest/provenance";
 
 /** Internal token -> outward name. */
 export const OUTWARD_NAMES: Record<string, string> = {
-  gpufit: "SpatialReg",
+  gpufit: "SpatialRegu",
   dlfit: "PHIVE",
   MUSICAL: "iMUSICAL",
 };
@@ -19,7 +19,7 @@ export const OUTWARD_METHODS: Record<string, string> = {
   "Water and lipid removal": "WALINET",
 };
 
-/** "gpufit" -> "SpatialReg (gpufit)"; anything unknown passes through. */
+/** "gpufit" -> "SpatialRegu (gpufit)"; anything unknown passes through. */
 export function outwardName(internal: string): string {
   const outward = OUTWARD_NAMES[internal];
   return outward ? `${outward} (${internal})` : internal;

@@ -3,7 +3,7 @@ import { outwardName, outwardText, stepDisplay } from "./outwardNames";
 
 describe("outwardName", () => {
   it("puts the outward name first and the internal one in parentheses", () => {
-    expect(outwardName("gpufit")).toBe("SpatialReg (gpufit)");
+    expect(outwardName("gpufit")).toBe("SpatialRegu (gpufit)");
     expect(outwardName("dlfit")).toBe("PHIVE (dlfit)");
     expect(outwardName("MUSICAL")).toBe("iMUSICAL (MUSICAL)");
   });
@@ -16,7 +16,7 @@ describe("outwardName", () => {
 
 describe("outwardText", () => {
   it("replaces whole tokens inside a detail string", () => {
-    expect(outwardText("gpufit, 7T basis set")).toBe("SpatialReg (gpufit), 7T basis set");
+    expect(outwardText("gpufit, 7T basis set")).toBe("SpatialRegu (gpufit), 7T basis set");
   });
 
   it("leaves an outward name and unrelated words alone", () => {
@@ -52,7 +52,7 @@ describe("stepDisplay", () => {
     expect(stepDisplay({ method: "Spectral fitting", details: "gpufit, 7T basis set" })).toEqual({
       method: "Spectral fitting",
       program: undefined,
-      details: "SpatialReg (gpufit), 7T basis set",
+      details: "SpatialRegu (gpufit), 7T basis set",
     });
     expect(stepDisplay({ method: "ICE", details: "scanner reconstruction" }).details).toBe(
       "scanner reconstruction",
