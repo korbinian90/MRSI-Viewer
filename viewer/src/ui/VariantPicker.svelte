@@ -1,31 +1,34 @@
-<script lang="ts">
-  // Segmented control for selecting the spectrum-suppression variant.
-  // The list of available variants is computed by the parent from the
-  // set of loaded spectroscopy cubes (Spectra / Spectra_walinet / Spectra_L2,
-  // and the matching Fits_/Baselines_/Spectra_window_*). A study with a
-  // single variant has nothing to switch, so the control stays hidden.
+<script lang="ts" generics="T extends string">
+  // Segmented control for selecting the spectrum-suppression variant, or with
+  // `label` and `labels` any other choice among the loaded series (the fitter).
+  // The list of available options is computed by the parent from the set of
+  // loaded spectroscopy cubes (Spectra / Spectra_walinet / Spectra_L2, and the
+  // matching Fits_/Baselines_/Spectra_window_*). A study with a single option
+  // has nothing to switch, so the control stays hidden.
 
-  import { VARIANT_LABELS, type Variant } from "../ingest/variants";
-
-  export type { Variant };
+  import { VARIANT_LABELS } from "../ingest/variants";
 
   let {
     available = [],
-    selected = $bindable("walinet"),
+    selected = $bindable(),
+    label = "Suppression",
+    labels = VARIANT_LABELS as Record<string, string>,
   }: {
-    available: Variant[];
-    selected: Variant;
+    available: T[];
+    selected: T;
+    label?: string;
+    labels?: Record<string, string>;
   } = $props();
 
-  function pick(v: Variant) {
+  function pick(v: T) {
     selected = v;
   }
 </script>
 
 {#if available.length !== 1}
   <div class="variant-picker">
-    <span class="label">Suppression</span>
-    <div class="segmented" role="radiogroup" aria-label="Suppression variant">
+    <span class="label">{label}</span>
+    <div class="segmented" role="radiogroup" aria-label={label}>
       {#each available as v}
         <button
           type="button"
@@ -34,7 +37,7 @@
           class:active={selected === v}
           onclick={() => pick(v)}
         >
-          {VARIANT_LABELS[v]}
+          {labels[v] ?? v}
         </button>
       {/each}
     </div>

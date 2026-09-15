@@ -40,6 +40,7 @@
     onVoxelPick = undefined,
     onColormaps = undefined,
     onOverlayRange = undefined,
+    onOverlayValue = undefined,
   }: {
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
@@ -55,6 +56,9 @@
     /** Reports the overlay's own value range once loaded, so the parent can
      *  bound the window control. */
     onOverlayRange?: (min: number, max: number) => void;
+    /** Reports the overlay's value at the crosshair whenever the crosshair
+     *  moves or a new overlay loads under it; null without an overlay. */
+    onOverlayValue?: (value: number | null) => void;
   } = $props();
 
   /** Resolve the overlay colormap: explicit choice wins, else per-variant. */
@@ -69,6 +73,10 @@
 
   let loadedAnatomicalKey: string | null = null;
   let loadedOverlayKey: string | null = null;
+  /** Whether the crosshair has been placed, so a newly loaded overlay can
+   *  report its value there without inventing a pick. */
+  let crosshairPlaced = false;
+  let reportingOverlay = false;
 
   onMount(() => {
     nv = new NiiVueGPU({
@@ -83,9 +91,16 @@
     // brightness/contrast and leaves the crosshair in place). Driving the
     // spectrum from this single event means right-drag can never change it, and
     // we don't have to hand-handle pointer/wheel/key events at all.
-    const onLocationChange = (event: CustomEvent<{ mm: number[]; vox: number[] }>) => {
+    const onLocationChange = (
+      event: CustomEvent<{ mm: number[]; vox: number[]; values?: { value: number }[] }>,
+    ) => {
       const d = event.detail;
       if (!d?.mm || !d?.vox) return;
+      crosshairPlaced = true;
+      const overlayValue = nv && nv.volumes.length >= 2 ? d.values?.[1]?.value : undefined;
+      onOverlayValue?.(overlayValue ?? null);
+      // Re-emitted only to read the new overlay's value: the pick is unchanged.
+      if (reportingOverlay) return;
       const bg = ctx?.backgroundVolume;
       const dims: [number, number, number] = bg
         ? [bg.dims.dimX, bg.dims.dimY, bg.dims.dimZ]
@@ -174,9 +189,19 @@
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
           scaleCrosshairToFov();
+          if (crosshairPlaced) {
+            reportingOverlay = true;
+            try {
+              nv!.createOnLocationChange();
+            } finally {
+              reportingOverlay = false;
+            }
+          } else if (!overlay) {
+            onOverlayValue?.(null);
+          }
           const v = nv!.volumes[1];
-          const lo = Number(v?.global_min);
-          const hi = Number(v?.global_max);
+          const lo = Number(v?.globalMin);
+          const hi = Number(v?.globalMax);
           if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
             onOverlayRange?.(lo, hi);
           }
@@ -205,11 +230,10 @@
     const lo = calMin;
     const hi = calMax;
     if (!nv || !ready || nv.volumes.length < 2) return;
-    const v = nv.volumes[1];
-    if (!v || lo === null || hi === null || !(hi > lo)) return;
-    v.cal_min = lo;
-    v.cal_max = hi;
-    nv.updateGLVolume?.();
+    if (lo === null || hi === null || !(hi > lo)) return;
+    nv.setVolume(1, { calMin: lo, calMax: hi }).catch(
+      (err: unknown) => console.error("setVolume(window) failed:", err),
+    );
   });
 
   // Update the overlay colormap in place when the selection (or overlay)

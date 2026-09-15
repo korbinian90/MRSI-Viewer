@@ -43,11 +43,18 @@
   import { buildProvenance, type ProvenanceRecord } from "./ingest/provenance";
   import { readDicomProvenance } from "./ingest/provenanceDicom";
   import {
+    availableFitters,
     availableVariants,
+    fitterOf,
+    FITTER_INTERNAL,
     pickPreferredVariant,
+    seriesKey,
+    variantOf,
     VARIANT_LABELS,
+    type Fitter,
     type Variant,
   } from "./ingest/variants";
+  import { OUTWARD_NAMES } from "./ui/outwardNames";
   import { onMount } from "svelte";
   import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
@@ -166,6 +173,11 @@
   // DICOM's own header. Null when no companion grid is available.
   let gridGeom = $state<GridGeometry | null>(null);
   let activeVariant = $state<Variant>("walinet");
+  /** Which fitter's Fits / Baselines / windowed series to show, when the
+   *  study holds both. Irrelevant, and ignored, when it holds one. */
+  let activeFitter = $state<Fitter>("phive");
+  /** Value of the selected map under the crosshair; null before a pick. */
+  let mapValue = $state<number | null>(null);
   /** What produced the active variant's Spectra series; null until known. */
   let provenance = $state<ProvenanceRecord | null>(null);
   /** Model fit window in ppm [hi, lo] — the pipeline's default fit range
@@ -721,6 +733,7 @@
     selectedMapName = null;
     activeMap = null;
     lastPick = null;
+    mapValue = null;
     ppm = null;
     spectrumRe = null;
     spectrumIm = null;
@@ -762,6 +775,7 @@
         gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         activeVariant = pickPreferredVariant(availableVariants(loaded.keys()));
+        activeFitter = availableFitters(loaded.keys())[0] ?? "phive";
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
@@ -891,6 +905,7 @@
   // tracks them.
   $effect(() => {
     activeVariant;
+    activeFitter;
     fitWindowOn;
     compareOn;
     if (lastPick) updateSpectrumPanel(lastPick);
@@ -899,10 +914,9 @@
   // Whether the currently selected suppression actually ships a windowed
   // (Spectra_window*) series. Drives the FIT-WINDOW default and decides
   // whether the toggle also switches series or only restricts the range.
-  const windowedAvailable = $derived.by(() => {
-    const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
-    return spectraCubes.has(`Spectra_window${suffix}`);
-  });
+  const windowedAvailable = $derived.by(() =>
+    spectraCubes.has(seriesKey(spectraCubes, "Spectra_window", activeVariant, activeFitter)),
+  );
 
   /** FIT-WINDOW switches the displayed series to the windowed one only when
    *  it exists; for suppressions without one (e.g. raw) the toggle is a pure
@@ -934,51 +948,64 @@
   });
 
   const variants = $derived(availableVariants(spectraCubes.keys()));
+  const fitters = $derived(availableFitters(spectraCubes.keys()));
+  const FITTER_LABELS = Object.fromEntries(
+    (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
+  ) as Record<Fitter, string>;
 
   /** Provenance of the active variant's Spectra series, from its NIfTI-MRS
    *  companion or DICOM header, the study meta.json and the series names. */
-  async function studyProvenance(g: ClassifiedStudy, v: Variant): Promise<ProvenanceRecord> {
-    const suffix = v === "raw" ? "" : `_${v}`;
-    const series = g.spectra.get(`Spectra${suffix}`) ?? [...g.spectra.values()][0];
-    const first = series?.[0]?.file ?? null;
-    const isNifti = (f: File) => f.name.endsWith(".nii") || f.name.endsWith(".nii.gz");
+  async function studyProvenance(
+    g: ClassifiedStudy,
+    v: Variant,
+    f: Fitter | null,
+  ): Promise<ProvenanceRecord> {
+    const key = seriesKey(g.spectra, "Spectra", v, f);
+    const seriesName = g.spectra.has(key) ? key : [...g.spectra.keys()][0];
+    const first = (seriesName ? g.spectra.get(seriesName)?.[0]?.file : null) ?? null;
+    const isNifti = (file: File) => file.name.endsWith(".nii") || file.name.endsWith(".nii.gz");
     const specDicom = first && !isNifti(first) ? first : null;
+    // Only names of the active variant and fitter describe what is shown.
+    const ours = (n: string) => variantOf(n) === v && (!f || (fitterOf(n) ?? f) === f);
     // A map keeps ImageComments as the pipeline set it; on a spectra series
     // the scanner reconstruction writes its own string there.
-    const mapFirst = [...g.maps.values()][0]?.[0]?.file ?? null;
+    const mapName = [...g.maps.keys()].find(ours);
+    const mapFirst = (mapName ? g.maps.get(mapName)?.[0]?.file : null) ?? null;
     const mapDicom = mapFirst && !isNifti(mapFirst) ? mapFirst : null;
-    const mrs = g.niftiMrs.get(`Spectra${suffix}`)?.[0]?.file;
+    const mrs = seriesName ? g.niftiMrs.get(seriesName)?.[0]?.file : undefined;
     const [niftiMrs, metaJson, fromSpec, fromMap] = await Promise.all([
       mrs ? readNiftiMrsHeader(mrs) : null,
       g.metaJson ? readJson(g.metaJson.file) : null,
       specDicom ? readDicomProvenance(specDicom).catch(() => null) : null,
       mapDicom ? readDicomProvenance(mapDicom).catch(() => null) : null,
     ]);
-    const dicom =
-      fromSpec || fromMap
-        ? {
-            ...(fromMap ?? {}),
-            ...(fromSpec ?? {}),
-            imageComments: fromMap?.imageComments ?? fromSpec?.imageComments,
-          }
-        : null;
+    const dicom = fromSpec
+      ? {
+          ...fromSpec,
+          imageComments: fromMap?.imageComments ?? fromSpec.imageComments,
+          processingHistory: fromSpec.processingHistory ?? fromMap?.processingHistory,
+          pipelineImageComments: fromSpec.pipelineImageComments ?? fromMap?.pipelineImageComments,
+        }
+      : fromMap;
     return buildProvenance({
       niftiMrs,
       metaJson,
       dicom,
-      names: [...g.spectra.keys(), ...g.maps.keys()],
+      names: [...g.spectra.keys(), ...g.maps.keys()].filter(ours),
+      variant: v,
     });
   }
 
   $effect(() => {
     const g = studyGroup;
     const v = activeVariant;
+    const f = fitters.length > 1 ? activeFitter : null;
     if (!g || spectraCubes.size === 0) {
       provenance = null;
       return;
     }
     let stale = false;
-    studyProvenance(g, v)
+    studyProvenance(g, v, f)
       .then((rec) => {
         if (!stale) provenance = rec;
       })
@@ -1006,9 +1033,10 @@
 
   async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
     const myToken = ++pickToken;
-    const suffix = activeVariant === "raw" ? "" : `_${activeVariant}`;
-    const fitCube = spectraCubes.get(`Fits${suffix}`);
-    const baselineCube = spectraCubes.get(`Baselines${suffix}`);
+    const series = (base: string) =>
+      spectraCubes.get(seriesKey(spectraCubes, base, activeVariant, activeFitter));
+    const fitCube = series("Fits");
+    const baselineCube = series("Baselines");
     // Prefer the full Spectra series so the raw trace spans the whole spectral
     // range and is present in every reconstructed voxel (the windowed series is
     // spatially masked to the model VOI and spectrally cropped, so brain voxels
@@ -1021,8 +1049,8 @@
     // window series; otherwise use the full Spectra. Either way fall back to
     // whichever exists so brain voxels outside the VOI (full only) and
     // window-only exports both still render.
-    const fullCube = spectraCubes.get(`Spectra${suffix}`);
-    const windowCube = spectraCubes.get(`Spectra_window${suffix}`);
+    const fullCube = series("Spectra");
+    const windowCube = series("Spectra_window");
     const spectrumCube =
       (useWindowedSeries && windowCube ? windowCube : (fullCube ?? windowCube)) ??
       // DMI / single-cube studies don't use the Spectra/Fits/Baselines naming;
@@ -1254,6 +1282,14 @@
     return v.map((x) => String(Math.round(x * 100) / 100)).join(" × ");
   }
 
+  /** A map value for the crosshair readout. NaN is a voxel the pipeline marked
+   *  undefined, e.g. an uncertainty it could not estimate. */
+  function fmtMapValue(v: number | null): string {
+    if (v === null) return "-";
+    if (Number.isNaN(v)) return "undefined";
+    return Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : String(Number(v.toPrecision(5)));
+  }
+
   function pickPreferredAnatomical(
     g: ClassifiedStudy,
   ): [string, ClassifiedFile[]] | null {
@@ -1398,12 +1434,14 @@
     if (!studyGroup) return [] as { name: string; label: string }[];
     const all = [...studyGroup.maps.keys()];
     const v = activeVariant;
+    // A measured map (B0map_Hz) is the same whichever suppression is shown.
     const matchesVariant = (s: string) =>
-      v === "walinet"
+      s.includes("B0map") ||
+      (v === "walinet"
         ? s.includes("_walinet")
         : v === "L2"
           ? s.includes("_L2")
-          : !s.includes("_walinet") && !s.includes("_L2");
+          : !s.includes("_walinet") && !s.includes("_L2"));
     const stripVariant = (s: string) =>
       v === "walinet"
         ? s.replace(/_walinet/g, "")
@@ -1422,7 +1460,9 @@
         let label = stripSequenceRun(base, sequenceRun)
           .replace(/^_+|_+$/g, "")        // tidy leading / trailing underscores
           .replace(/_(\d{1,6})$/, "")     // drop trailing instance number
-          .replace(/_crlb/i, "_CRLB");    // emphasise the uncertainty marker
+          .replace(/_crlb/i, "_CRLB")     // emphasise the uncertainty marker
+          .replace(/_sd(?=_|$)/, "_SD")
+          .replace(/_(phive|spreg)$/, (_, f: Fitter) => ` (${FITTER_LABELS[f]})`);
         if (!label) label = base;          // safety net
         return { name: n, label };
       })
@@ -1576,7 +1616,8 @@
             {:else}
               {spectraCubes.size}/{studyGroup.spectra.size} spectroscopy cubes loaded
               {#if spectraCubes.size > 0}
-                (active variant: <code>{VARIANT_LABELS[activeVariant]}</code>)
+                (active variant: <code>{VARIANT_LABELS[activeVariant]}</code>{#if fitters.length > 1},
+                  fitter <code>{FITTER_LABELS[activeFitter]}</code>{/if})
               {/if}
             {/if}
           </li>
@@ -1676,6 +1717,12 @@
             {/if}
           </select>
         </label>
+        {#if selectedMapName !== null && lastPick}
+          <span class="map-value" title="Value of the selected map at the crosshair">
+            {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
+            <code>{fmtMapValue(mapValue)}</code>
+          </span>
+        {/if}
         {#if selectedMapName !== null && mapDataRange}
           <RangeSlider
             label="Window"
@@ -1694,6 +1741,14 @@
 
       <div class="spectrum-controls">
         <VariantPicker available={variants} bind:selected={activeVariant} />
+        {#if fitters.length > 1}
+          <VariantPicker
+            label="Fitter"
+            available={fitters}
+            labels={FITTER_LABELS}
+            bind:selected={activeFitter}
+          />
+        {/if}
         <div class="mode-group" role="group" aria-label="Spectrum display mode">
           <span class="lbl">Display</span>
           {#each (["abs", "real", "imag"] as const) as m}
@@ -1863,6 +1918,7 @@
         onColormaps={(names) => (availableColormaps = [...names].sort())}
         calMin={mapDataRange ? mapWinLo : null}
         calMax={mapDataRange ? mapWinHi : null}
+        onOverlayValue={(value) => (mapValue = value)}
         onOverlayRange={(lo, hi) => {
           mapDataRange = [lo, hi];
           mapWinLo = lo;
@@ -2125,6 +2181,14 @@
     padding: 0;
   }
   .base-picker,
+  .map-value {
+    color: #aaa;
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+  .map-value code {
+    color: #eee;
+  }
   .cmap-picker {
     display: inline-flex;
     align-items: center;
