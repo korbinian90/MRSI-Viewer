@@ -4,16 +4,24 @@
 // anatomicals: hand the file(s) to dcm2niix, get NIfTI File(s) back, then
 // pass the result to NiiVue.loadVolumes as an overlay layer.
 //
-// Variant detection (informational — viewer can colour-cue these):
-//   *_crlb  -> uncertainty map (Cramér-Rao lower bound)
-//   *_tCr   -> ratio to total creatine
-//   *_walinet -> WALINET water/lipid suppression
-//   *_L2    -> L2 lipid suppression
+// Variant detection (informational, the viewer can colour-cue these), on the
+// pipeline's grammar <met>[/tCr|_crlb|_sd][_walinet|_L2][_phive|_spreg]:
+//   _crlb   -> uncertainty map (Cramér-Rao lower bound)
+//   _sd     -> uncertainty map (posterior standard deviation)
+//   /tCr    -> ratio to total creatine
+//   _walinet -> WALINET water/lipid suppression
+//   _L2     -> L2 lipid suppression
 //   (no suffix) -> raw amplitude
 
 import { runDcm2niix } from "./dcm2niix_custom";
+import { parseNifti1Header, readNiftiBuffer } from "./dmi";
+import { stripFitter } from "./variants";
 
-export type MapVariant = "raw" | "walinet" | "L2" | "crlb" | "tCr";
+export type MapVariant = "raw" | "walinet" | "L2" | "crlb" | "sd" | "tCr";
+
+/** What the pipeline writes into an uncertainty map where the estimate is
+ *  undefined, since the DICOM pixel data has no NaN. */
+export const UNCERTAINTY_UNDEFINED = 9999;
 
 export interface MetaboliteMap {
   /** Full array name as stored on disk, e.g.
@@ -56,6 +64,10 @@ export async function loadMap(
   }
 
   const variant = inferVariant(name);
+  if (variant === "crlb" || variant === "sd") {
+    const masked = maskValue(await readNiftiBuffer(niftiFile), UNCERTAINTY_UNDEFINED);
+    if (masked) niftiFile = new File([masked], `${name.replace(/[\/]/g, "_")}.nii`);
+  }
   return {
     name,
     label: displayLabel ?? fallbackLabel(name),
@@ -64,12 +76,78 @@ export async function loadMap(
   };
 }
 
-function inferVariant(name: string): MapVariant {
-  if (name.endsWith("_crlb")) return "crlb";
-  if (name.endsWith("_tCr") || name.includes("_tCr_")) return "tCr";
-  if (name.includes("_walinet")) return "walinet";
-  if (name.includes("_L2")) return "L2";
+export function inferVariant(name: string): MapVariant {
+  const n = stripFitter(name);
+  if (/_crlb(?:_|$)/.test(n)) return "crlb";
+  if (/_sd(?:_|$)/.test(n)) return "sd";
+  if (/\/tCr(?:_|$)/.test(n) || n.endsWith("_tCr") || n.includes("_tCr_")) return "tCr";
+  if (n.includes("_walinet")) return "walinet";
+  if (n.includes("_L2")) return "L2";
   return "raw";
+}
+
+const NIFTI_READERS: Record<number, [bytes: number, read: (dv: DataView, o: number, le: boolean) => number]> = {
+  2: [1, (dv, o) => dv.getUint8(o)],
+  4: [2, (dv, o, le) => dv.getInt16(o, le)],
+  8: [4, (dv, o, le) => dv.getInt32(o, le)],
+  16: [4, (dv, o, le) => dv.getFloat32(o, le)],
+  64: [8, (dv, o, le) => dv.getFloat64(o, le)],
+  256: [1, (dv, o) => dv.getInt8(o)],
+  512: [2, (dv, o, le) => dv.getUint16(o, le)],
+  768: [4, (dv, o, le) => dv.getUint32(o, le)],
+};
+
+/**
+ * A float32 copy of an uncompressed NIfTI-1 volume with every voxel whose
+ * scaled value is `value` set to NaN, which NiiVue draws transparent and leaves
+ * out of the intensity range. Null when no voxel holds the value, or the
+ * datatype is not a plain scalar one.
+ */
+export function maskValue(buf: ArrayBuffer, value: number): ArrayBuffer | null {
+  const h = parseNifti1Header(buf);
+  const reader = NIFTI_READERS[h.datatype];
+  if (!reader) return null;
+  const [bytes, read] = reader;
+  const nd = Math.max(1, Math.min(7, h.dims[0]));
+  let n = 1;
+  for (let i = 1; i <= nd; i++) n *= Math.max(1, h.dims[i]);
+  const off = h.voxOffset || 352;
+  if (off + n * bytes > buf.byteLength) return null;
+
+  const dv = new DataView(buf);
+  const slopeRaw = dv.getFloat32(112, h.little);
+  const slope = Number.isFinite(slopeRaw) && slopeRaw !== 0 ? slopeRaw : 1;
+  const interRaw = dv.getFloat32(116, h.little);
+  const inter = Number.isFinite(interRaw) ? interRaw : 0;
+
+  const data = new Float32Array(n);
+  let hits = 0;
+  for (let i = 0; i < n; i++) {
+    const v = read(dv, off + i * bytes, h.little) * slope + inter;
+    // The marker is scaled into 16 bits with the rest of the map, so it comes
+    // back within a quantisation step (9999.25 is seen), not exactly. It is
+    // also the map's maximum, so everything from just below it is the marker.
+    if (v >= value - 0.5) {
+      data[i] = NaN;
+      hits++;
+    } else {
+      data[i] = v;
+    }
+  }
+  if (hits === 0) return null;
+
+  const out = new ArrayBuffer(off + n * 4);
+  new Uint8Array(out).set(new Uint8Array(buf, 0, off));
+  const odv = new DataView(out);
+  odv.setInt16(70, 16, h.little); // datatype float32
+  odv.setInt16(72, 32, h.little); // bitpix
+  odv.setFloat32(112, 1, h.little); // scl_slope
+  odv.setFloat32(116, 0, h.little); // scl_inter
+  odv.setFloat32(124, 0, h.little); // cal_max
+  odv.setFloat32(128, 0, h.little); // cal_min
+  if (h.little && off % 4 === 0) new Float32Array(out, off, n).set(data);
+  else for (let i = 0; i < n; i++) odv.setFloat32(off + i * 4, data[i], h.little);
+  return out;
 }
 
 /** Last-resort label derivation when the caller didn't pass one in. Takes
@@ -84,13 +162,14 @@ function fallbackLabel(name: string): string {
   }
   // Take last up-to-3 tokens for the label (metabolite + qualifier).
   const short = tail.slice(-3).join("_");
-  return short.replace(/_crlb/i, "_CRLB");
+  return short.replace(/_crlb/i, "_CRLB").replace(/_sd(?=_|$)/, "_SD");
 }
 
 /** Suggest a NiiVue colormap for a given map variant. */
 export function suggestColormap(variant: MapVariant): string {
   switch (variant) {
     case "crlb":
+    case "sd":
       return "winter";  // cool palette for uncertainty
     case "tCr":
       return "viridis"; // perceptually uniform for ratios
