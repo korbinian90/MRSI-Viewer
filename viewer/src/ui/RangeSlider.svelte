@@ -2,6 +2,8 @@
   // Two-handle intensity window. Native <input type="range"> has no two-handle
   // form, so two are stacked: the inputs ignore pointer events and only their
   // thumbs take them, which leaves both handles draggable over one track.
+  // Both bounds can also be typed; a typed value applies on Enter or blur.
+  import { applyBound, parseBound } from "./rangeInput";
 
   let {
     min = 0,
@@ -11,6 +13,7 @@
     hi = $bindable(1),
     disabled = false,
     label = "Window",
+    resetTitle = "Reset to the full data range",
     onreset = undefined,
   }: {
     min?: number;
@@ -20,6 +23,7 @@
     hi?: number;
     disabled?: boolean;
     label?: string;
+    resetTitle?: string;
     onreset?: () => void;
   } = $props();
 
@@ -38,6 +42,35 @@
     const d = Math.max(0, Math.min(4, 2 - Math.floor(Math.log10(Math.abs(step) || 1))));
     return v.toFixed(d);
   };
+
+  type Side = "lo" | "hi";
+  /** The bound being typed into; its text is left alone until committed. */
+  let editing = $state<Side | null>(null);
+  let loText = $state("");
+  let hiText = $state("");
+  $effect(() => {
+    if (editing !== "lo") loText = fmt(lo);
+  });
+  $effect(() => {
+    if (editing !== "hi") hiText = fmt(hi);
+  });
+
+  function commit(side: Side) {
+    if (editing !== side) return;
+    const v = parseBound(side === "lo" ? loText : hiText);
+    if (v !== null) [lo, hi] = applyBound(side, v, lo, hi);
+    editing = null;
+  }
+
+  function onKey(e: KeyboardEvent, side: Side) {
+    if (e.key === "Enter") {
+      commit(side);
+      (e.currentTarget as HTMLInputElement).blur();
+    } else if (e.key === "Escape") {
+      editing = null;
+      (e.currentTarget as HTMLInputElement).blur();
+    }
+  }
 </script>
 
 <div class="range2" class:disabled>
@@ -66,9 +99,37 @@
       oninput={(e) => setHi(e.currentTarget.valueAsNumber)}
     />
   </div>
-  <span class="value">{fmt(lo)} – {fmt(hi)}</span>
+  <span class="value">
+    <input
+      type="text"
+      inputmode="decimal"
+      {disabled}
+      bind:value={loText}
+      aria-label="{label} minimum value"
+      onfocus={(e) => {
+        editing = "lo";
+        e.currentTarget.select();
+      }}
+      onblur={() => commit("lo")}
+      onkeydown={(e) => onKey(e, "lo")}
+    />
+    <span class="to">to</span>
+    <input
+      type="text"
+      inputmode="decimal"
+      {disabled}
+      bind:value={hiText}
+      aria-label="{label} maximum value"
+      onfocus={(e) => {
+        editing = "hi";
+        e.currentTarget.select();
+      }}
+      onblur={() => commit("hi")}
+      onkeydown={(e) => onKey(e, "hi")}
+    />
+  </span>
   {#if onreset}
-    <button type="button" class="reset" {disabled} onclick={onreset} title="Reset to the full data range">↺</button>
+    <button type="button" class="reset" {disabled} onclick={onreset} title={resetTitle}>↺</button>
   {/if}
 </div>
 
@@ -143,9 +204,29 @@
     background: none;
   }
   .value {
-    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
     white-space: nowrap;
-    min-width: 6.5rem;
+  }
+  .value input {
+    width: 4.8rem;
+    padding: 0.1rem 0.3rem;
+    background: var(--bg, #1a1a1a);
+    color: inherit;
+    border: 1px solid var(--track, #444);
+    border-radius: 3px;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .value input:hover:not(:disabled) {
+    border-color: #666;
+  }
+  .value input:focus {
+    outline: none;
+    border-color: var(--accent, #4a9eff);
+    color: #eee;
   }
   .reset {
     background: none;
