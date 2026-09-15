@@ -1,11 +1,15 @@
 // Classify files in a dropped folder into the categories below.
 //
-// Cheap path: the deep-learning MRSI FIRE pipeline produces a consistent
-// Carbon-export naming convention, so we can categorise most files by name
-// (no DICOM parse). The DICOM magic check is used to reject non-DICOM files
-// and to fall back to SOP-class inspection for ambiguous names.
+// NIfTI files are classified by name. DICOMs are classified by their tags:
+// the SOP class decides the category, and the series name comes from the
+// pipeline's own SequenceDescriptionAdditional in the SDI block, then from
+// SeriesDescription minus the protocol prefix. The file-name rule of the
+// Carbon export convention is the last resort, for a file whose bytes cannot
+// be read: scanner exports carry no series name in the file name, and an offline
+// reconstruction turns the slash of a ratio map ("NAA/tCr") into a directory.
 
-import dicomParser from "dicom-parser";
+import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
+import { parseIsmrmrdMeta } from "./provenance";
 
 export type FileCategory =
   | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
@@ -138,12 +142,10 @@ async function classifyOne(file: File): Promise<ClassifiedFile> {
     return classifyNifti(file);
   }
 
-  // DICOM: name-based fast path, then magic byte + SOP fallback.
-  if (file.name.endsWith(".dcm")) {
-    const byName = classifyDicomByName(file);
-    if (byName) return byName;
-  }
-  return classifyDicomByHeader(file);
+  // DICOM: tags first; the file-name rule only when the bytes are unreadable.
+  const byHeader = await classifyDicomByHeader(file);
+  if (byHeader) return byHeader;
+  return classifyDicomByName(file) ?? { file, category: "ignored" };
 }
 
 async function classifyNifti(file: File): Promise<ClassifiedFile> {
@@ -266,94 +268,72 @@ function classifyDicomByName(file: File): ClassifiedFile | null {
   return null;
 }
 
-async function classifyDicomByHeader(file: File): Promise<ClassifiedFile> {
-  const header = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
-  if (!isDicom(header)) return { file, category: "ignored" };
+// Enough for the functional groups of a multi-frame object, which precede the
+// pixel data and hold the SDI block of every frame.
+const HEAD_BYTES = 512 * 1024;
 
-  let sopClassUid = "";
-  let seriesDescription = "";
-  let patientName = "";
-  let studyInstanceUid = "";
-  let seriesInstanceUid = "";
-  try {
-    const ds = dicomParser.parseDicom(header, { untilTag: "x00200010" });
-    sopClassUid = ds.string("x00080016") ?? "";
-    seriesDescription = ds.string("x0008103e") ?? "";
-    patientName = ds.string("x00100010") ?? "";
-    studyInstanceUid = ds.string("x0020000d") ?? "";
-    seriesInstanceUid = ds.string("x0020000e") ?? "";
-  } catch (e: any) {
-    const ds = e.dataSet;
-    if (ds) {
-      sopClassUid = ds.string("x00080016") ?? "";
-      seriesDescription = ds.string("x0008103e") ?? "";
-      patientName = ds.string("x00100010") ?? "";
-      studyInstanceUid = ds.string("x0020000d") ?? "";
-      seriesInstanceUid = ds.string("x0020000e") ?? "";
-    }
-  }
+/** Null when the file is not readable DICOM. */
+async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null> {
+  const ds = await parseDicomHead(file, HEAD_BYTES);
+  if (!ds) return null;
 
-  // Use the parent directory name from webkitRelativePath as a fallback array name
-  let parentDir = "";
-  if (file.webkitRelativePath) {
-    const parts = file.webkitRelativePath.split("/");
-    if (parts.length >= 2) {
-      parentDir = parts[parts.length - 2];
-    }
-  }
-  const desc = seriesDescription || parentDir || "";
+  const sopClassUid = ds.string("x00080016") ?? "";
+  const seriesDescription = ds.string("x0008103e")?.trim() ?? "";
+  const protocolName = ds.string("x00181030")?.trim() ?? "";
+  const patientName = ds.string("x00100010") ?? "";
+  const studyInstanceUid = ds.string("x0020000d") ?? "";
+  const seriesInstanceUid = ds.string("x0020000e") ?? "";
+
+  // The pipeline's own name for the series, as FIRE attached it. SeriesDescription
+  // is "<protocol>_<name>" and is capped at 64 characters, so it is second.
+  const xml = firstFrameSdiXml(ds);
+  const sdiName = xml ? parseIsmrmrdMeta(xml).get("SequenceDescriptionAdditional")?.[0] : undefined;
+  const desc =
+    sdiName ||
+    stripProtocol(seriesDescription, protocolName) ||
+    classifyDicomByName(file)?.arrayName ||
+    parentDirectory(file);
   const lowDesc = desc.toLowerCase();
+  const common = {
+    file,
+    sopClassUid,
+    seriesDescription: seriesDescription || desc,
+    studyInstanceUid,
+    seriesInstanceUid,
+    patientName,
+  };
 
   if (sopClassUid === SOP_MR_SPECTROSCOPY || sopClassUid === SOP_SIEMENS_CSA_NON_IMAGE) {
     // Normalize to the short vocabulary ("Spectra_walinet", "Fits_walinet", etc.)
     // so spectraCubes keys match what updateSpectrumPanel looks up.
     const specMatch = desc.match(SPECTRO_SUFFIX);
     const shortName = specMatch ? specMatch[1] + (specMatch[2] ?? "") : desc;
-    return {
-      file,
-      category: "spectroscopy-dicom",
-      arrayName: shortName || undefined,
-      sopClassUid,
-      seriesDescription: desc,
-      studyInstanceUid,
-      seriesInstanceUid,
-      patientName,
-    };
+    return { ...common, category: "spectroscopy-dicom", arrayName: shortName || undefined };
   }
   if (sopClassUid === SOP_ENHANCED_MR_IMAGE || sopClassUid === SOP_MR_IMAGE) {
     const isAnatomical = ANATOMICAL_NAME_TOKENS.some((t) =>
       lowDesc.includes(t.toLowerCase()),
     );
     return {
-      file,
+      ...common,
       category: isAnatomical ? "anatomical-dicom" : "map-dicom",
       arrayName: desc || undefined,
-      sopClassUid,
-      seriesDescription: desc,
-      studyInstanceUid,
-      seriesInstanceUid,
-      patientName,
     };
   }
-  return {
-    file,
-    category: "ignored",
-    sopClassUid,
-    seriesDescription: desc,
-    studyInstanceUid,
-    seriesInstanceUid,
-    patientName,
-  };
+  return { ...common, category: "ignored" };
 }
 
-function isDicom(header: Uint8Array): boolean {
-  if (header.length < 132) return false;
-  return (
-    header[128] === 0x44 && // 'D'
-    header[129] === 0x49 && // 'I'
-    header[130] === 0x43 && // 'C'
-    header[131] === 0x4d    // 'M'
-  );
+/** "2d_all_off_NAA/tCr" with protocol "2d_all_off" -> "NAA/tCr". */
+function stripProtocol(seriesDescription: string, protocolName: string): string {
+  if (protocolName && seriesDescription.startsWith(protocolName + "_")) {
+    return seriesDescription.slice(protocolName.length + 1);
+  }
+  return seriesDescription;
+}
+
+function parentDirectory(file: File): string {
+  const parts = (file.webkitRelativePath ?? "").split("/");
+  return parts.length >= 2 ? parts[parts.length - 2] : "";
 }
 
 function extension(name: string): string {

@@ -2,9 +2,12 @@
   // Segmented control for selecting the spectrum-suppression variant.
   // The list of available variants is computed by the parent from the
   // set of loaded spectroscopy cubes (Spectra / Spectra_walinet / Spectra_L2,
-  // and the matching Fits_/Baselines_/Spectra_window_*).
+  // and the matching Fits_/Baselines_/Spectra_window_*). A study with a
+  // single variant has nothing to switch, so the control stays hidden.
 
-  export type Variant = "walinet" | "L2" | "raw";
+  import { VARIANT_LABELS, type Variant } from "../ingest/variants";
+
+  export type { Variant };
 
   let {
     available = [],
@@ -14,36 +17,32 @@
     selected: Variant;
   } = $props();
 
-  const LABELS: Record<Variant, string> = {
-    walinet: "WALINET",
-    L2: "L2",
-    raw: "raw",
-  };
-
   function pick(v: Variant) {
     selected = v;
   }
 </script>
 
-<div class="variant-picker">
-  <span class="label">Suppression</span>
-  <div class="segmented" role="radiogroup" aria-label="Suppression variant">
-    {#each available as v}
-      <button
-        type="button"
-        role="radio"
-        aria-checked={selected === v}
-        class:active={selected === v}
-        onclick={() => pick(v)}
-      >
-        {LABELS[v]}
-      </button>
-    {/each}
+{#if available.length !== 1}
+  <div class="variant-picker">
+    <span class="label">Suppression</span>
+    <div class="segmented" role="radiogroup" aria-label="Suppression variant">
+      {#each available as v}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={selected === v}
+          class:active={selected === v}
+          onclick={() => pick(v)}
+        >
+          {VARIANT_LABELS[v]}
+        </button>
+      {/each}
+    </div>
+    {#if available.length === 0}
+      <span class="hint">no spectroscopy loaded</span>
+    {/if}
   </div>
-  {#if available.length === 0}
-    <span class="hint">no spectroscopy loaded</span>
-  {/if}
-</div>
+{/if}
 
 <style>
   .variant-picker {
