@@ -4,7 +4,7 @@
 // anatomicals: hand the file(s) to dcm2niix, get NIfTI File(s) back, then
 // pass the result to NiiVue.loadVolumes as an overlay layer.
 //
-// Variant detection (informational, the viewer can colour-cue these), on the
+// Variant detection (uncertainty maps get their undefined marker masked), on the
 // pipeline's grammar <met>[/tCr|_crlb|_sd][_walinet|_L2][_phive|_spreg]:
 //   _crlb   -> uncertainty map (Cramér-Rao lower bound)
 //   _sd     -> uncertainty map (posterior standard deviation)
@@ -165,20 +165,12 @@ function fallbackLabel(name: string): string {
   return short.replace(/_crlb/i, "_CRLB").replace(/_sd(?=_|$)/, "_SD");
 }
 
-/** Suggest a NiiVue colormap for a given map variant. */
-export function suggestColormap(variant: MapVariant): string {
-  switch (variant) {
-    case "crlb":
-    case "sd":
-      return "winter";  // cool palette for uncertainty
-    case "tCr":
-      return "viridis"; // perceptually uniform for ratios
-    case "L2":
-    case "walinet":
-    case "raw":
-    default:
-      return "warm";    // hot-style for amplitudes
-  }
+/** Colormap a map overlay starts with. */
+export const DEFAULT_MAP_COLORMAP = "actc";
+
+/** `name` as NiiVue spells it ("Actc" for "actc"), or `name` when absent. */
+export function resolveColormap(name: string, all: string[]): string {
+  return all.find((n) => n.toLowerCase() === name.toLowerCase()) ?? name;
 }
 
 /** Colormaps offered before the full NiiVue list, in this order. */

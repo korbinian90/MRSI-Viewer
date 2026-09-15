@@ -15,7 +15,13 @@
   import { filesFromDataTransfer } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
-  import { favouriteColormaps, loadMap, type MetaboliteMap } from "./ingest/map";
+  import {
+    DEFAULT_MAP_COLORMAP,
+    favouriteColormaps,
+    loadMap,
+    resolveColormap,
+    type MetaboliteMap,
+  } from "./ingest/map";
   import {
     loadSpectraCube,
     ppmAxis,
@@ -122,9 +128,9 @@
   let selectedMapName = $state<string | null>(null);
   let activeMap = $state<MetaboliteMap | null>(null);
   let overlayOpacity = $state(0.5);
-  /** NiiVue colormap for the metabolite-map overlay. Empty string = auto
-   *  (suggested per map variant). */
-  let mapColormap = $state<string>("");
+  /** NiiVue colormap for the metabolite-map overlay, in NiiVue's spelling
+   *  once the canvas reports its list. */
+  let mapColormap = $state<string>(DEFAULT_MAP_COLORMAP);
   /** Every colormap NiiVue defines, reported by BrainView once initialised
    *  (sorted for the dropdown). Empty until the canvas mounts. */
   let availableColormaps = $state<string[]>([]);
@@ -146,9 +152,10 @@
   /** Figure-export settings, collapsed by default. */
   let showFigureSpecs = $state(false);
 
-  /** Overlay intensity window: the map's own range, and the selected part of
-   *  it that the colormap is stretched across. */
+  /** Overlay intensity window: the map's own range, the robust range the
+   *  window starts from, and the selected part the colormap is stretched across. */
   let mapDataRange = $state<[number, number] | null>(null);
+  let mapAutoWindow: [number, number] | null = null;
   let mapWinLo = $state(0);
   let mapWinHi = $state(1);
   /** When true, NiiVue uses trilinear interpolation (smooth). When false
@@ -1708,7 +1715,6 @@
             disabled={selectedMapName === null}
             onchange={(e) => chooseColormap(e.currentTarget.value)}
           >
-            <option value="">(auto)</option>
             {#each colormapChoices as cm}
               <option value={cm}>{cm}</option>
             {/each}
@@ -1731,9 +1737,9 @@
             step={(mapDataRange[1] - mapDataRange[0]) / 200}
             bind:lo={mapWinLo}
             bind:hi={mapWinHi}
+            resetTitle="Reset to the automatic window (robust 2-98 % range)"
             onreset={() => {
-              mapWinLo = mapDataRange![0];
-              mapWinHi = mapDataRange![1];
+              [mapWinLo, mapWinHi] = mapAutoWindow ?? mapDataRange!;
             }}
           />
         {/if}
@@ -1915,14 +1921,18 @@
         colormap={mapColormap}
         {smooth}
         onVoxelPick={handleVoxelPick}
-        onColormaps={(names) => (availableColormaps = [...names].sort())}
+        onColormaps={(names) => {
+          availableColormaps = [...names].sort();
+          mapColormap = resolveColormap(mapColormap, names);
+        }}
         calMin={mapDataRange ? mapWinLo : null}
         calMax={mapDataRange ? mapWinHi : null}
         onOverlayValue={(value) => (mapValue = value)}
-        onOverlayRange={(lo, hi) => {
+        onOverlayRange={(lo, hi, robustLo, robustHi) => {
           mapDataRange = [lo, hi];
-          mapWinLo = lo;
-          mapWinHi = hi;
+          mapAutoWindow = [robustLo, robustHi];
+          mapWinLo = robustLo;
+          mapWinHi = robustHi;
         }}
       />
       {#if showShortcuts}

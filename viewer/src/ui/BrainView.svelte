@@ -12,7 +12,7 @@
   import type { NVExtensionContext } from "@niivue/niivue";
   import type { AnatomicalVolume } from "../ingest/anatomical";
   import type { MetaboliteMap } from "../ingest/map";
-  import { suggestColormap } from "../ingest/map";
+  import { DEFAULT_MAP_COLORMAP } from "../ingest/map";
 
   export interface PickedVoxel {
     /** RAS voxel indices in the anatomical's grid (integer, nearest neighbour). */
@@ -27,8 +27,7 @@
     volume = null,
     overlay = null,
     overlayOpacity = 0.5,
-    /** NiiVue colormap for the overlay. Empty string = auto (per-variant
-     *  suggestion). */
+    /** NiiVue colormap for the overlay. Empty string = the default map colormap. */
     colormap = "",
     /** When true, NiiVue interpolates trilinearly (smooth). When false (our
      *  default for MRSI grids), it uses nearest-neighbour — crisp per-voxel
@@ -53,17 +52,17 @@
     /** Reports the full list of NiiVue colormap names once the canvas is
      *  initialised, so the parent can populate a colormap dropdown. */
     onColormaps?: (names: string[]) => void;
-    /** Reports the overlay's own value range once loaded, so the parent can
-     *  bound the window control. */
-    onOverlayRange?: (min: number, max: number) => void;
+    /** Reports the overlay's value range once loaded: the full range, which
+     *  bounds the window control, and NiiVue's robust 2-98 % range, which is
+     *  the window to start from. */
+    onOverlayRange?: (min: number, max: number, robustMin: number, robustMax: number) => void;
     /** Reports the overlay's value at the crosshair whenever the crosshair
      *  moves or a new overlay loads under it; null without an overlay. */
     onOverlayValue?: (value: number | null) => void;
   } = $props();
 
-  /** Resolve the overlay colormap: explicit choice wins, else per-variant. */
   function overlayColormap(): string {
-    return colormap || (overlay ? suggestColormap(overlay.variant) : "warm");
+    return colormap || DEFAULT_MAP_COLORMAP;
   }
 
   let canvas: HTMLCanvasElement;
@@ -185,7 +184,7 @@
         });
       }
       nv.loadVolumes(layers)
-        .then(() => {
+        .then(async () => {
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
           scaleCrosshairToFov();
@@ -199,12 +198,19 @@
           } else if (!overlay) {
             onOverlayValue?.(null);
           }
+          if (nv!.volumes.length < 2) return;
+          // The load takes a header cal_min/cal_max as its "robust" range when
+          // the file has one (dcm2niix can carry the DICOM window, which FIRE
+          // writes in stored units); recomputing always uses the percentiles.
+          await nv!.recalculateCalMinMax(1);
           const v = nv!.volumes[1];
           const lo = Number(v?.globalMin);
           const hi = Number(v?.globalMax);
-          if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
-            onOverlayRange?.(lo, hi);
-          }
+          if (!(Number.isFinite(lo) && Number.isFinite(hi) && hi > lo)) return;
+          const rlo = Number(v.robustMin);
+          const rhi = Number(v.robustMax);
+          const robust = Number.isFinite(rlo) && Number.isFinite(rhi) && rhi > rlo;
+          onOverlayRange?.(lo, hi, robust ? rlo : lo, robust ? rhi : hi);
         })
         .catch((err: unknown) => console.error("loadVolumes failed:", err));
     } else if (nv.volumes.length >= 2 && overlay) {

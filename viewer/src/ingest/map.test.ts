@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { favouriteColormaps, inferVariant, maskValue, suggestColormap, UNCERTAINTY_UNDEFINED } from "./map";
+import { favouriteColormaps, inferVariant, maskValue, resolveColormap, UNCERTAINTY_UNDEFINED } from "./map";
 import { parseNifti1Header } from "./dmi";
 
 /** An int16 NIfTI-1 volume as dcm2niix writes a scaled map. */
@@ -19,13 +19,10 @@ function int16Nifti(raw: number[], slope: number): ArrayBuffer {
   return buf;
 }
 
-describe("suggestColormap", () => {
-  it("maps each variant to its palette", () => {
-    expect(suggestColormap("crlb")).toBe("winter");
-    expect(suggestColormap("tCr")).toBe("viridis");
-    expect(suggestColormap("walinet")).toBe("warm");
-    expect(suggestColormap("L2")).toBe("warm");
-    expect(suggestColormap("raw")).toBe("warm");
+describe("resolveColormap", () => {
+  it("returns NiiVue's own spelling", () => {
+    expect(resolveColormap("actc", ["gray", "Actc", "Hsv"])).toBe("Actc");
+    expect(resolveColormap("actc", ["gray"])).toBe("actc");
   });
 });
 
@@ -38,10 +35,6 @@ describe("inferVariant", () => {
     expect(inferVariant("NAA/tCr_walinet_phive")).toBe("tCr");
     expect(inferVariant("NAA_walinet_spreg")).toBe("walinet");
     expect(inferVariant("GSH")).toBe("raw");
-  });
-
-  it("gives an SD map the uncertainty palette", () => {
-    expect(suggestColormap("sd")).toBe("winter");
   });
 });
 
