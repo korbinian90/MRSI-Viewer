@@ -1,10 +1,26 @@
 version: 2
+
+# Monthly and grouped. Majors stay ungrouped so a breaking bump (Vite, Svelte,
+# TypeScript) arrives on its own and can be reviewed and reverted alone.
+
 updates:
-  - package-ecosystem: 'github-actions'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
   - package-ecosystem: 'npm'
     directory: '/viewer'
     schedule:
-      interval: 'weekly'
+      interval: 'monthly'
+    open-pull-requests-limit: 3
+    groups:
+      viewer:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'monthly'
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ['*']
+
