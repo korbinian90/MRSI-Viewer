@@ -11,6 +11,8 @@
 // What no source recorded is listed in `notRecorded`, so the UI can say so
 // instead of guessing.
 
+import type { Variant } from "./variants";
+
 export type ProvenanceSource = "nifti-mrs" | "meta.json" | "dicom" | "name";
 
 export interface ProcessingStep {
@@ -77,6 +79,9 @@ export interface ProvenanceInputs {
   dicom?: DicomProvenanceFields | null;
   /** Series and map names of the study, e.g. "Spectra_walinet", "NAA_crlb". */
   names?: string[];
+  /** The suppression variant on display. meta.json describes the run, so its
+   *  suppression setting is dropped when it names a different variant. */
+  variant?: Variant;
 }
 
 const FLAG_LABELS: Record<keyof ProvenanceFlags, string> = {
@@ -249,14 +254,20 @@ export function fromNames(names: string[] | undefined): SourceRecord {
   else flags.waterLipidRemoval = "none";
   if (has(/_phive(?:_|$)/)) flags.fitter = "dlfit";
   else if (has(/_spreg(?:_|$)/)) flags.fitter = "gpufit";
+  // Only gpufit writes a posterior SD; a CRLB can come from either fitter.
+  else if (has(/_sd(?:_|$)/)) flags.fitter = "gpufit";
   return { steps: [], flags };
 }
 
 export function buildProvenance(inputs: ProvenanceInputs): ProvenanceRecord {
   // In precedence order: a later source only fills what earlier ones left open.
+  const meta = fromMetaJson(inputs.metaJson);
+  if (inputs.variant && !suppressionIs(meta.flags.waterLipidRemoval, inputs.variant)) {
+    meta.flags.waterLipidRemoval = undefined;
+  }
   const parts: [ProvenanceSource, SourceRecord][] = [
     ["nifti-mrs", fromNiftiMrs(inputs.niftiMrs)],
-    ["meta.json", fromMetaJson(inputs.metaJson)],
+    ["meta.json", meta],
     ["dicom", fromDicom(inputs.dicom)],
     ["name", fromNames(inputs.names)],
   ];
@@ -281,6 +292,13 @@ export function buildProvenance(inputs: ProvenanceInputs): ProvenanceRecord {
     .filter((k) => flags[k] === undefined)
     .map((k) => FLAG_LABELS[k]);
   return { source: source ?? "name", steps, flags, notRecorded };
+}
+
+function suppressionIs(value: string | undefined, variant: Variant): boolean {
+  if (value === undefined) return true;
+  if (variant === "walinet") return value.startsWith("WALINET");
+  if (variant === "L2") return value.startsWith("L2");
+  return value === "none";
 }
 
 /** True when at least one source said something. */

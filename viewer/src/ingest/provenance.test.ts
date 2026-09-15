@@ -208,6 +208,11 @@ describe("fromNames", () => {
     expect(fromNames(["NAA/tCr_walinet_phive"]).flags.fitter).toBe("dlfit");
   });
 
+  it("takes an SD map for gpufit, which alone writes one", () => {
+    expect(fromNames(["NAA_walinet", "NAA_sd_walinet"]).flags.fitter).toBe("gpufit");
+    expect(fromNames(["NAA_walinet", "NAA_crlb_walinet"]).flags.fitter).toBeUndefined();
+  });
+
   it("reports no suppression when no name carries a suffix", () => {
     expect(fromNames(["Spectra", "NAA", "NAA_crlb"]).flags.waterLipidRemoval).toBe("none");
     expect(fromNames([]).flags).toEqual({});
@@ -230,6 +235,15 @@ describe("buildProvenance", () => {
     expect(rec.flags.pipelineVersion).toBe("deepMRSI 0.1");
     expect(rec.flags.b0Corrected).toBe(true);
     expect(rec.notRecorded).toEqual(["git state"]);
+  });
+
+  it("does not give the unsuppressed series the run's WALINET setting", () => {
+    // meta.json describes the run, which also produced the WALINET series.
+    const run = { ...META_JSON, settings: { ...META_JSON.settings, walinet: true } };
+    const raw = buildProvenance({ metaJson: run, names: ["Spectra"], variant: "raw" });
+    expect(raw.flags.waterLipidRemoval).toBe("none");
+    const shown = buildProvenance({ metaJson: run, names: ["Spectra_walinet"], variant: "walinet" });
+    expect(shown.flags.waterLipidRemoval).toBe("WALINET model 7T_Final");
   });
 
   it("lists what a DICOM study cannot say", () => {
