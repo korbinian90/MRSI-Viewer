@@ -794,7 +794,7 @@ export function resampleOntoPpm(
 function deriveName(ds: DataSet, fname: string): string {
   const sd = ds.string("x0008103e");
   if (sd && sd.length > 0) {
-    const m = sd.match(/(Spectra(?:_window)?|Fits|Baselines)(?:_walinet|_L2)?$/);
+    const m = sd.match(/(Spectra(?:_window)?|Fits|Baselines)(?:_walinet|_L2)?(?:_phive|_spreg)?$/);
     if (m) return m[0];
     return sd;
   }

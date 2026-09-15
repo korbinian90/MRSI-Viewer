@@ -54,14 +54,14 @@ const SOP_SIEMENS_CSA_NON_IMAGE = "1.3.12.2.1107.5.9.1";
 // where <protocol> AND <ArrayName> may both contain underscores.
 //
 // For MRSpectroscopy files the array name comes from a known suffix vocabulary
-// (Spectra[_window][_walinet|_L2] / Fits[_walinet|_L2] / Baselines[_walinet|_L2]),
+// (Spectra[_window] / Fits / Baselines, then [_walinet|_L2], then [_phive|_spreg]),
 // so we anchor at the right. For EnhancedMRImage we cannot disambiguate
 // without the SeriesDescription tag, so we keep the full middle as the array
 // name — display layer can collapse the common protocol prefix.
 const ENHANCED_PREFIX = /^EnhancedMRImage_/;
 const SPECTRO_PREFIX = /^MRSpectroscopy_/;
 const TRAILING_NUMBER = /_\d{1,6}\.dcm$/i;
-const SPECTRO_SUFFIX = /(?:^|_)(Spectra(?:_window)?|Fits|Baselines)(_walinet|_L2)?$/;
+const SPECTRO_SUFFIX = /(?:^|_)((?:Spectra(?:_window)?|Fits|Baselines)(?:_walinet|_L2)?(?:_phive|_spreg)?)$/;
 
 const ANATOMICAL_NAME_TOKENS = [
   "PrescanImage",
@@ -262,7 +262,7 @@ function classifyDicomByName(file: File): ClassifiedFile | null {
     // Pin to the known suffix vocabulary so callers get "Spectra_walinet",
     // not "csi_fid_SampleCrt_v1_Dev_Spectra_walinet".
     const m = stem.match(SPECTRO_SUFFIX);
-    const arrayName = m ? m[1] + (m[2] ?? "") : stem;
+    const arrayName = m ? m[1] : stem;
     return { file, category: "spectroscopy-dicom", arrayName };
   }
   return null;
@@ -307,7 +307,7 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
     // Normalize to the short vocabulary ("Spectra_walinet", "Fits_walinet", etc.)
     // so spectraCubes keys match what updateSpectrumPanel looks up.
     const specMatch = desc.match(SPECTRO_SUFFIX);
-    const shortName = specMatch ? specMatch[1] + (specMatch[2] ?? "") : desc;
+    const shortName = specMatch ? specMatch[1] : desc;
     return { ...common, category: "spectroscopy-dicom", arrayName: shortName || undefined };
   }
   if (sopClassUid === SOP_ENHANCED_MR_IMAGE || sopClassUid === SOP_MR_IMAGE) {
@@ -323,10 +323,23 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
   return { ...common, category: "ignored" };
 }
 
-/** "2d_all_off_NAA/tCr" with protocol "2d_all_off" -> "NAA/tCr". */
-function stripProtocol(seriesDescription: string, protocolName: string): string {
-  if (protocolName && seriesDescription.startsWith(protocolName + "_")) {
+/** "2d_all_off_NAA/tCr" with protocol "2d_all_off" -> "NAA/tCr".
+ *
+ *  SeriesDescription is capped at 64 characters, and the pipeline makes room by
+ *  cutting the protocol part, by a different amount per series:
+ *  "..._Test15_WatSup_GABA+_crlb_walinet_phive" beside "..._Test15_WatSupp_Asp_...".
+ *  At the cap the longest cut protocol followed by "_" is the prefix. */
+export function stripProtocol(seriesDescription: string, protocolName: string): string {
+  if (!protocolName) return seriesDescription;
+  if (seriesDescription.startsWith(protocolName + "_")) {
     return seriesDescription.slice(protocolName.length + 1);
+  }
+  if (seriesDescription.length >= 64) {
+    for (let k = protocolName.length - 1; k > 0; k--) {
+      if (seriesDescription.startsWith(protocolName.slice(0, k) + "_")) {
+        return seriesDescription.slice(k + 1);
+      }
+    }
   }
   return seriesDescription;
 }

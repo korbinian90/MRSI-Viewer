@@ -4,6 +4,7 @@ import {
   group,
   groupFilesByStudy,
   crossCheckStudy,
+  stripProtocol,
   type ClassifiedFile,
 } from "./classify";
 import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem } from "./dicomFixture";
@@ -51,6 +52,14 @@ describe("classify (name-based fast path)", () => {
     ]);
     expect(r.category).toBe("spectroscopy-dicom");
     expect(r.arrayName).toBe("Spectra_window_L2");
+  });
+
+  it("keeps the fitter token of a series fitted by both fitters", async () => {
+    // The protocol part is cut short to fit SeriesDescription's 64 characters.
+    const [r] = await classify([
+      makeFile("MRSpectroscopy_csi_fid_SampleCrt_Prev1_02Test15_Wa_Spectra_window_walinet_phive_00092.dcm"),
+    ]);
+    expect(r.arrayName).toBe("Spectra_window_walinet_phive");
   });
 
   it("splits EnhancedMRImage into map vs anatomical by name token", async () => {
@@ -185,6 +194,27 @@ describe("classify (Part1 / LCModel layout)", () => {
     const pkgs = groupFilesByStudy(files);
     expect(pkgs.map((p) => p.name).sort()).toEqual(["a", "b"]);
     for (const p of pkgs) expect(p.files.length).toBe(2);
+  });
+});
+
+describe("stripProtocol", () => {
+  const P = "csi_fid_SampleCrt_Prev1_02Test15_WatSupp";
+
+  it("drops the whole protocol name", () => {
+    expect(stripProtocol(`${P}_NAA_walinet`, P)).toBe("NAA_walinet");
+  });
+
+  it("drops a protocol name cut short to fit 64 characters", () => {
+    expect(stripProtocol("csi_fid_SampleCrt_Prev1_02Test15_WatSup_GABA+_crlb_walinet_phive", P)).toBe(
+      "GABA+_crlb_walinet_phive",
+    );
+    expect(stripProtocol("csi_fid_SampleCrt_Prev1_02Test15_Wa_Spectra_window_walinet_phive", P)).toBe(
+      "Spectra_window_walinet_phive",
+    );
+  });
+
+  it("leaves a short description that does not start with the protocol alone", () => {
+    expect(stripProtocol("csi_fid_Other_NAA", P)).toBe("csi_fid_Other_NAA");
   });
 });
 
