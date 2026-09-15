@@ -590,6 +590,10 @@ function getStudyDir(file: File): string {
   // of the study.
   const coordIdx = parts.indexOf("CoordFiles");
   if (coordIdx >= 2) return parts[coordIdx - 2];
+  // Parameters.mat sits in that same <study> folder, one level up from itself.
+  if (file.name === "Parameters.mat" && parts.length >= 2) {
+    return parts[parts.length - 2];
+  }
   if (parts.length >= 3) {
     return parts[parts.length - 3];
   }

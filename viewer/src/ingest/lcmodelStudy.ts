@@ -128,6 +128,10 @@ export async function loadLcmodelStudy(
       skipped.push(`${f.name}: no _x_y_z voxel indices`);
       continue;
     }
+    if (v.x < 1 || v.y < 1 || v.z < 1) {
+      skipped.push(`${f.name}: voxel x${v.x} y${v.y} z${v.z} is not a 1-based index`);
+      continue;
+    }
     if (!axis || !grid) {
       try {
         grid = ppmGridOf(coord);
@@ -248,8 +252,13 @@ interface PpmGrid {
 function ppmGridOf(coord: LcmodelCoord): PpmGrid {
   const ny = coord.ny;
   if (ny < 2) throw new Error("lcmodel: a ppm axis needs at least two points");
-  const step = Math.abs(coord.ppm[0] - coord.ppm[1]);
-  if (!(step > 0)) throw new Error("lcmodel: the ppm axis repeats its first value");
+  // The smallest spacing, since a gap may already open after the first value.
+  let step = Infinity;
+  for (let k = 1; k < ny; k++) {
+    const d = Math.abs(coord.ppm[k - 1] - coord.ppm[k]);
+    if (d > 0 && d < step) step = d;
+  }
+  if (!Number.isFinite(step)) throw new Error("lcmodel: the ppm axis repeats its first value");
 
   const start = coord.footer.ppmStart ?? coord.ppm[0];
   const end = coord.footer.ppmEnd ?? coord.ppm[ny - 1];

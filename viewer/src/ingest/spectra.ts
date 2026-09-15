@@ -768,12 +768,16 @@ export function resampleOntoPpm(
     // Exact inverse of ppmAxis's ppm[k] = ref + dir*(offset + k - half)*step,
     // so a windowed overlay lands on the ppm it was fitted at and reads NaN
     // outside it. dir is +/-1, so dividing by it is multiplying by it.
-    const kf = dir * (dstPpm[j] - ref) / step + half - offset;
+    let kf = dir * (dstPpm[j] - ref) / step + half - offset;
+    // On a shared grid kf is an integer up to float32 rounding; interpolating
+    // there would mix in a NaN neighbour and blank a sample beside a gap.
+    const nearest = Math.round(kf);
+    if (Math.abs(kf - nearest) < 1e-3) kf = nearest;
     const k0 = Math.floor(kf);
     if (k0 < 0 || k0 > T - 1) {
       real[j] = NaN;
       imag[j] = NaN;
-    } else if (k0 === T - 1) {
+    } else if (k0 === T - 1 || kf === k0) {
       real[j] = src.real[k0];
       imag[j] = src.imag[k0];
     } else {

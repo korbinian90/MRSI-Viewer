@@ -48,6 +48,17 @@ describe("resampleOntoPpm", () => {
     [5, 6, 7, 8].forEach((v, i) => expect(out.imag[i]).toBeCloseTo(v, 4));
   });
 
+  it("keeps samples beside a NaN gap when both axes are the same grid", () => {
+    // 0.1 ppm is not a float32 value, so the re-inverted index lands a hair off
+    // the integer and plain interpolation would pull the NaN into bins 7 and 13.
+    const G = cube({ shape: [1, 1, 1, 20], spectralWidthHz: 200, spectrometerFrequencyMhz: 100, referencePpm: 4.7 });
+    const real = Float32Array.from({ length: 20 }, (_, k) => (k >= 8 && k <= 12 ? NaN : k + 1));
+    const out = resampleOntoPpm({ real, imag: new Float32Array(20) }, G, ppmAxis(G));
+    expect(out.real[7]).toBe(8);
+    expect(out.real[13]).toBe(14);
+    for (let k = 8; k <= 12; k++) expect(out.real[k]).toBeNaN();
+  });
+
   it("emits NaN for target points outside the source range", () => {
     const src = { real: Float32Array.from([1, 2, 3, 4]), imag: Float32Array.from([0, 0, 0, 0]) };
     const out = resampleOntoPpm(src, C, Float32Array.from([100]));

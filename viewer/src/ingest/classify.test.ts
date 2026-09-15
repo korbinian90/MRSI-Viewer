@@ -173,6 +173,19 @@ describe("classify (Part1 / LCModel layout)", () => {
     expect(pkgs.length).toBe(1);
     expect(pkgs[0].name).toBe("chain");
   });
+
+  it("keeps Parameters.mat with its coords when a parent folder is dropped", async () => {
+    const files = await classify(
+      ["cohort/a", "cohort/b"].flatMap((root) =>
+        [`${root}/spectra/CoordFiles/NoName_x01_y01_z01.coord`, `${root}/Parameters.mat`].map(
+          (rel) => makeFile(rel.split("/").pop()!, rel),
+        ),
+      ),
+    );
+    const pkgs = groupFilesByStudy(files);
+    expect(pkgs.map((p) => p.name).sort()).toEqual(["a", "b"]);
+    for (const p of pkgs) expect(p.files.length).toBe(2);
+  });
 });
 
 describe("group", () => {

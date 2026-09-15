@@ -182,6 +182,25 @@ describe("loadLcmodelStudy", () => {
     expect(s.real[13]).toBe(9);
   });
 
+  it("reads the step past a gap that opens after the first value", async () => {
+    const opts: CoordOptions = { bins: 20, omit: [1, 5], footer: true, values: (i) => i + 1 };
+    const load = await loadLcmodelStudy([coordFile("NoName_x02_y03_z01", 1, opts)]);
+    expect(load.skipped).toEqual([]);
+    const s = await voxelSpectrum(load.cubes.get("Spectra")!, 1, 2, 0);
+    expect(s.real[0]).toBe(1);
+    expect(s.real[6]).toBe(2);
+  });
+
+  it("skips a voxel whose indices are not 1-based", async () => {
+    const load = await loadLcmodelStudy([
+      coordFile("NoName_x02_y03_z01", 1),
+      coordFile("NoName_x00_y03_z01", 2),
+    ]);
+    expect(load.voxels).toBe(1);
+    expect(load.skipped.length).toBe(1);
+    expect(load.skipped[0]).toContain("not a 1-based index");
+  });
+
   it("leaves the excised band empty instead of joining across it", async () => {
     const load = await loadLcmodelStudy([
       coordFile("NoName_x02_y03_z01", 1, { bins: 20, omit: [8, 12], footer: true }),
