@@ -150,15 +150,45 @@ describe("fromMetaJson", () => {
   });
 
   it("names the WALRUS model and the L2 beta", () => {
-    // The settings keep the pipeline's configuration key names.
     expect(
-      fromMetaJson({ settings: { walinet: true, walinet_model: "7T_Final" } }).flags
+      fromMetaJson({ settings: { walrus: true, walrus_model: "7T_Final" } }).flags
         .waterLipidRemoval,
     ).toBe("WALRUS model 7T_Final");
     expect(
-      fromMetaJson({ settings: { walinet: false, lipidSuppression_beta: 1e-5 } }).flags
+      fromMetaJson({ settings: { walrus: false, lipidSuppression_beta: 1e-5 } }).flags
         .waterLipidRemoval,
     ).toBe("L2, beta=0.00001");
+  });
+
+  // Current builds write walrus keys; studies from before the rename carry walinet.
+  it.each(["walrus", "walinet"])("reads the %s keys on their own", (k) => {
+    const removal = (meta: unknown) => fromMetaJson(meta).flags.waterLipidRemoval;
+    expect(removal({ settings: { [k]: true, [`${k}_model`]: "7T_Final" } })).toBe(
+      "WALRUS model 7T_Final",
+    );
+    expect(removal({ settings: { [k]: false } })).toBe("none");
+    expect(removal({ [`${k}_applied`]: true })).toBe("WALRUS");
+    expect(removal({ [`${k}_applied`]: false })).toBe("none");
+  });
+
+  it("prefers the walrus key where both spellings are present", () => {
+    const removal = (meta: unknown) => fromMetaJson(meta).flags.waterLipidRemoval;
+    expect(removal({ settings: { walrus: false, walinet: true, walinet_model: "7T_Final" } })).toBe(
+      "none",
+    );
+    expect(
+      removal({
+        settings: { walrus: true, walinet: false, walrus_model: "7T_v2", walinet_model: "7T_Final" },
+      }),
+    ).toBe("WALRUS model 7T_v2");
+    expect(removal({ walrus_applied: true, walinet_applied: false })).toBe("WALRUS");
+    expect(removal({ walrus_applied: false, walinet_applied: true })).toBe("none");
+    // A model under the former name still names the model.
+    expect(removal({ settings: { walrus: true, walinet_model: "7T_Final" } })).toBe(
+      "WALRUS model 7T_Final",
+    );
+    // The settings beat the top-level record, whatever the spelling.
+    expect(removal({ settings: { walinet: true }, walrus_applied: false })).toBe("WALRUS");
   });
 
   it("says nothing for a document without provenance keys", () => {

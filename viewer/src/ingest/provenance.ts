@@ -132,6 +132,11 @@ type Json = Record<string, unknown>;
 const str = (v: unknown): string | undefined =>
   typeof v === "string" && v.length > 0 ? v : undefined;
 const obj = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
+/** The first of `keys` that holds a boolean in `o`. */
+const bool = (o: Json, ...keys: string[]): boolean | undefined => {
+  for (const k of keys) if (typeof o[k] === "boolean") return o[k] as boolean;
+  return undefined;
+};
 
 function stepsFromNiftiMrs(list: unknown): ProcessingStep[] {
   if (!Array.isArray(list)) return [];
@@ -197,15 +202,16 @@ export function fromMetaJson(meta: unknown): SourceRecord {
   if (typeof settings.b0_corrected === "boolean") flags.b0Corrected = settings.b0_corrected;
   else if (typeof settings.b0_correction === "boolean") flags.b0Corrected = settings.b0_correction;
 
-  const walinet =
-    typeof settings.walinet === "boolean" ? settings.walinet : m.walinet_applied;
+  // Studies from before the rename carry the walinet spellings of these keys.
+  const walrus =
+    bool(settings, "walrus", "walinet") ?? bool(m, "walrus_applied", "walinet_applied");
   const beta = Number(settings.lipidSuppression_beta ?? m.lipidSuppression_beta ?? 0);
-  if (walinet === true) {
-    const model = str(settings.walinet_model);
+  if (walrus === true) {
+    const model = str(settings.walrus_model) ?? str(settings.walinet_model);
     flags.waterLipidRemoval = model ? `WALRUS model ${model}` : "WALRUS";
   } else if (beta > 0) {
     flags.waterLipidRemoval = `L2, beta=${beta}`;
-  } else if (walinet === false) {
+  } else if (walrus === false) {
     flags.waterLipidRemoval = "none";
   }
 
