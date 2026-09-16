@@ -115,13 +115,22 @@ describe("fromNiftiMrs", () => {
     expect(flags.waterLipidRemoval).toBeUndefined();
   });
 
-  it("reads a WALINET step as the water and lipid removal", () => {
-    const { flags } = fromNiftiMrs({
+  // Builds before the rename wrote WALINET for WALRUS.
+  it.each(["WALRUS", "WALINET"])("reads a %s step as the WALRUS water and lipid removal", (name) => {
+    const { flags, steps } = fromNiftiMrs({
       processingApplied: [
-        { Method: "Water and lipid removal", Details: "WALINET model 7T_Final" },
+        { Method: "Water and lipid removal", Details: `${name} model 7T_Final, checkpoint a1b2c3d4` },
       ],
     });
-    expect(flags.waterLipidRemoval).toBe("WALINET model 7T_Final");
+    expect(flags.waterLipidRemoval).toBe("WALRUS model 7T_Final, checkpoint a1b2c3d4");
+    expect(steps[0].details).toBe("WALRUS model 7T_Final, checkpoint a1b2c3d4");
+  });
+
+  it("keeps a model directory that only contains the old name", () => {
+    const { steps } = fromNiftiMrs({
+      processingApplied: [{ Method: "Water and lipid removal", Details: "WALRUS model WALINET_7T" }],
+    });
+    expect(steps[0].details).toBe("WALRUS model WALINET_7T");
   });
 });
 
@@ -140,15 +149,46 @@ describe("fromMetaJson", () => {
     });
   });
 
-  it("names the WALINET model and the L2 beta", () => {
+  it("names the WALRUS model and the L2 beta", () => {
     expect(
-      fromMetaJson({ settings: { walinet: true, walinet_model: "7T_Final" } }).flags
+      fromMetaJson({ settings: { walrus: true, walrus_model: "7T_Final" } }).flags
         .waterLipidRemoval,
-    ).toBe("WALINET model 7T_Final");
+    ).toBe("WALRUS model 7T_Final");
     expect(
-      fromMetaJson({ settings: { walinet: false, lipidSuppression_beta: 1e-5 } }).flags
+      fromMetaJson({ settings: { walrus: false, lipidSuppression_beta: 1e-5 } }).flags
         .waterLipidRemoval,
     ).toBe("L2, beta=0.00001");
+  });
+
+  // Current builds write walrus keys; studies from before the rename carry walinet.
+  it.each(["walrus", "walinet"])("reads the %s keys on their own", (k) => {
+    const removal = (meta: unknown) => fromMetaJson(meta).flags.waterLipidRemoval;
+    expect(removal({ settings: { [k]: true, [`${k}_model`]: "7T_Final" } })).toBe(
+      "WALRUS model 7T_Final",
+    );
+    expect(removal({ settings: { [k]: false } })).toBe("none");
+    expect(removal({ [`${k}_applied`]: true })).toBe("WALRUS");
+    expect(removal({ [`${k}_applied`]: false })).toBe("none");
+  });
+
+  it("prefers the walrus key where both spellings are present", () => {
+    const removal = (meta: unknown) => fromMetaJson(meta).flags.waterLipidRemoval;
+    expect(removal({ settings: { walrus: false, walinet: true, walinet_model: "7T_Final" } })).toBe(
+      "none",
+    );
+    expect(
+      removal({
+        settings: { walrus: true, walinet: false, walrus_model: "7T_v2", walinet_model: "7T_Final" },
+      }),
+    ).toBe("WALRUS model 7T_v2");
+    expect(removal({ walrus_applied: true, walinet_applied: false })).toBe("WALRUS");
+    expect(removal({ walrus_applied: false, walinet_applied: true })).toBe("none");
+    // A model under the former name still names the model.
+    expect(removal({ settings: { walrus: true, walinet_model: "7T_Final" } })).toBe(
+      "WALRUS model 7T_Final",
+    );
+    // The settings beat the top-level record, whatever the spelling.
+    expect(removal({ settings: { walinet: true }, walrus_applied: false })).toBe("WALRUS");
   });
 
   it("says nothing for a document without provenance keys", () => {
@@ -191,7 +231,7 @@ const HISTORY_SPREG = [
   "ICE",
   "FIRE",
   "B0:iMUSICAL,applied,-3.0Hz",
-  "WALINET:7T_Final@a1b2c3d4,297.2MHz",
+  "WALRUS:7T_Final@a1b2c3d4,297.2MHz",
   "L2:off",
   "fit:SpatialRegu,basis=7T@297.22MHz,unc=sd",
   V,
@@ -202,8 +242,10 @@ const HISTORY_SPECTRA = [...HISTORY_SPREG.slice(0, 5), "fit:off,unfitted-series"
 describe("fromDicom", () => {
   it("turns the processing history into steps and reads the version", () => {
     const r = fromDicom(DICOM_MAP);
-    expect(r.steps.map((s) => s.method)).toEqual(["ICE", "FIRE", "WALINET"]);
-    expect(r.flags.waterLipidRemoval).toBe("WALINET");
+    // An older build: WALINET is the former name of WALRUS.
+    expect(r.steps.map((s) => s.method)).toEqual(["ICE", "FIRE", "WALRUS"]);
+    expect(r.steps[2].details).toBe("water and lipid removal");
+    expect(r.flags.waterLipidRemoval).toBe("WALRUS");
     expect(r.flags.pipelineVersion).toBe("Deep-CRT-MRSI 1.4");
     expect(r.flags.b0Corrected).toBeUndefined();
     expect(r.flags.fitter).toBeUndefined();
@@ -220,13 +262,13 @@ describe("fromDicom", () => {
     expect(r.flags.pipelineVersion).toBe("Deep-CRT-MRSI dev");
   });
 
-  it("does not list the version token of an older map as a step", () => {
+  it.each(["WALRUS", "WALINET"])("does not list the version token of an older map as a step (%s)", (name) => {
     // As an older FIRE build wrote it on every map.
     const r = fromDicom({
-      processingHistory: ["ICE", "FIRE", "WALINET", "Deep-CRT-MRSI-2026-09-14 main 1a2b3c4"],
+      processingHistory: ["ICE", "FIRE", name, "Deep-CRT-MRSI-2026-09-14 main 1a2b3c4"],
     });
-    expect(r.steps.map((s) => s.method)).toEqual(["ICE", "FIRE", "WALINET"]);
-    expect(r.flags.waterLipidRemoval).toBe("WALINET");
+    expect(r.steps.map((s) => s.method)).toEqual(["ICE", "FIRE", "WALRUS"]);
+    expect(r.flags.waterLipidRemoval).toBe("WALRUS");
     expect(r.flags.pipelineVersion).toBe("Deep-CRT-MRSI 2026-09-14 main 1a2b3c4");
   });
 
@@ -235,11 +277,19 @@ describe("fromDicom", () => {
     expect(r.steps).toEqual([]);
     expect(r.flags).toEqual({
       b0Corrected: true,
-      waterLipidRemoval: "WALINET model 7T_Final",
+      waterLipidRemoval: "WALRUS model 7T_Final",
       fitter: "SpatialRegu",
       basis: "7T at 297.22 MHz",
       pipelineVersion: "Deep-CRT-MRSI dev",
     });
+  });
+
+  it("reads a per-step record that names WALRUS by its former name", () => {
+    const old = HISTORY_SPREG.map((t) => t.replace(/^WALRUS:/, "WALINET:"));
+    expect(old[3]).toBe("WALINET:7T_Final@a1b2c3d4,297.2MHz");
+    expect(fromDicom({ processingHistory: old }).flags).toEqual(
+      fromDicom({ processingHistory: HISTORY_SPREG }).flags,
+    );
   });
 
   it("reads absent steps as no, not as unknown", () => {
@@ -248,7 +298,7 @@ describe("fromDicom", () => {
         "ICE",
         "FIRE",
         "B0:none,not-applied-no-reference",
-        "WALINET:off,protocol",
+        "WALRUS:off,protocol",
         "L2:off",
         "fit:off,protocol",
         V,
@@ -263,7 +313,7 @@ describe("fromDicom", () => {
         "ICE",
         "FIRE",
         "B0:unknown,not-recorded",
-        "WALINET:off,branch",
+        "WALRUS:off,branch",
         "L2:0.1",
         "fit:unknown,not-recorded",
         V,
@@ -278,18 +328,18 @@ describe("fromDicom", () => {
 describe("groupSeriesHistories", () => {
   it("groups the series on display by identical records, in order", () => {
     const groups = groupSeriesHistories([
-      { role: "map", name: "NAA_walinet_spreg", history: HISTORY_SPREG },
-      { role: "fit", name: "Fits_walinet_spreg", history: HISTORY_SPREG },
-      { role: "spectrum", name: "Spectra_walinet", history: HISTORY_SPECTRA },
-      { role: "baseline", name: "Baselines_walinet_spreg", history: HISTORY_SPREG },
-      { role: "compare", name: "Fits_walinet_phive", history: HISTORY_PHIVE },
+      { role: "map", name: "NAA_walrus_spreg", history: HISTORY_SPREG },
+      { role: "fit", name: "Fits_walrus_spreg", history: HISTORY_SPREG },
+      { role: "spectrum", name: "Spectra_walrus", history: HISTORY_SPECTRA },
+      { role: "baseline", name: "Baselines_walrus_spreg", history: HISTORY_SPREG },
+      { role: "compare", name: "Fits_walrus_phive", history: HISTORY_PHIVE },
     ]);
     expect(groups.map((g) => g.members.map((m) => m.name))).toEqual([
-      ["NAA_walinet_spreg", "Fits_walinet_spreg", "Baselines_walinet_spreg"],
-      ["Spectra_walinet"],
-      ["Fits_walinet_phive"],
+      ["NAA_walrus_spreg", "Fits_walrus_spreg", "Baselines_walrus_spreg"],
+      ["Spectra_walrus"],
+      ["Fits_walrus_phive"],
     ]);
-    expect(groups[0].members[1]).toEqual({ role: "fit", name: "Fits_walinet_spreg" });
+    expect(groups[0].members[1]).toEqual({ role: "fit", name: "Fits_walrus_spreg" });
     expect(groups[1].history.steps.at(-1)).toMatchObject({
       key: "fit",
       state: "off",
@@ -309,18 +359,19 @@ describe("groupSeriesHistories", () => {
 });
 
 describe("fromNames", () => {
-  it("reads the suppression and fitter tokens", () => {
-    expect(fromNames(["Spectra", "Spectra_walinet", "NAA_crlb_walinet"]).flags).toEqual({
-      waterLipidRemoval: "WALINET",
+  // Current builds write _walrus; builds before the rename wrote _walinet.
+  it.each(["walrus", "walinet"])("reads the suppression and fitter tokens (_%s)", (w) => {
+    expect(fromNames(["Spectra", `Spectra_${w}`, `NAA_crlb_${w}`]).flags).toEqual({
+      waterLipidRemoval: "WALRUS",
     });
     expect(fromNames(["Spectra_L2", "NAA_L2"]).flags.waterLipidRemoval).toBe("L2");
-    expect(fromNames(["NAA_sd_walinet_spreg"]).flags.fitter).toBe("gpufit");
-    expect(fromNames(["NAA/tCr_walinet_phive"]).flags.fitter).toBe("dlfit");
+    expect(fromNames([`NAA_sd_${w}_spreg`]).flags.fitter).toBe("gpufit");
+    expect(fromNames([`NAA/tCr_${w}_phive`]).flags.fitter).toBe("dlfit");
   });
 
   it("takes an SD map for gpufit, which alone writes one", () => {
-    expect(fromNames(["NAA_walinet", "NAA_sd_walinet"]).flags.fitter).toBe("gpufit");
-    expect(fromNames(["NAA_walinet", "NAA_crlb_walinet"]).flags.fitter).toBeUndefined();
+    expect(fromNames(["NAA_walrus", "NAA_sd_walrus"]).flags.fitter).toBe("gpufit");
+    expect(fromNames(["NAA_walrus", "NAA_crlb_walrus"]).flags.fitter).toBeUndefined();
   });
 
   it("reports no suppression when no name carries a suffix", () => {
@@ -332,7 +383,7 @@ describe("fromNames", () => {
 describe("buildProvenance", () => {
   it("merges with nifti-mrs > meta.json > dicom > name", () => {
     const rec = buildProvenance({
-      niftiMrs: { processingApplied: [{ Method: "Water and lipid removal", Details: "WALINET model X" }] },
+      niftiMrs: { processingApplied: [{ Method: "Water and lipid removal", Details: "WALRUS model X" }] },
       metaJson: META_JSON,
       dicom: DICOM_MAP,
       names: ["Spectra_L2"],
@@ -340,26 +391,39 @@ describe("buildProvenance", () => {
     expect(rec.source).toBe("nifti-mrs");
     // The header's own step list wins over the (longer) meta.json list.
     expect(rec.steps.map((s) => s.method)).toEqual(["Water and lipid removal"]);
-    expect(rec.flags.waterLipidRemoval).toBe("WALINET model X");
+    expect(rec.flags.waterLipidRemoval).toBe("WALRUS model X");
     // Gaps the header left are filled from meta.json, not from the DICOM.
     expect(rec.flags.pipelineVersion).toBe("deepMRSI 0.1");
     expect(rec.flags.b0Corrected).toBe(true);
     expect(rec.notRecorded).toEqual(["git state"]);
   });
 
-  it("does not give the unsuppressed series the run's WALINET setting", () => {
-    // meta.json describes the run, which also produced the WALINET series.
+  it("does not give the unsuppressed series the run's WALRUS setting", () => {
+    // meta.json describes the run, which also produced the WALRUS series.
     const run = { ...META_JSON, settings: { ...META_JSON.settings, walinet: true } };
     const raw = buildProvenance({ metaJson: run, names: ["Spectra"], variant: "raw" });
     expect(raw.flags.waterLipidRemoval).toBe("none");
-    const shown = buildProvenance({ metaJson: run, names: ["Spectra_walinet"], variant: "walinet" });
-    expect(shown.flags.waterLipidRemoval).toBe("WALINET model 7T_Final");
+    for (const name of ["Spectra_walrus", "Spectra_walinet"]) {
+      const shown = buildProvenance({ metaJson: run, names: [name], variant: "walrus" });
+      expect(shown.flags.waterLipidRemoval).toBe("WALRUS model 7T_Final");
+    }
+  });
+
+  it("keeps a pre-rename NIfTI-MRS WALINET step for the WALRUS series", () => {
+    const shown = buildProvenance({
+      metaJson: {
+        ProcessingApplied: [{ Method: "Water and lipid removal", Details: "WALINET model 7T_Final" }],
+      },
+      names: ["Spectra_walinet"],
+      variant: "walrus",
+    });
+    expect(shown.flags.waterLipidRemoval).toBe("WALRUS model 7T_Final");
   });
 
   it("lists what a DICOM study cannot say", () => {
     const rec = buildProvenance({ dicom: DICOM_MAP, names: ["Spectra_walinet", "NAA_walinet"] });
     expect(rec.source).toBe("dicom");
-    expect(rec.flags).toEqual({ waterLipidRemoval: "WALINET", pipelineVersion: "Deep-CRT-MRSI 1.4" });
+    expect(rec.flags).toEqual({ waterLipidRemoval: "WALRUS", pipelineVersion: "Deep-CRT-MRSI 1.4" });
     expect(rec.notRecorded).toEqual([
       "B0 correction",
       "fitter",
@@ -387,10 +451,10 @@ describe("buildProvenance", () => {
   it("keeps per-series records and does not call their steps unrecorded", () => {
     const rec = buildProvenance({
       dicom: { processingHistory: HISTORY_SPREG, pipelineImageComments: "x | Deep-CRT-MRSI-dev" },
-      names: ["Spectra_walinet", "NAA_walinet_spreg"],
+      names: ["Spectra_walrus", "NAA_walrus_spreg"],
       series: [
-        { role: "map", name: "NAA_walinet_spreg", history: HISTORY_SPREG },
-        { role: "spectrum", name: "Spectra_walinet", history: HISTORY_SPECTRA },
+        { role: "map", name: "NAA_walrus_spreg", history: HISTORY_SPREG },
+        { role: "spectrum", name: "Spectra_walrus", history: HISTORY_SPECTRA },
       ],
     });
     expect(rec.source).toBe("dicom");
@@ -402,9 +466,9 @@ describe("buildProvenance", () => {
 
   it("shows the DICOM record as one series when no series list is given", () => {
     const rec = buildProvenance({
-      dicom: { processingHistory: HISTORY_PHIVE, sequenceDescriptionAdditional: "NAA_walinet_phive" },
+      dicom: { processingHistory: HISTORY_PHIVE, sequenceDescriptionAdditional: "NAA_walrus_phive" },
     });
-    expect(rec.series.map((s) => s.members)).toEqual([[{ role: "series", name: "NAA_walinet_phive" }]]);
+    expect(rec.series.map((s) => s.members)).toEqual([[{ role: "series", name: "NAA_walrus_phive" }]]);
   });
 
   it("reads an older DICOM study as before, with no per-series records", () => {
@@ -414,7 +478,7 @@ describe("buildProvenance", () => {
       series: [{ role: "spectrum", name: "Spectra_walinet", history: ["ICE", "FIRE", "WALINET"] }],
     });
     expect(rec.series).toEqual([]);
-    expect(rec.steps.map((s) => s.method)).toEqual(["ICE", "FIRE", "WALINET"]);
+    expect(rec.steps.map((s) => s.method)).toEqual(["ICE", "FIRE", "WALRUS"]);
     expect(rec.notRecorded).toContain("fitter");
   });
 });

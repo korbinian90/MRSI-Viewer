@@ -8,7 +8,7 @@ export type Trace = Float32Array | null | undefined;
 export interface SvgInput {
   ppm: Float32Array;
   spectrum?: Trace;
-  /** Second, independently scaled spectrum (e.g. raw vs walinet comparison). */
+  /** Second, independently scaled spectrum (e.g. raw vs walrus comparison). */
   compare?: Trace;
   /** Legend label for the compare trace, e.g. "raw". */
   compareLabel?: string;

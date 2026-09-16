@@ -61,6 +61,8 @@
     FITTER_INTERNAL,
     pickPreferredVariant,
     seriesKey,
+    stripVariant,
+    variantIn,
     variantOf,
     VARIANT_LABELS,
     type Fitter,
@@ -180,14 +182,14 @@
   let gridWarning = $state<string | null>(null);
   let loading = $state(false);
 
-  // Loaded spectra cubes, keyed by canonical array name (Spectra_walinet, …).
+  // Loaded spectra cubes, keyed by canonical array name (Spectra_walrus, …).
   let spectraCubes = $state<Map<string, SpectraCube>>(new Map());
   // Native voxel->RAS geometry of the PatrefImage companion, which shares the
   // spectra cubes' acquisition grid. Crosshair picks are mapped through this
   // (world mm -> patref voxel == spectra voxel) instead of the spectroscopy
   // DICOM's own header. Null when no companion grid is available.
   let gridGeom = $state<GridGeometry | null>(null);
-  let activeVariant = $state<Variant>("walinet");
+  let activeVariant = $state<Variant>("walrus");
   /** Which fitter's Fits / Baselines / windowed series to show, when the
    *  study holds both. Irrelevant, and ignored, when it holds one. */
   let activeFitter = $state<Fitter>("phive");
@@ -228,7 +230,7 @@
    *  1 when the displayed spectrum IS the windowed series (same grid already)
    *  or no windowed series exists to calibrate against.
    *  Why: a fitter may emit its window on its own numeric scale — the gpufit
-   *  export ships fits ~4.2× larger than the full Spectra_walinet, so the
+   *  export ships fits ~4.2× larger than the full Spectra_walrus, so the
    *  uncalibrated overlay towers over the spectrum and the residual is junk. */
   let fitGroupScale = $state(1);
   /** The mirror of fitGroupScale for the COMPARE overlay: puts the full-range
@@ -242,7 +244,7 @@
    *  visible ppm window without re-reading the cube. */
   let compareRe = $state<Float32Array | null>(null);
   let compareIm = $state<Float32Array | null>(null);
-  /** Legend label for the compare trace ("raw", "walinet", ...). */
+  /** Legend label for the compare trace ("raw", "walrus", ...). */
   let compareSeriesLabel = $state("compare");
   /** COMPARE toggle: overlay the other full-range spectrum. */
   let compareOn = $state(false);
@@ -250,7 +252,7 @@
    *  gain-matched to the primary within the visible window (individual
    *  scaling). On: no display gain — every trace keeps its true relative
    *  amplitude on one common autoscaled axis, so the real suppression factor
-   *  (e.g. how much water WALINET removed) is visible. The grid calibrations
+   *  (e.g. how much water WALRUS removed) is visible. The grid calibrations
    *  (fitGroupScale / compareGridScale) still apply: they restore the true
    *  common scale across grids rather than choosing a display gain. */
   let autoScaleOn = $state(false);
@@ -1080,8 +1082,8 @@
    *  windowed axis and shows across the fit window. */
   const comparePair = $derived.by((): { cube: SpectraCube; label: string } | null => {
     if (activeVariant === "raw") {
-      for (const v of ["walinet", "L2"] as const) {
-        const c = spectraCubes.get(`Spectra_${v}`);
+      for (const v of ["walrus", "L2"] as const) {
+        const c = spectraCubes.get(seriesKey(spectraCubes, "Spectra", v, null));
         if (c) return { cube: c, label: v };
       }
       return null;
@@ -1538,19 +1540,7 @@
     const all = [...studyGroup.maps.keys()];
     const v = activeVariant;
     // A measured map (B0map_Hz) is the same whichever suppression is shown.
-    const matchesVariant = (s: string) =>
-      s.includes("B0map") ||
-      (v === "walinet"
-        ? s.includes("_walinet")
-        : v === "L2"
-          ? s.includes("_L2")
-          : !s.includes("_walinet") && !s.includes("_L2"));
-    const stripVariant = (s: string) =>
-      v === "walinet"
-        ? s.replace(/_walinet/g, "")
-        : v === "L2"
-          ? s.replace(/_L2/g, "")
-          : s;
+    const matchesVariant = (s: string) => s.includes("B0map") || variantIn(s) === v;
     const filtered = all.filter(matchesVariant);
     // Strip variant suffix first so the sequence-run search ignores it.
     const cleaned = filtered.map((n) =>
@@ -1577,7 +1567,7 @@
 
   /** Last short label the user actively chose. Lets us preserve the picker
    *  selection across suppression-variant switches when the same metabolite
-   *  exists in both — e.g. "NAA" stays "NAA" when going WALINET → L2. */
+   *  exists in both — e.g. "NAA" stays "NAA" when going WALRUS → L2. */
   let lastChosenLabel: string | null = null;
 
   $effect(() => {

@@ -13,6 +13,7 @@
 
 import dicomParser, { type DataSet } from "dicom-parser";
 import { extractSdiXml } from "./dicomHead";
+import { VARIANT_SUFFIX_PATTERN } from "./variants";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
 export interface SpectralGrid {
@@ -26,7 +27,7 @@ export interface SpectralGrid {
 }
 
 export interface SpectraCube {
-  /** Series name without per-instance number, e.g. "Spectra_walinet". */
+  /** Series name without per-instance number, e.g. "Spectra_walrus". */
   name: string;
   /** Public shape `[X, Y, Z, T]`. On-disk stride is `[Z, Y, X, T]`. */
   shape: [number, number, number, number];
@@ -791,10 +792,14 @@ export function resampleOntoPpm(
 
 // --- Helpers --------------------------------------------------------------
 
+const SERIES_SUFFIX = new RegExp(
+  `(Spectra(?:_window)?|Fits|Baselines)(?:${VARIANT_SUFFIX_PATTERN})?(?:_phive|_spreg)?$`,
+);
+
 function deriveName(ds: DataSet, fname: string): string {
   const sd = ds.string("x0008103e");
   if (sd && sd.length > 0) {
-    const m = sd.match(/(Spectra(?:_window)?|Fits|Baselines)(?:_walinet|_L2)?(?:_phive|_spreg)?$/);
+    const m = sd.match(SERIES_SUFFIX);
     if (m) return m[0];
     return sd;
   }

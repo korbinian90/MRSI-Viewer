@@ -44,8 +44,9 @@ describe("stepDisplay", () => {
 
   it("does not repeat an outward name the details already carry", () => {
     expect(
-      stepDisplay({ method: "Water and lipid removal", details: "WALINET model 7T_Final" }).details,
-    ).toBe("WALINET model 7T_Final");
+      stepDisplay({ method: "Water and lipid removal", details: "WALRUS model 7T_Final" }).details,
+    ).toBe("WALRUS model 7T_Final");
+    expect(stepDisplay({ method: "Water and lipid removal" }).details).toBe("WALRUS");
   });
 
   it("maps tokens inside the details of other methods", () => {

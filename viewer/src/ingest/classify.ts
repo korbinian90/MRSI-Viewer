@@ -10,11 +10,12 @@
 
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
 import { parseIsmrmrdMeta } from "./provenance";
+import { VARIANT_SUFFIX_PATTERN } from "./variants";
 
 export type FileCategory =
   | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
   | "map-dicom"          // EnhancedMRImage of a metabolite map / CRLB / ratio
-  | "spectroscopy-dicom" // MRSpectroscopy SOP (Spectra/Fits/Baselines [+window/walinet/L2])
+  | "spectroscopy-dicom" // MRSpectroscopy SOP (Spectra/Fits/Baselines [+window/walrus/L2])
   | "anatomical-nifti"   // *.nii(.gz) matching anatomical naming
   | "map-nifti"          // *.nii(.gz) matching map naming
   | "spectra-nifti"      // *.nii(.gz) matching spectra naming
@@ -29,8 +30,8 @@ export type FileCategory =
 export interface ClassifiedFile {
   file: File;
   category: FileCategory;
-  /** Logical array name without the per-instance number, e.g. "NAA_walinet",
-   *  "Spectra_walinet", "PrescanImage_hom". For NIfTI this is the stem; for
+  /** Logical array name without the per-instance number, e.g. "NAA_walrus",
+   *  "Spectra_walrus", "PrescanImage_hom". For NIfTI this is the stem; for
    *  DICOM it is derived from the filename. */
   arrayName?: string;
   /** Only populated for DICOMs when we needed to read the header. */
@@ -54,14 +55,16 @@ const SOP_SIEMENS_CSA_NON_IMAGE = "1.3.12.2.1107.5.9.1";
 // where <protocol> AND <ArrayName> may both contain underscores.
 //
 // For MRSpectroscopy files the array name comes from a known suffix vocabulary
-// (Spectra[_window] / Fits / Baselines, then [_walinet|_L2], then [_phive|_spreg]),
+// (Spectra[_window] / Fits / Baselines, then [_walrus|_walinet|_L2], then [_phive|_spreg]),
 // so we anchor at the right. For EnhancedMRImage we cannot disambiguate
 // without the SeriesDescription tag, so we keep the full middle as the array
 // name — display layer can collapse the common protocol prefix.
 const ENHANCED_PREFIX = /^EnhancedMRImage_/;
 const SPECTRO_PREFIX = /^MRSpectroscopy_/;
 const TRAILING_NUMBER = /_\d{1,6}\.dcm$/i;
-const SPECTRO_SUFFIX = /(?:^|_)((?:Spectra(?:_window)?|Fits|Baselines)(?:_walinet|_L2)?(?:_phive|_spreg)?)$/;
+const SPECTRO_SUFFIX = new RegExp(
+  `(?:^|_)((?:Spectra(?:_window)?|Fits|Baselines)(?:${VARIANT_SUFFIX_PATTERN})?(?:_phive|_spreg)?)$`,
+);
 
 const ANATOMICAL_NAME_TOKENS = [
   "PrescanImage",
@@ -259,8 +262,8 @@ function classifyDicomByName(file: File): ClassifiedFile | null {
     const stem = file.name
       .replace(SPECTRO_PREFIX, "")
       .replace(TRAILING_NUMBER, "");
-    // Pin to the known suffix vocabulary so callers get "Spectra_walinet",
-    // not "csi_fid_SampleCrt_v1_Dev_Spectra_walinet".
+    // Pin to the known suffix vocabulary so callers get "Spectra_walrus",
+    // not "csi_fid_SampleCrt_v1_Dev_Spectra_walrus".
     const m = stem.match(SPECTRO_SUFFIX);
     const arrayName = m ? m[1] : stem;
     return { file, category: "spectroscopy-dicom", arrayName };
@@ -304,7 +307,7 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
   };
 
   if (sopClassUid === SOP_MR_SPECTROSCOPY || sopClassUid === SOP_SIEMENS_CSA_NON_IMAGE) {
-    // Normalize to the short vocabulary ("Spectra_walinet", "Fits_walinet", etc.)
+    // Normalize to the short vocabulary ("Spectra_walrus", "Fits_walrus", etc.)
     // so spectraCubes keys match what updateSpectrumPanel looks up.
     const specMatch = desc.match(SPECTRO_SUFFIX);
     const shortName = specMatch ? specMatch[1] : desc;

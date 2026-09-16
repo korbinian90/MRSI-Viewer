@@ -27,13 +27,15 @@ describe("resolveColormap", () => {
 });
 
 describe("inferVariant", () => {
-  it("reads the quantity marker ahead of the suppression and fitter tokens", () => {
-    expect(inferVariant("NAA_crlb_walinet")).toBe("crlb");
-    expect(inferVariant("NAA_crlb_walinet_phive")).toBe("crlb");
-    expect(inferVariant("NAA_sd_walinet_spreg")).toBe("sd");
+  // Current builds write _walrus; builds before the rename wrote _walinet.
+  it.each(["walrus", "walinet"])("reads the quantity marker ahead of the _%s and fitter tokens", (w) => {
+    expect(inferVariant(`NAA_crlb_${w}`)).toBe("crlb");
+    expect(inferVariant(`NAA_crlb_${w}_phive`)).toBe("crlb");
+    expect(inferVariant(`NAA_sd_${w}_spreg`)).toBe("sd");
     expect(inferVariant("tNAA_sd")).toBe("sd");
-    expect(inferVariant("NAA/tCr_walinet_phive")).toBe("tCr");
-    expect(inferVariant("NAA_walinet_spreg")).toBe("walinet");
+    expect(inferVariant(`NAA/tCr_${w}_phive`)).toBe("tCr");
+    expect(inferVariant(`NAA_${w}_spreg`)).toBe("walrus");
+    expect(inferVariant("NAA_L2")).toBe("L2");
     expect(inferVariant("GSH")).toBe("raw");
   });
 });

@@ -6,15 +6,17 @@
 //   meta.json  the study record the offline CLI writes next to the cubes
 //   dicom      what a FIRE-produced DICOM carries: ImageComments (pipeline
 //              version), ImageProcessingHistory (one token per step, or
-//              ICE / FIRE / WALINET / L2 in older builds)
+//              ICE / FIRE / WALRUS / L2 in older builds)
 //   name       the series-name grammar alone
 //
 // What no source recorded is listed in `notRecorded`, so the UI can say so
 // instead of guessing. Each DICOM series records its own steps, so those are
-// also kept per series, grouped where series share one record.
+// also kept per series, grouped where series share one record. Records that
+// name WALRUS by its former name WALINET read as WALRUS.
 
 import {
   basisWords,
+  currentStepNames,
   parseProcessingHistory,
   type HistoryStep,
   type ParsedHistory,
@@ -100,7 +102,7 @@ export interface ProvenanceInputs {
   niftiMrs?: NiftiMrsProvenance | null;
   metaJson?: unknown;
   dicom?: DicomProvenanceFields | null;
-  /** Series and map names of the study, e.g. "Spectra_walinet", "NAA_crlb". */
+  /** Series and map names of the study, e.g. "Spectra_walrus", "NAA_crlb". */
   names?: string[];
   /** The suppression variant on display. meta.json describes the run, so its
    *  suppression setting is dropped when it names a different variant. */
@@ -130,6 +132,11 @@ type Json = Record<string, unknown>;
 const str = (v: unknown): string | undefined =>
   typeof v === "string" && v.length > 0 ? v : undefined;
 const obj = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
+/** The first of `keys` that holds a boolean in `o`. */
+const bool = (o: Json, ...keys: string[]): boolean | undefined => {
+  for (const k of keys) if (typeof o[k] === "boolean") return o[k] as boolean;
+  return undefined;
+};
 
 function stepsFromNiftiMrs(list: unknown): ProcessingStep[] {
   if (!Array.isArray(list)) return [];
@@ -138,11 +145,12 @@ function stepsFromNiftiMrs(list: unknown): ProcessingStep[] {
     const s = obj(raw);
     const method = str(s.Method);
     if (!method) continue;
+    const details = str(s.Details);
     out.push({
       method,
       program: str(s.Program),
       version: str(s.Version),
-      details: str(s.Details),
+      details: details && currentStepNames(details),
       time: str(s.Time),
     });
   }
@@ -194,15 +202,16 @@ export function fromMetaJson(meta: unknown): SourceRecord {
   if (typeof settings.b0_corrected === "boolean") flags.b0Corrected = settings.b0_corrected;
   else if (typeof settings.b0_correction === "boolean") flags.b0Corrected = settings.b0_correction;
 
-  const walinet =
-    typeof settings.walinet === "boolean" ? settings.walinet : m.walinet_applied;
+  // Studies from before the rename carry the walinet spellings of these keys.
+  const walrus =
+    bool(settings, "walrus", "walinet") ?? bool(m, "walrus_applied", "walinet_applied");
   const beta = Number(settings.lipidSuppression_beta ?? m.lipidSuppression_beta ?? 0);
-  if (walinet === true) {
-    const model = str(settings.walinet_model);
-    flags.waterLipidRemoval = model ? `WALINET model ${model}` : "WALINET";
+  if (walrus === true) {
+    const model = str(settings.walrus_model) ?? str(settings.walinet_model);
+    flags.waterLipidRemoval = model ? `WALRUS model ${model}` : "WALRUS";
   } else if (beta > 0) {
     flags.waterLipidRemoval = `L2, beta=${beta}`;
-  } else if (walinet === false) {
+  } else if (walrus === false) {
     flags.waterLipidRemoval = "none";
   }
 
@@ -248,7 +257,7 @@ export function versionFromImageComments(comments: string | undefined): string |
 const HISTORY_DETAILS: Record<string, string> = {
   ICE: "scanner reconstruction",
   FIRE: "MRSI pipeline add-in",
-  WALINET: "water and lipid removal",
+  WALRUS: "water and lipid removal",
   L2: "lipid suppression",
 };
 
@@ -260,14 +269,14 @@ function flagsFromHistory(h: ParsedHistory): ProvenanceFlags {
   if (b0?.state === "applied") flags.b0Corrected = true;
   else if (b0?.state === "off") flags.b0Corrected = false;
 
-  const walinet = step("WALINET");
+  const walrus = step("WALRUS");
   const l2 = step("L2");
-  if (walinet?.state === "applied") {
-    const model = walinet.walinet?.model;
-    flags.waterLipidRemoval = model ? `WALINET model ${model}` : "WALINET";
+  if (walrus?.state === "applied") {
+    const model = walrus.walrus?.model;
+    flags.waterLipidRemoval = model ? `WALRUS model ${model}` : "WALRUS";
   } else if (l2?.state === "applied") {
     flags.waterLipidRemoval = l2.l2Beta === undefined ? "L2" : `L2, beta=${l2.l2Beta}`;
-  } else if (walinet?.state === "off" && l2?.state === "off") {
+  } else if (walrus?.state === "off" && l2?.state === "off") {
     flags.waterLipidRemoval = "none";
   }
 
@@ -297,11 +306,11 @@ export function fromDicom(d: DicomProvenanceFields | null | undefined): SourceRe
     return { steps: [], flags };
   }
   const flags: ProvenanceFlags = {};
-  const history = d.processingHistory ?? [];
+  const history = (d.processingHistory ?? []).map((t) => t && currentStepNames(t));
   const steps: ProcessingStep[] = history
     .filter((t) => t && t.toLowerCase() !== "none" && !versionFromImageComments(t))
     .map((t) => ({ method: t, details: HISTORY_DETAILS[t.toUpperCase()] }));
-  if (history.some((t) => t.toUpperCase() === "WALINET")) flags.waterLipidRemoval = "WALINET";
+  if (history.some((t) => t.toUpperCase() === "WALRUS")) flags.waterLipidRemoval = "WALRUS";
   else if (history.some((t) => t.toUpperCase() === "L2")) flags.waterLipidRemoval = "L2";
   else if (history.length > 0) flags.waterLipidRemoval = "none";
   flags.pipelineVersion =
@@ -312,13 +321,13 @@ export function fromDicom(d: DicomProvenanceFields | null | undefined): SourceRe
   return { steps, flags };
 }
 
-/** What the series-name grammar `<met>[/tCr|_crlb|_sd][_walinet|_L2][_phive|_spreg]`
+/** What the series-name grammar `<met>[/tCr|_crlb|_sd][_walrus|_L2][_phive|_spreg]`
  *  says on its own. Absence of a suppression suffix means none was applied. */
 export function fromNames(names: string[] | undefined): SourceRecord {
   const flags: ProvenanceFlags = {};
   if (!names || names.length === 0) return { steps: [], flags };
   const has = (re: RegExp) => names.some((n) => re.test(n));
-  if (has(/_walinet(?:_|$)/)) flags.waterLipidRemoval = "WALINET";
+  if (has(/_(?:walrus|walinet)(?:_|$)/)) flags.waterLipidRemoval = "WALRUS";
   else if (has(/_L2(?:_|$)/)) flags.waterLipidRemoval = "L2";
   else flags.waterLipidRemoval = "none";
   if (has(/_phive(?:_|$)/)) flags.fitter = "dlfit";
@@ -400,7 +409,7 @@ export function buildProvenance(inputs: ProvenanceInputs): ProvenanceRecord {
 
 function suppressionIs(value: string | undefined, variant: Variant): boolean {
   if (value === undefined) return true;
-  if (variant === "walinet") return value.startsWith("WALINET");
+  if (variant === "walrus") return value.startsWith("WALRUS");
   if (variant === "L2") return value.startsWith("L2");
   return value === "none";
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   basisWords,
+  currentStepNames,
   describeStep,
   parseProcessingHistory,
   type HistoryStep,
@@ -12,7 +13,7 @@ import {
 
 const V = "version:Deep-CRT-MRSI-dev";
 const B0 = "B0:iMUSICAL,applied,-3.0Hz";
-const W7 = "WALINET:7T_Final@a1b2c3d4,297.2MHz";
+const W7 = "WALRUS:7T_Final@a1b2c3d4,297.2MHz";
 
 const MAP_7T_SPREG = ["ICE", "FIRE", B0, W7, "L2:off", "fit:SpatialRegu,basis=7T@297.22MHz,unc=sd", V];
 const MAP_7T_PHIVE = ["ICE", "FIRE", B0, W7, "L2:off", "fit:PHIVE,basis=alt-7T@297.22MHz,unc=crlb", V];
@@ -20,12 +21,12 @@ const MAP_3T = [
   "ICE",
   "FIRE",
   "B0:iMUSICAL,applied,-8.0Hz",
-  "WALINET:3T_Final@a1b2c3d4,123.2MHz",
+  "WALRUS:3T_Final@a1b2c3d4,123.2MHz",
   "L2:off",
   "fit:SpatialRegu,basis=3T@123.232MHz,unc=sd,PHIVE-no-basis-at-field",
   "version:Deep-CRT-MRSI-2026-09-16 main 5d6e7f8",
 ];
-const SPECTRA_RAW = ["ICE", "FIRE", B0, "WALINET:off,branch", "L2:off", "fit:off,unfitted-series", V];
+const SPECTRA_RAW = ["ICE", "FIRE", B0, "WALRUS:off,branch", "L2:off", "fit:off,unfitted-series", V];
 
 function parse(tokens: string[]): ParsedHistory {
   const h = parseProcessingHistory(tokens);
@@ -47,10 +48,10 @@ describe("parseProcessingHistory, current format", () => {
     expect(h.format).toBe("detailed");
     expect(h.origin).toEqual(["ICE", "FIRE"]);
     expect(h.version).toBe("Deep-CRT-MRSI-dev");
-    expect(h.steps.map((s) => s.key)).toEqual(["B0", "WALINET", "L2", "fit"]);
+    expect(h.steps.map((s) => s.key)).toEqual(["B0", "WALRUS", "L2", "fit"]);
     expect(h.steps.map((s) => s.state)).toEqual(["applied", "applied", "off", "applied"]);
     expect(h.steps[0].b0).toEqual({ source: "iMUSICAL", state: "applied", medianHz: -3 });
-    expect(h.steps[1].walinet).toEqual({ model: "7T_Final", checkpoint: "a1b2c3d4", field: "297.2MHz" });
+    expect(h.steps[1].walrus).toEqual({ model: "7T_Final", checkpoint: "a1b2c3d4", field: "297.2MHz" });
     expect(h.steps[2].reason).toBeUndefined();
     expect(h.steps[3].fit).toEqual({
       fitter: "SpatialRegu",
@@ -71,7 +72,7 @@ describe("parseProcessingHistory, current format", () => {
 
   it("reads a 3T map with the dropped fitter as a note", () => {
     const h = parse(MAP_3T);
-    expect(h.steps[1].walinet).toEqual({ model: "3T_Final", checkpoint: "a1b2c3d4", field: "123.2MHz" });
+    expect(h.steps[1].walrus).toEqual({ model: "3T_Final", checkpoint: "a1b2c3d4", field: "123.2MHz" });
     expect(h.steps[3].fit).toEqual({
       fitter: "SpatialRegu",
       basis: "3T@123.232MHz",
@@ -85,15 +86,15 @@ describe("parseProcessingHistory, current format", () => {
     const h = parse(SPECTRA_RAW);
     expect(h.steps.map((s) => [s.key, s.state, s.reason])).toEqual([
       ["B0", "applied", undefined],
-      ["WALINET", "off", "branch"],
+      ["WALRUS", "off", "branch"],
       ["L2", "off", undefined],
       ["fit", "off", "unfitted-series"],
     ]);
   });
 
   it("keeps the L2 branch order, suppression ahead of B0", () => {
-    const h = parse(["ICE", "FIRE", "L2:0.1", B0, "WALINET:off,branch", "fit:SpatialRegu,basis=7T@297.22MHz,unc=sd", V]);
-    expect(h.steps.map((s) => s.key)).toEqual(["L2", "B0", "WALINET", "fit"]);
+    const h = parse(["ICE", "FIRE", "L2:0.1", B0, "WALRUS:off,branch", "fit:SpatialRegu,basis=7T@297.22MHz,unc=sd", V]);
+    expect(h.steps.map((s) => s.key)).toEqual(["L2", "B0", "WALRUS", "fit"]);
     expect(h.steps[0]).toMatchObject({ state: "applied", l2Beta: 0.1 });
   });
 
@@ -107,10 +108,10 @@ describe("parseProcessingHistory, current format", () => {
   });
 
   it.each([
-    ["WALINET:off,protocol", "WALINET", "protocol"],
-    ["WALINET:off,config", "WALINET", "config"],
-    ["WALINET:off,request", "WALINET", "request"],
-    ["WALINET:off,branch", "WALINET", "branch"],
+    ["WALRUS:off,protocol", "WALRUS", "protocol"],
+    ["WALRUS:off,config", "WALRUS", "config"],
+    ["WALRUS:off,request", "WALRUS", "request"],
+    ["WALRUS:off,branch", "WALRUS", "branch"],
     ["L2:off,branch", "L2", "branch"],
     ["L2:off,already-combined", "L2", "already-combined"],
     ["fit:off,protocol", "fit", "protocol"],
@@ -138,7 +139,7 @@ describe("parseProcessingHistory, current format", () => {
     expect(step(["B0:caller,applied"], "B0").b0?.medianHz).toBeUndefined();
   });
 
-  it.each(["B0", "WALINET", "L2", "fit"])("reads %s:unknown,not-recorded as unknown", (key) => {
+  it.each(["B0", "WALRUS", "L2", "fit"])("reads %s:unknown,not-recorded as unknown", (key) => {
     expect(step([`${key}:unknown,not-recorded`], key)).toMatchObject({ state: "unknown", reason: "not-recorded" });
   });
 
@@ -149,7 +150,7 @@ describe("parseProcessingHistory, current format", () => {
       uncertainty: ["sd", "crlb"],
       notes: [],
     });
-    expect(step(["WALINET:7T_Final@unknown,unknown"], "WALINET").walinet).toEqual({
+    expect(step(["WALRUS:7T_Final@unknown,unknown"], "WALRUS").walrus).toEqual({
       model: "7T_Final",
       checkpoint: "unknown",
       field: "unknown",
@@ -170,13 +171,41 @@ describe("parseProcessingHistory, current format", () => {
   });
 });
 
+describe("parseProcessingHistory, WALRUS under its former name WALINET", () => {
+  const renamed = (tokens: string[]) => tokens.map((t) => t.replace(/^WALRUS:/, "WALINET:"));
+
+  it("reads a WALINET step as WALRUS and keeps the token as written", () => {
+    const h = parse(renamed(MAP_7T_SPREG));
+    expect(h.steps[1]).toEqual({
+      key: "WALRUS",
+      token: "WALINET:7T_Final@a1b2c3d4,297.2MHz",
+      state: "applied",
+      walrus: { model: "7T_Final", checkpoint: "a1b2c3d4", field: "297.2MHz" },
+    });
+    expect(h.steps.map((s) => s.key)).toEqual(parse(MAP_7T_SPREG).steps.map((s) => s.key));
+  });
+
+  it.each(["off,protocol", "off,branch", "unknown,not-recorded", "7T_Final@unknown,unknown"])(
+    "describes WALINET:%s as the same WALRUS token",
+    (value) => {
+      expect(words(`WALINET:${value}`)).toEqual(words(`WALRUS:${value}`));
+    },
+  );
+
+  it("describes the model under the current name", () => {
+    expect(words("WALINET:7T_Final@a1b2c3d4,297.2MHz").text).toBe(
+      "WALRUS model 7T_Final, weights a1b2c3d4, at 297.2 MHz",
+    );
+  });
+});
+
 describe("parseProcessingHistory, older builds", () => {
-  it("reads ICE, FIRE, WALINET and the bare version token", () => {
-    const h = parse(["ICE", "FIRE", "WALINET", "Deep-CRT-MRSI-2026-09-14 main 1a2b3c4"]);
+  it.each(["WALRUS", "WALINET"])("reads ICE, FIRE, %s and the bare version token", (name) => {
+    const h = parse(["ICE", "FIRE", name, "Deep-CRT-MRSI-2026-09-14 main 1a2b3c4"]);
     expect(h.format).toBe("legacy");
     expect(h.origin).toEqual(["ICE", "FIRE"]);
     expect(h.version).toBe("Deep-CRT-MRSI-2026-09-14 main 1a2b3c4");
-    expect(h.steps).toEqual([{ key: "WALINET", token: "WALINET", state: "applied", walinet: {} }]);
+    expect(h.steps).toEqual([{ key: "WALRUS", token: name, state: "applied", walrus: {} }]);
   });
 
   it("reads a spectra series that carries only ICE and FIRE", () => {
@@ -219,22 +248,22 @@ describe("describeStep", () => {
     );
   });
 
-  it("names the WALINET model, weights and field", () => {
+  it("names the WALRUS model, weights and field", () => {
     expect(words(W7)).toEqual({
       label: "Water and lipid removal",
-      text: "WALINET model 7T_Final, weights a1b2c3d4, at 297.2 MHz",
+      text: "WALRUS model 7T_Final, weights a1b2c3d4, at 297.2 MHz",
       absent: false,
     });
-    expect(words("WALINET:7T_Final@unknown,unknown").text).toBe(
-      "WALINET model 7T_Final, weights not identified, field not recorded",
+    expect(words("WALRUS:7T_Final@unknown,unknown").text).toBe(
+      "WALRUS model 7T_Final, weights not identified, field not recorded",
     );
   });
 
-  it("says why WALINET did not run", () => {
-    expect(words("WALINET:off,protocol").text).toBe("not applied, not requested by the scan protocol");
-    expect(words("WALINET:off,config").text).toBe("not applied, not enabled in the pipeline configuration");
-    expect(words("WALINET:off,request").text).toBe("not applied, switched off by request");
-    expect(words("WALINET:off,branch")).toEqual({
+  it("says why WALRUS did not run", () => {
+    expect(words("WALRUS:off,protocol").text).toBe("not applied, not requested by the scan protocol");
+    expect(words("WALRUS:off,config").text).toBe("not applied, not enabled in the pipeline configuration");
+    expect(words("WALRUS:off,request").text).toBe("not applied, switched off by request");
+    expect(words("WALRUS:off,branch")).toEqual({
       label: "Water and lipid removal",
       text: "not applied, this series comes from another branch of the run",
       absent: true,
@@ -294,7 +323,18 @@ describe("describeStep", () => {
 
   it("shows an unknown key and an unknown reason as written", () => {
     expect(words("denoise:pca,rank=5")).toEqual({ label: "denoise", text: "pca,rank=5", absent: false });
-    expect(words("WALINET:off,disk-full").text).toBe("not applied, disk-full");
+    expect(words("WALRUS:off,disk-full").text).toBe("not applied, disk-full");
+  });
+});
+
+describe("currentStepNames", () => {
+  it("replaces the former name as a whole word only", () => {
+    expect(currentStepNames("WALINET model 7T_Final, checkpoint a1b2c3d4")).toBe(
+      "WALRUS model 7T_Final, checkpoint a1b2c3d4",
+    );
+    expect(currentStepNames("WALINET")).toBe("WALRUS");
+    expect(currentStepNames("WALRUS model WALINET_7T")).toBe("WALRUS model WALINET_7T");
+    expect(currentStepNames("water and lipid removal")).toBe("water and lipid removal");
   });
 });
 

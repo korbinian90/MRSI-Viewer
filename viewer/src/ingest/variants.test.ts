@@ -5,74 +5,99 @@ import {
   fitterOf,
   pickPreferredVariant,
   seriesKey,
+  stripVariant,
+  variantIn,
   variantOf,
   VARIANT_LABELS,
 } from "./variants";
 
-describe("variantOf", () => {
-  it("reads the suffix of a series name", () => {
-    expect(variantOf("Spectra_walinet")).toBe("walinet");
-    expect(variantOf("Fits_L2")).toBe("L2");
-    expect(variantOf("Spectra_window")).toBe("raw");
-    expect(variantOf("Spectra")).toBe("raw");
+// Current builds write `_walrus`; builds before the rename wrote `_walinet`.
+describe.each(["walrus", "walinet"])("names with _%s", (w) => {
+  describe("variantOf", () => {
+    it("reads the suffix of a series name", () => {
+      expect(variantOf(`Spectra_${w}`)).toBe("walrus");
+      expect(variantOf("Fits_L2")).toBe("L2");
+      expect(variantOf("Spectra_window")).toBe("raw");
+      expect(variantOf("Spectra")).toBe("raw");
+    });
+
+    it("looks past a fitter token", () => {
+      expect(variantOf(`Fits_${w}_phive`)).toBe("walrus");
+      expect(variantOf(`Spectra_window_${w}_spreg`)).toBe("walrus");
+      expect(variantOf("Baselines_spreg")).toBe("raw");
+    });
   });
 
-  it("looks past a fitter token", () => {
-    expect(variantOf("Fits_walinet_phive")).toBe("walinet");
-    expect(variantOf("Spectra_window_walinet_spreg")).toBe("walinet");
-    expect(variantOf("Baselines_spreg")).toBe("raw");
+  describe("variantIn and stripVariant", () => {
+    it("find and drop the suffix anywhere in a map name", () => {
+      expect(variantIn(`NAA_${w}_crlb`)).toBe("walrus");
+      expect(variantIn(`NAA_crlb_${w}_phive`)).toBe("walrus");
+      expect(variantIn("NAA_crlb_L2")).toBe("L2");
+      expect(variantIn("NAA_crlb")).toBe("raw");
+      expect(stripVariant(`csi_NAA_crlb_${w}_phive`)).toBe("csi_NAA_crlb_phive");
+      expect(stripVariant("NAA_L2")).toBe("NAA");
+    });
+  });
+
+  describe("fitters", () => {
+    // The series of a 7T acquisition fitted by both fitters.
+    const BOTH = [
+      "Spectra",
+      `Spectra_${w}`,
+      `Spectra_window_${w}_phive`,
+      `Fits_${w}_phive`,
+      `Baselines_${w}_phive`,
+      `Spectra_window_${w}_spreg`,
+      `Fits_${w}_spreg`,
+      `Baselines_${w}_spreg`,
+    ];
+
+    it("reads the fitter token, if any", () => {
+      expect(fitterOf(`Fits_${w}_phive`)).toBe("phive");
+      expect(fitterOf(`NAA_sd_${w}_spreg`)).toBe("spreg");
+      expect(fitterOf(`Fits_${w}`)).toBeNull();
+    });
+
+    it("lists the fitters present, PHIVE first", () => {
+      expect(availableFitters(BOTH)).toEqual(["phive", "spreg"]);
+      expect(availableFitters([`Spectra_${w}`, `Fits_${w}`])).toEqual([]);
+    });
+
+    it("resolves a series to the active fitter's copy, else the shared one", () => {
+      const names = new Set(BOTH);
+      expect(seriesKey(names, "Fits", "walrus", "spreg")).toBe(`Fits_${w}_spreg`);
+      expect(seriesKey(names, "Spectra", "walrus", "spreg")).toBe(`Spectra_${w}`);
+      expect(seriesKey(names, "Spectra", "raw", "phive")).toBe("Spectra");
+      expect(seriesKey(new Set([`Fits_${w}`]), "Fits", "walrus", null)).toBe(`Fits_${w}`);
+    });
+  });
+
+  describe("availableVariants", () => {
+    it("lists each present variant once, in canonical order", () => {
+      expect(availableVariants(["Baselines", `Spectra_${w}`, "Spectra", `Fits_${w}`, "Spectra_L2"])).toEqual([
+        "walrus",
+        "L2",
+        "raw",
+      ]);
+    });
+
+    it("is a single entry for a study with one variant", () => {
+      expect(availableVariants([`Spectra_${w}`, `Fits_${w}`])).toEqual(["walrus"]);
+      expect(availableVariants([])).toEqual([]);
+    });
   });
 });
 
-describe("fitters", () => {
-  // The series of a 7T acquisition fitted by both fitters.
-  const BOTH = [
-    "Spectra",
-    "Spectra_walinet",
-    "Spectra_window_walinet_phive",
-    "Fits_walinet_phive",
-    "Baselines_walinet_phive",
-    "Spectra_window_walinet_spreg",
-    "Fits_walinet_spreg",
-    "Baselines_walinet_spreg",
-  ];
-
-  it("reads the fitter token, if any", () => {
-    expect(fitterOf("Fits_walinet_phive")).toBe("phive");
-    expect(fitterOf("NAA_sd_walinet_spreg")).toBe("spreg");
-    expect(fitterOf("Fits_walinet")).toBeNull();
-  });
-
-  it("lists the fitters present, PHIVE first", () => {
-    expect(availableFitters(BOTH)).toEqual(["phive", "spreg"]);
-    expect(availableFitters(["Spectra_walinet", "Fits_walinet"])).toEqual([]);
-  });
-
-  it("resolves a series to the active fitter's copy, else the shared one", () => {
-    const names = new Set(BOTH);
-    expect(seriesKey(names, "Fits", "walinet", "spreg")).toBe("Fits_walinet_spreg");
-    expect(seriesKey(names, "Spectra", "walinet", "spreg")).toBe("Spectra_walinet");
-    expect(seriesKey(names, "Spectra", "raw", "phive")).toBe("Spectra");
-    expect(seriesKey(new Set(["Fits_walinet"]), "Fits", "walinet", null)).toBe("Fits_walinet");
-  });
-});
-
-describe("availableVariants", () => {
-  it("lists each present variant once, in canonical order", () => {
-    expect(
-      availableVariants(["Baselines", "Spectra_walinet", "Spectra", "Fits_walinet", "Spectra_L2"]),
-    ).toEqual(["walinet", "L2", "raw"]);
-  });
-
-  it("is a single entry for a study with one variant", () => {
-    expect(availableVariants(["Spectra_walinet", "Fits_walinet"])).toEqual(["walinet"]);
-    expect(availableVariants([])).toEqual([]);
+describe("seriesKey", () => {
+  it("names a series the study does not hold by the current suffix", () => {
+    expect(seriesKey(new Set(["Spectra"]), "Fits", "walrus", "phive")).toBe("Fits_walrus");
+    expect(seriesKey(new Set(), "Spectra", "L2", null)).toBe("Spectra_L2");
   });
 });
 
 describe("pickPreferredVariant", () => {
-  it("prefers WALINET, then L2, then the unsuppressed series", () => {
-    expect(pickPreferredVariant(["raw", "walinet", "L2"])).toBe("walinet");
+  it("prefers WALRUS, then L2, then the unsuppressed series", () => {
+    expect(pickPreferredVariant(["raw", "walrus", "L2"])).toBe("walrus");
     expect(pickPreferredVariant(["raw", "L2"])).toBe("L2");
     expect(pickPreferredVariant(["raw"])).toBe("raw");
     expect(pickPreferredVariant([])).toBe("raw");
@@ -82,6 +107,6 @@ describe("pickPreferredVariant", () => {
 describe("VARIANT_LABELS", () => {
   it("names the unsuppressed variant by what it is", () => {
     expect(VARIANT_LABELS.raw).toBe("no suppression");
-    expect(VARIANT_LABELS.walinet).toBe("WALINET");
+    expect(VARIANT_LABELS.walrus).toBe("WALRUS");
   });
 });

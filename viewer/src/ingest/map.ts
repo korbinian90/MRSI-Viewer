@@ -5,19 +5,19 @@
 // pass the result to NiiVue.loadVolumes as an overlay layer.
 //
 // Variant detection (uncertainty maps get their undefined marker masked), on the
-// pipeline's grammar <met>[/tCr|_crlb|_sd][_walinet|_L2][_phive|_spreg]:
+// pipeline's grammar <met>[/tCr|_crlb|_sd][_walrus|_L2][_phive|_spreg]:
 //   _crlb   -> uncertainty map (Cramér-Rao lower bound)
 //   _sd     -> uncertainty map (posterior standard deviation)
 //   /tCr    -> ratio to total creatine
-//   _walinet -> WALINET water/lipid suppression
+//   _walrus -> WALRUS water/lipid suppression (_walinet in older builds)
 //   _L2     -> L2 lipid suppression
 //   (no suffix) -> raw amplitude
 
 import { runDcm2niix } from "./dcm2niix_custom";
 import { parseNifti1Header, readNiftiBuffer } from "./dmi";
-import { stripFitter } from "./variants";
+import { stripFitter, variantIn, VARIANT_TOKENS } from "./variants";
 
-export type MapVariant = "raw" | "walinet" | "L2" | "crlb" | "sd" | "tCr";
+export type MapVariant = "raw" | "walrus" | "L2" | "crlb" | "sd" | "tCr";
 
 /** What the pipeline writes into an uncertainty map where the estimate is
  *  undefined, since the DICOM pixel data has no NaN. */
@@ -25,7 +25,7 @@ export const UNCERTAINTY_UNDEFINED = 9999;
 
 export interface MetaboliteMap {
   /** Full array name as stored on disk, e.g.
-   *  "csi_fid_SampleCrt_proto_NAA_walinet_crlb". Used as the
+   *  "csi_fid_SampleCrt_proto_NAA_walrus_crlb". Used as the
    *  identity key (BrainView's reload-detection compares names) and as
    *  the lookup back into the study's map manifest. */
   name: string;
@@ -81,9 +81,7 @@ export function inferVariant(name: string): MapVariant {
   if (/_crlb(?:_|$)/.test(n)) return "crlb";
   if (/_sd(?:_|$)/.test(n)) return "sd";
   if (/\/tCr(?:_|$)/.test(n) || n.endsWith("_tCr") || n.includes("_tCr_")) return "tCr";
-  if (n.includes("_walinet")) return "walinet";
-  if (n.includes("_L2")) return "L2";
-  return "raw";
+  return variantIn(n);
 }
 
 const NIFTI_READERS: Record<number, [bytes: number, read: (dv: DataView, o: number, le: boolean) => number]> = {
@@ -157,7 +155,8 @@ function fallbackLabel(name: string): string {
   const parts = name.split("_");
   // Drop the suppression variant suffix if it's the last token.
   let tail = parts.slice();
-  if (tail.length > 1 && (tail[tail.length - 1] === "walinet" || tail[tail.length - 1] === "L2")) {
+  const suffixes: readonly string[] = Object.values(VARIANT_TOKENS).flat();
+  if (tail.length > 1 && suffixes.includes(tail[tail.length - 1])) {
     tail = tail.slice(0, -1);
   }
   // Take last up-to-3 tokens for the label (metabolite + qualifier).

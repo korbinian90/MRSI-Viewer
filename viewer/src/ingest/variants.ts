@@ -1,23 +1,35 @@
 // Lipid-suppression variants and fitters of a study's spectroscopy series.
 //
-// The standard acquisition runs WALINET, so the WALINET series are the normal
+// The standard acquisition runs WALRUS, so the WALRUS series are the normal
 // case and the unsuppressed ones the comparison, not the other way round.
 //
-// Series names follow `<name>[_walinet|_L2][_phive|_spreg]`. The fitter token
-// only appears when one acquisition was fitted by both fitters, and only on
-// what a fitter produced (Fits, Baselines, Spectra_window, maps); the full
-// Spectra series is shared.
+// Series names follow `<name>[_walrus|_L2][_phive|_spreg]`. WALRUS was named
+// WALINET before, and series of those builds carry `_walinet`; both suffixes
+// are the WALRUS variant. The fitter token only appears when one acquisition
+// was fitted by both fitters, and only on what a fitter produced (Fits,
+// Baselines, Spectra_window, maps); the full Spectra series is shared.
 
-export type Variant = "walinet" | "L2" | "raw";
+export type Variant = "walrus" | "L2" | "raw";
 
 /** Canonical order, which is also the default preference. */
-export const VARIANT_ORDER: readonly Variant[] = ["walinet", "L2", "raw"];
+export const VARIANT_ORDER: readonly Variant[] = ["walrus", "L2", "raw"];
 
 export const VARIANT_LABELS: Record<Variant, string> = {
-  walinet: "WALINET",
+  walrus: "WALRUS",
   L2: "L2",
   raw: "no suppression",
 };
+
+/** The name tokens of each suppressed variant, current name first. */
+export const VARIANT_TOKENS: Record<Exclude<Variant, "raw">, readonly string[]> = {
+  walrus: ["walrus", "walinet"],
+  L2: ["L2"],
+};
+
+const SUPPRESSED = Object.keys(VARIANT_TOKENS) as Exclude<Variant, "raw">[];
+
+/** Regex alternation of every suppression suffix: `_walrus|_walinet|_L2`. */
+export const VARIANT_SUFFIX_PATTERN = SUPPRESSED.flatMap((v) => VARIANT_TOKENS[v].map((t) => `_${t}`)).join("|");
 
 export type Fitter = "phive" | "spreg";
 
@@ -43,12 +55,23 @@ export function stripFitter(name: string): string {
   return name.replace(FITTER_SUFFIX, "");
 }
 
-/** The variant a series name belongs to (Spectra_walinet, Fits_L2_spreg, Spectra). */
+/** The variant a series name belongs to (Spectra_walrus, Fits_L2_spreg, Spectra). */
 export function variantOf(name: string): Variant {
   const n = stripFitter(name);
-  if (n.endsWith("_walinet")) return "walinet";
-  if (n.endsWith("_L2")) return "L2";
-  return "raw";
+  return SUPPRESSED.find((v) => VARIANT_TOKENS[v].some((t) => n.endsWith(`_${t}`))) ?? "raw";
+}
+
+/** The variant whose suffix a map name holds anywhere, not only at the end
+ *  ("NAA_walrus_crlb" as well as "NAA_crlb_walrus"). */
+export function variantIn(name: string): Variant {
+  return SUPPRESSED.find((v) => VARIANT_TOKENS[v].some((t) => name.includes(`_${t}`))) ?? "raw";
+}
+
+const VARIANT_SUFFIX_ALL = new RegExp(VARIANT_SUFFIX_PATTERN, "g");
+
+/** The name without its suppression suffix. */
+export function stripVariant(name: string): string {
+  return name.replace(VARIANT_SUFFIX_ALL, "");
 }
 
 /** Variants present among the loaded series, in canonical order. */
@@ -68,14 +91,16 @@ export function availableFitters(names: Iterable<string>): Fitter[] {
   return FITTER_ORDER.filter((f) => present.has(f));
 }
 
-/** WALINET when present, then L2, then the unsuppressed series. */
+/** WALRUS when present, then L2, then the unsuppressed series. */
 export function pickPreferredVariant(available: Variant[]): Variant {
   return VARIANT_ORDER.find((v) => available.includes(v)) ?? "raw";
 }
 
 /**
  * The name of `base` (Spectra, Fits, ...) for a variant and fitter: the
- * fitter-specific series when the study has one, else the shared one.
+ * fitter-specific series when the study has one, else the shared one. A study
+ * holds its WALRUS series under whichever suffix its build wrote; when it has
+ * neither, the current name is returned.
  */
 export function seriesKey(
   names: { has(name: string): boolean },
@@ -83,7 +108,10 @@ export function seriesKey(
   variant: Variant,
   fitter: Fitter | null,
 ): string {
-  const name = variant === "raw" ? base : `${base}_${variant}`;
-  if (fitter && names.has(`${name}_${fitter}`)) return `${name}_${fitter}`;
-  return name;
+  const candidates = variant === "raw" ? [base] : VARIANT_TOKENS[variant].map((t) => `${base}_${t}`);
+  for (const name of candidates) {
+    if (fitter && names.has(`${name}_${fitter}`)) return `${name}_${fitter}`;
+    if (names.has(name)) return name;
+  }
+  return candidates[0];
 }
