@@ -5,12 +5,20 @@
 //              <Series>.mrs.nii.gz companion (offline NIfTI bundles)
 //   meta.json  the study record the offline CLI writes next to the cubes
 //   dicom      what a FIRE-produced DICOM carries: ImageComments (pipeline
-//              version), ImageProcessingHistory (ICE / FIRE / WALINET / L2)
+//              version), ImageProcessingHistory (one token per step, or
+//              ICE / FIRE / WALINET / L2 in older builds)
 //   name       the series-name grammar alone
 //
 // What no source recorded is listed in `notRecorded`, so the UI can say so
-// instead of guessing.
+// instead of guessing. Each DICOM series records its own steps, so those are
+// also kept per series, grouped where series share one record.
 
+import {
+  basisWords,
+  parseProcessingHistory,
+  type HistoryStep,
+  type ParsedHistory,
+} from "./processingHistory";
 import type { Variant } from "./variants";
 
 export type ProvenanceSource = "nifti-mrs" | "meta.json" | "dicom" | "name";
@@ -40,6 +48,21 @@ export interface ProvenanceRecord {
   flags: ProvenanceFlags;
   /** Human-readable names of the flags no source recorded. */
   notRecorded: string[];
+  /** Per-step records of the series on display, one entry per distinct record. */
+  series: SeriesProvenance[];
+}
+
+/** A series on display and the step record its DICOM carries. */
+export interface SeriesHistoryInput {
+  /** What the series is on screen: map, spectrum, fit, ... */
+  role: string;
+  name: string;
+  history?: string[] | null;
+}
+
+export interface SeriesProvenance {
+  members: { role: string; name: string }[];
+  history: ParsedHistory;
 }
 
 /** One entry of a NIfTI-MRS `ProcessingApplied` list. */
@@ -82,6 +105,8 @@ export interface ProvenanceInputs {
   /** The suppression variant on display. meta.json describes the run, so its
    *  suppression setting is dropped when it names a different variant. */
   variant?: Variant;
+  /** The DICOM series on display, each with its own ImageProcessingHistory. */
+  series?: SeriesHistoryInput[];
 }
 
 const FLAG_LABELS: Record<keyof ProvenanceFlags, string> = {
@@ -212,10 +237,12 @@ export function parseIsmrmrdMeta(xml: string): Map<string, string[]> {
   return out;
 }
 
-/** The pipeline version the ImageComments carry: "... | Deep-CRT-MRSI-<v>". */
+/** The pipeline version the ImageComments carry: "... | Deep-CRT-MRSI-<v>".
+ *  The version runs to the next "|" and may hold spaces ("dev 1a2b3c4"). */
 export function versionFromImageComments(comments: string | undefined): string | undefined {
-  const m = comments?.match(/Deep-CRT-MRSI-([^\s|]+)/);
-  return m ? `Deep-CRT-MRSI ${m[1]}` : undefined;
+  const m = comments?.match(/Deep-CRT-MRSI-([^|]+)/);
+  const v = m?.[1].trim();
+  return v ? `Deep-CRT-MRSI ${v}` : undefined;
 }
 
 const HISTORY_DETAILS: Record<string, string> = {
@@ -225,12 +252,54 @@ const HISTORY_DETAILS: Record<string, string> = {
   L2: "lipid suppression",
 };
 
+/** Flags one detailed step record states. Steps it has no record of stay open. */
+function flagsFromHistory(h: ParsedHistory): ProvenanceFlags {
+  const flags: ProvenanceFlags = {};
+  const step = (key: string): HistoryStep | undefined => h.steps.find((s) => s.key === key);
+  const b0 = step("B0");
+  if (b0?.state === "applied") flags.b0Corrected = true;
+  else if (b0?.state === "off") flags.b0Corrected = false;
+
+  const walinet = step("WALINET");
+  const l2 = step("L2");
+  if (walinet?.state === "applied") {
+    const model = walinet.walinet?.model;
+    flags.waterLipidRemoval = model ? `WALINET model ${model}` : "WALINET";
+  } else if (l2?.state === "applied") {
+    flags.waterLipidRemoval = l2.l2Beta === undefined ? "L2" : `L2, beta=${l2.l2Beta}`;
+  } else if (walinet?.state === "off" && l2?.state === "off") {
+    flags.waterLipidRemoval = "none";
+  }
+
+  const fit = step("fit");
+  if (fit?.state === "applied" && fit.fit) {
+    flags.fitter = fit.fit.fitter;
+    if (fit.fit.basis && fit.fit.basis !== "unknown") {
+      flags.basis = basisWords(fit.fit.basis).replace(/^basis /, "");
+    }
+  } else if (fit?.state === "off") {
+    flags.fitter = "none";
+  }
+  if (h.version) flags.pipelineVersion = versionFromImageComments(h.version) ?? h.version;
+  return flags;
+}
+
 export function fromDicom(d: DicomProvenanceFields | null | undefined): SourceRecord {
   if (!d) return { steps: [], flags: {} };
+  const parsed = parseProcessingHistory(d.processingHistory);
+  if (parsed?.format === "detailed") {
+    // The steps are shown per series (SeriesProvenance), not as one list.
+    const flags = flagsFromHistory(parsed);
+    flags.pipelineVersion =
+      versionFromImageComments(d.pipelineImageComments) ??
+      versionFromImageComments(d.imageComments) ??
+      flags.pipelineVersion;
+    return { steps: [], flags };
+  }
   const flags: ProvenanceFlags = {};
   const history = d.processingHistory ?? [];
   const steps: ProcessingStep[] = history
-    .filter((t) => t && t.toLowerCase() !== "none")
+    .filter((t) => t && t.toLowerCase() !== "none" && !versionFromImageComments(t))
     .map((t) => ({ method: t, details: HISTORY_DETAILS[t.toUpperCase()] }));
   if (history.some((t) => t.toUpperCase() === "WALINET")) flags.waterLipidRemoval = "WALINET";
   else if (history.some((t) => t.toUpperCase() === "L2")) flags.waterLipidRemoval = "L2";
@@ -258,6 +327,29 @@ export function fromNames(names: string[] | undefined): SourceRecord {
   else if (has(/_sd(?:_|$)/)) flags.fitter = "gpufit";
   return { steps: [], flags };
 }
+
+/** Group the series on display by identical step records, in first-seen order.
+ *  Series without a detailed record are left out. */
+export function groupSeriesHistories(inputs: SeriesHistoryInput[] | undefined): SeriesProvenance[] {
+  const groups = new Map<string, SeriesProvenance>();
+  for (const s of inputs ?? []) {
+    const history = parseProcessingHistory(s.history);
+    if (history?.format !== "detailed") continue;
+    const key = JSON.stringify(history.tokens);
+    let g = groups.get(key);
+    if (!g) {
+      g = { members: [], history };
+      groups.set(key, g);
+    }
+    if (!g.members.some((m) => m.name === s.name && m.role === s.role)) {
+      g.members.push({ role: s.role, name: s.name });
+    }
+  }
+  return [...groups.values()];
+}
+
+// Flags every per-series record states on its own, with a reason when absent.
+const PER_SERIES_FLAGS: (keyof ProvenanceFlags)[] = ["b0Corrected", "waterLipidRemoval", "fitter", "basis"];
 
 export function buildProvenance(inputs: ProvenanceInputs): ProvenanceRecord {
   // In precedence order: a later source only fills what earlier ones left open.
@@ -288,10 +380,22 @@ export function buildProvenance(inputs: ProvenanceInputs): ProvenanceRecord {
     }
     if (contributed && source === null) source = src;
   }
+  let series = groupSeriesHistories(inputs.series);
+  if (series.length === 0 && inputs.dicom?.processingHistory) {
+    series = groupSeriesHistories([
+      {
+        role: "series",
+        name: inputs.dicom.sequenceDescriptionAdditional ?? inputs.dicom.seriesDescription ?? "",
+        history: inputs.dicom.processingHistory,
+      },
+    ]);
+  }
+  if (series.length > 0 && (source === null || source === "name")) source = "dicom";
   const notRecorded = (Object.keys(FLAG_LABELS) as (keyof ProvenanceFlags)[])
     .filter((k) => flags[k] === undefined)
+    .filter((k) => series.length === 0 || !PER_SERIES_FLAGS.includes(k))
     .map((k) => FLAG_LABELS[k]);
-  return { source: source ?? "name", steps, flags, notRecorded };
+  return { source: source ?? "name", steps, flags, notRecorded, series };
 }
 
 function suppressionIs(value: string | undefined, variant: Variant): boolean {
@@ -304,7 +408,11 @@ function suppressionIs(value: string | undefined, variant: Variant): boolean {
 /** True when at least one source said something. */
 export function hasProvenance(rec: ProvenanceRecord | null | undefined): boolean {
   if (!rec) return false;
-  return rec.steps.length > 0 || Object.values(rec.flags).some((v) => v !== undefined);
+  return (
+    rec.steps.length > 0 ||
+    rec.series.length > 0 ||
+    Object.values(rec.flags).some((v) => v !== undefined)
+  );
 }
 
 export const PROVENANCE_SOURCE_LABELS: Record<ProvenanceSource, string> = {

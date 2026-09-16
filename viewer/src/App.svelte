@@ -46,7 +46,12 @@
     loadLcmodelStudy,
     type LcmodelStudyLoad,
   } from "./ingest/lcmodelStudy";
-  import { buildProvenance, type ProvenanceRecord } from "./ingest/provenance";
+  import {
+    buildProvenance,
+    type DicomProvenanceFields,
+    type ProvenanceRecord,
+    type SeriesHistoryInput,
+  } from "./ingest/provenance";
   import { readDicomProvenance } from "./ingest/provenanceDicom";
   import {
     availableFitters,
@@ -960,12 +965,29 @@
     (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
   ) as Record<Fitter, string>;
 
+  // A spectra DICOM header read costs a few MB, and the panel asks again on
+  // every variant, map or compare change.
+  const dicomProvenanceCache = new WeakMap<File, Promise<DicomProvenanceFields | null>>();
+  function dicomProvenanceOf(file: File | null | undefined): Promise<DicomProvenanceFields | null> {
+    if (!file || file.name.endsWith(".nii") || file.name.endsWith(".nii.gz")) {
+      return Promise.resolve(null);
+    }
+    let hit = dicomProvenanceCache.get(file);
+    if (!hit) {
+      hit = readDicomProvenance(file).catch(() => null);
+      dicomProvenanceCache.set(file, hit);
+    }
+    return hit;
+  }
+
   /** Provenance of the active variant's Spectra series, from its NIfTI-MRS
-   *  companion or DICOM header, the study meta.json and the series names. */
+   *  companion or DICOM header, the study meta.json and the series names, plus
+   *  the step record of each series on display. */
   async function studyProvenance(
     g: ClassifiedStudy,
     v: Variant,
     f: Fitter | null,
+    shown: { role: string; name: string }[],
   ): Promise<ProvenanceRecord> {
     const key = seriesKey(g.spectra, "Spectra", v, f);
     const seriesName = g.spectra.has(key) ? key : [...g.spectra.keys()][0];
@@ -980,26 +1002,35 @@
     const mapFirst = (mapName ? g.maps.get(mapName)?.[0]?.file : null) ?? null;
     const mapDicom = mapFirst && !isNifti(mapFirst) ? mapFirst : null;
     const mrs = seriesName ? g.niftiMrs.get(seriesName)?.[0]?.file : undefined;
-    const [niftiMrs, metaJson, fromSpec, fromMap] = await Promise.all([
+    const shownFile = (name: string) =>
+      g.spectra.get(name)?.[0]?.file ?? g.maps.get(name)?.[0]?.file ?? null;
+    const [niftiMrs, metaJson, fromSpec, fromMap, shownDicom] = await Promise.all([
       mrs ? readNiftiMrsHeader(mrs) : null,
       g.metaJson ? readJson(g.metaJson.file) : null,
-      specDicom ? readDicomProvenance(specDicom).catch(() => null) : null,
-      mapDicom ? readDicomProvenance(mapDicom).catch(() => null) : null,
+      dicomProvenanceOf(specDicom),
+      dicomProvenanceOf(mapDicom),
+      Promise.all(shown.map((s) => dicomProvenanceOf(shownFile(s.name)))),
     ]);
     const dicom = fromSpec
       ? {
           ...fromSpec,
           imageComments: fromMap?.imageComments ?? fromSpec.imageComments,
-          processingHistory: fromSpec.processingHistory ?? fromMap?.processingHistory,
+          // A map went through the fit; the full Spectra series never does.
+          processingHistory: fromMap?.processingHistory ?? fromSpec.processingHistory,
           pipelineImageComments: fromSpec.pipelineImageComments ?? fromMap?.pipelineImageComments,
         }
       : fromMap;
+    const series: SeriesHistoryInput[] = shown.map((s, i) => ({
+      ...s,
+      history: shownDicom[i]?.processingHistory,
+    }));
     return buildProvenance({
       niftiMrs,
       metaJson,
       dicom,
       names: [...g.spectra.keys(), ...g.maps.keys()].filter(ours),
       variant: v,
+      series,
     });
   }
 
@@ -1011,8 +1042,24 @@
       provenance = null;
       return;
     }
+    // The series on display, in the order the panel lists them.
+    const shown: { role: string; name: string }[] = [];
+    const add = (role: string, name: string | null | undefined) => {
+      if (name && !shown.some((s) => s.name === name)) shown.push({ role, name });
+    };
+    add("map", selectedMapName);
+    for (const [role, base] of [
+      ["fit", "Fits"],
+      ["baseline", "Baselines"],
+      ["windowed spectrum", "Spectra_window"],
+      ["spectrum", "Spectra"],
+    ]) {
+      const key = seriesKey(g.spectra, base, v, f);
+      if (g.spectra.has(key)) add(role, key);
+    }
+    if (compareOn && comparePair) add("compare", comparePair.cube.name);
     let stale = false;
-    studyProvenance(g, v, f)
+    studyProvenance(g, v, f, shown)
       .then((rec) => {
         if (!stale) provenance = rec;
       })
