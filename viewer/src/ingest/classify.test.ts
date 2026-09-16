@@ -38,12 +38,13 @@ function makeFile(name: string, relPath?: string): File {
 }
 
 describe("classify (name-based fast path)", () => {
-  it("classifies MRSpectroscopy DICOMs to the short array vocabulary", async () => {
+  // Current builds write _walrus; builds before the rename wrote _walinet.
+  it.each(["walrus", "walinet"])("classifies MRSpectroscopy DICOMs to the short array vocabulary (_%s)", async (w) => {
     const [r] = await classify([
-      makeFile("MRSpectroscopy_csi_fid_v1_Spectra_walinet_00001.dcm"),
+      makeFile(`MRSpectroscopy_csi_fid_v1_Spectra_${w}_00001.dcm`),
     ]);
     expect(r.category).toBe("spectroscopy-dicom");
-    expect(r.arrayName).toBe("Spectra_walinet");
+    expect(r.arrayName).toBe(`Spectra_${w}`);
   });
 
   it("classifies windowed spectra DICOMs", async () => {
@@ -56,10 +57,12 @@ describe("classify (name-based fast path)", () => {
 
   it("keeps the fitter token of a series fitted by both fitters", async () => {
     // The protocol part is cut short to fit SeriesDescription's 64 characters.
-    const [r] = await classify([
+    const [r, current] = await classify([
       makeFile("MRSpectroscopy_csi_fid_SampleCrt_Prev1_02Test15_Wa_Spectra_window_walinet_phive_00092.dcm"),
+      makeFile("MRSpectroscopy_csi_fid_SampleCrt_Prev1_02Test15_Wat_Spectra_window_walrus_phive_00092.dcm"),
     ]);
     expect(r.arrayName).toBe("Spectra_window_walinet_phive");
+    expect(current.arrayName).toBe("Spectra_window_walrus_phive");
   });
 
   it("splits EnhancedMRImage into map vs anatomical by name token", async () => {
@@ -513,6 +516,20 @@ describe("FIRE DICOMs are classified by their tags", () => {
     expect(map.arrayName).toBe("NAA_crlb_walinet");
     expect(anat.category).toBe("anatomical-dicom");
     expect(anat.arrayName).toBe("PatrefImage");
+  });
+
+  it.each(["walrus", "walinet"])("cuts a spectroscopy SeriesDescription to the short vocabulary (_%s)", async (w) => {
+    const [r] = await classify([
+      fireDicom({
+        name: "IM_0003.dcm",
+        relPath: "export/IM_0003.dcm",
+        sop: SOP_SPECTROSCOPY,
+        seriesDescription: `csi_fid_SampleCrt_Prev1_02Test15_Spectra_window_${w}_spreg`,
+        protocolName: "csi_fid_SampleCrt_Prev1_02Test15_WatSupp",
+      }),
+    ]);
+    expect(r.category).toBe("spectroscopy-dicom");
+    expect(r.arrayName).toBe(`Spectra_window_${w}_spreg`);
   });
 
   it("uses the file-name rule only when the tags carry no name", async () => {

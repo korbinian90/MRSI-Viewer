@@ -16,7 +16,7 @@ export const OUTWARD_NAMES: Record<string, string> = {
 export const OUTWARD_METHODS: Record<string, string> = {
   "Coil combination": "iMUSICAL",
   "B0 correction": "iMUSICAL",
-  "Water and lipid removal": "WALINET",
+  "Water and lipid removal": "WALRUS",
 };
 
 /** "gpufit" -> "SpatialRegu (gpufit)"; anything unknown passes through. */

@@ -4,20 +4,21 @@
 //
 //   ICE | FIRE | <key>:<value> per processing step | version:<sequence description>
 //
-// with the steps B0, WALINET and L2 (L2 first on its own branch, since it works
+// with the steps B0, WALRUS and L2 (L2 first on its own branch, since it works
 // on the uncombined channels) and fit, or the single `steps:none,<reason>` on
 // series that went through no spectral step. A step that did not touch a
 // series stays in the list with its reason:
 //
 //   B0:iMUSICAL,applied,-3.0Hz        B0:none,not-applied-no-reference
-//   WALINET:7T_Final@a1b2c3d4,297.2MHz WALINET:off,branch
+//   WALRUS:7T_Final@a1b2c3d4,297.2MHz WALRUS:off,branch
 //   L2:0.1                            L2:off,already-combined
 //   fit:SpatialRegu,basis=7T@297.22MHz,unc=sd
 //   fit:off,unfitted-series           <key>:unknown,not-recorded
 //
-// Older builds wrote bare tokens only: ICE, FIRE, WALINET or L2 where applied,
+// Older builds wrote bare tokens only: ICE, FIRE, WALRUS or L2 where applied,
 // and on maps the sequence description. Both forms parse; a key or value this
-// file does not know is kept and shown as written.
+// file does not know is kept and shown as written. WALRUS was named WALINET
+// before, as key and as bare token; that name reads as WALRUS.
 
 export type StepState = "applied" | "off" | "unknown" | "none" | "unparsed";
 
@@ -28,7 +29,7 @@ export interface B0Detail {
   medianHz?: number;
 }
 
-export interface WalinetDetail {
+export interface WalrusDetail {
   /** Model directory, e.g. 7T_Final. Undefined on the old bare token. */
   model?: string;
   /** Short hash of the weights file, or "unknown". */
@@ -49,7 +50,8 @@ export interface FitDetail {
 }
 
 export interface HistoryStep {
-  /** The key as written, or the bare token of the old format. */
+  /** The key as written, or the bare token of the old format. WALINET reads
+   *  as WALRUS; `token` keeps it as written. */
   key: string;
   /** The whole token. */
   token: string;
@@ -57,7 +59,7 @@ export interface HistoryStep {
   /** Why an absent step did not run, as written (branch, protocol, ...). */
   reason?: string;
   b0?: B0Detail;
-  walinet?: WalinetDetail;
+  walrus?: WalrusDetail;
   /** L2 regularisation weight, when the token carries one. */
   l2Beta?: number;
   fit?: FitDetail;
@@ -74,6 +76,14 @@ export interface ParsedHistory {
 }
 
 const ORIGIN = new Set(["ICE", "FIRE"]);
+/** Step names from before a rename -> the current name. */
+const RENAMED: Record<string, string> = { WALINET: "WALRUS" };
+
+/** `text` with the step names from before a rename in their current form. */
+export function currentStepNames(text: string): string {
+  return text.replace(/\bWALINET\b/g, "WALRUS");
+}
+
 const KEY_VALUE = /^([A-Za-z][A-Za-z0-9_+.-]*):(.*)$/;
 
 /** Null for a missing or empty list. */
@@ -102,7 +112,7 @@ export function parseProcessingHistory(
     const kv = token.match(KEY_VALUE);
     if (kv) {
       if (kv[1] === "version") out.version = kv[2].trim();
-      else out.steps.push(parseStep(kv[1], kv[2], token));
+      else out.steps.push(parseStep(RENAMED[kv[1]] ?? kv[1], kv[2], token));
       continue;
     }
     if (token.toLowerCase() === "none") continue;
@@ -112,8 +122,8 @@ export function parseProcessingHistory(
 }
 
 function legacyStep(token: string): HistoryStep {
-  const upper = token.toUpperCase();
-  if (upper === "WALINET") return { key: "WALINET", token, state: "applied", walinet: {} };
+  const upper = RENAMED[token.toUpperCase()] ?? token.toUpperCase();
+  if (upper === "WALRUS") return { key: "WALRUS", token, state: "applied", walrus: {} };
   if (upper === "L2") return { key: "L2", token, state: "applied" };
   return { key: token, token, state: "unparsed" };
 }
@@ -129,8 +139,8 @@ function parseStep(key: string, value: string, token: string): HistoryStep {
   switch (key) {
     case "B0":
       return parseB0(step, parts);
-    case "WALINET":
-      return parseWalinet(step, value, parts);
+    case "WALRUS":
+      return parseWalrus(step, value, parts);
     case "L2":
       return parseL2(step, parts);
     case "fit":
@@ -167,7 +177,7 @@ function parseB0(step: HistoryStep, parts: string[]): HistoryStep {
   return step;
 }
 
-function parseWalinet(step: HistoryStep, value: string, parts: string[]): HistoryStep {
+function parseWalrus(step: HistoryStep, value: string, parts: string[]): HistoryStep {
   if (parts[0] === "off") return offStep(step, parts);
   // model@checkpoint,field; the model is a directory name and carries neither.
   const comma = value.lastIndexOf(",");
@@ -177,7 +187,7 @@ function parseWalinet(step: HistoryStep, value: string, parts: string[]): Histor
   const model = (at >= 0 ? head.slice(0, at) : head).trim();
   if (!model) return step;
   step.state = "applied";
-  step.walinet = {
+  step.walrus = {
     model,
     checkpoint: at >= 0 ? head.slice(at + 1).trim() || undefined : undefined,
     field: field || undefined,
@@ -223,14 +233,14 @@ export interface StepText {
 
 const STEP_LABELS: Record<string, string> = {
   B0: "B0 correction",
-  WALINET: "Water and lipid removal",
+  WALRUS: "Water and lipid removal",
   L2: "Lipid suppression (L2)",
   fit: "Spectral fitting",
   steps: "Processing",
 };
 
 const OFF_REASONS: Record<string, Record<string, string>> = {
-  WALINET: {
+  WALRUS: {
     protocol: "not requested by the scan protocol",
     config: "not enabled in the pipeline configuration",
     request: "switched off by request",
@@ -311,11 +321,11 @@ export function describeStep(step: HistoryStep): StepText {
   switch (step.key) {
     case "B0":
       return { label, ...b0Words(step), absent: step.state !== "applied" };
-    case "WALINET": {
+    case "WALRUS": {
       if (step.state === "off") return { label, text: offWords(step), absent: true };
-      const w = step.walinet ?? {};
-      if (!w.model) return { label, text: "WALINET, model not recorded", absent: false };
-      const parts = [`WALINET model ${w.model}`];
+      const w = step.walrus ?? {};
+      if (!w.model) return { label, text: "WALRUS, model not recorded", absent: false };
+      const parts = [`WALRUS model ${w.model}`];
       parts.push(
         !w.checkpoint || w.checkpoint === "unknown"
           ? "weights not identified"

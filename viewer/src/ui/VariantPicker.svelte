@@ -2,7 +2,7 @@
   // Segmented control for selecting the spectrum-suppression variant, or with
   // `label` and `labels` any other choice among the loaded series (the fitter).
   // The list of available options is computed by the parent from the set of
-  // loaded spectroscopy cubes (Spectra / Spectra_walinet / Spectra_L2, and the
+  // loaded spectroscopy cubes (Spectra / Spectra_walrus / Spectra_L2, and the
   // matching Fits_/Baselines_/Spectra_window_*). A study with a single option
   // has nothing to switch, so the control stays hidden.
 

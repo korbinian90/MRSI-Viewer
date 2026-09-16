@@ -52,7 +52,7 @@
      *  screen and in every export (PNG, SVG, PDF). */
     traceVis?: { spectrum: boolean; compare: boolean; fit: boolean; baseline: boolean; residual: boolean };
     /** Legend label for the compare trace (e.g. "raw" when the primary is
-     *  walinet). */
+     *  walrus). */
     compareLabel?: string;
     /** Multiplier on the PNG export canvas size for high-DPI output. */
     pngScale?: number;
