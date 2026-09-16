@@ -46,8 +46,14 @@
     loadLcmodelStudy,
     type LcmodelStudyLoad,
   } from "./ingest/lcmodelStudy";
-  import { buildProvenance, type ProvenanceRecord } from "./ingest/provenance";
+  import {
+    buildProvenance,
+    type DicomProvenanceFields,
+    type ProvenanceRecord,
+    type SeriesHistoryInput,
+  } from "./ingest/provenance";
   import { readDicomProvenance } from "./ingest/provenanceDicom";
+  import { gridMatchesCube, gridMismatchNote, voxelInSeries } from "./ingest/seriesVoxel";
   import {
     availableFitters,
     availableVariants,
@@ -167,6 +173,8 @@
   /** The picked voxel expressed in the SPECTRAL grid (cube indices), which is
    *  what the spectrum panel labels — not the displayed anatomical's grid. */
   let cubeVoxel = $state<{ x: number; y: number; z: number } | null>(null);
+  /** Why a series in the spectrum panel is shown at another index, or not at all. */
+  let voxelNotes = $state<string[]>([]);
   let error = $state<string | null>(null);
   /** Set when a loaded series' spectral grid is provably inconsistent. */
   let gridWarning = $state<string | null>(null);
@@ -465,6 +473,7 @@
     selectedMapName = null;
     activeMap = null;
     cubeVoxel = null;
+    voxelNotes = [];
     lastPick = null;
     ppm = null;
     spectrumRe = null;
@@ -749,6 +758,7 @@
     baselineRe = null;
     baselineIm = null;
     cubeVoxel = null;
+    voxelNotes = [];
     gridGeom = null;
     synthBaseImage = null;
     lcmodelLoad = null;
@@ -960,12 +970,29 @@
     (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
   ) as Record<Fitter, string>;
 
+  // A spectra DICOM header read costs a few MB, and the panel asks again on
+  // every variant, map or compare change.
+  const dicomProvenanceCache = new WeakMap<File, Promise<DicomProvenanceFields | null>>();
+  function dicomProvenanceOf(file: File | null | undefined): Promise<DicomProvenanceFields | null> {
+    if (!file || file.name.endsWith(".nii") || file.name.endsWith(".nii.gz")) {
+      return Promise.resolve(null);
+    }
+    let hit = dicomProvenanceCache.get(file);
+    if (!hit) {
+      hit = readDicomProvenance(file).catch(() => null);
+      dicomProvenanceCache.set(file, hit);
+    }
+    return hit;
+  }
+
   /** Provenance of the active variant's Spectra series, from its NIfTI-MRS
-   *  companion or DICOM header, the study meta.json and the series names. */
+   *  companion or DICOM header, the study meta.json and the series names, plus
+   *  the step record of each series on display. */
   async function studyProvenance(
     g: ClassifiedStudy,
     v: Variant,
     f: Fitter | null,
+    shown: { role: string; name: string }[],
   ): Promise<ProvenanceRecord> {
     const key = seriesKey(g.spectra, "Spectra", v, f);
     const seriesName = g.spectra.has(key) ? key : [...g.spectra.keys()][0];
@@ -980,26 +1007,35 @@
     const mapFirst = (mapName ? g.maps.get(mapName)?.[0]?.file : null) ?? null;
     const mapDicom = mapFirst && !isNifti(mapFirst) ? mapFirst : null;
     const mrs = seriesName ? g.niftiMrs.get(seriesName)?.[0]?.file : undefined;
-    const [niftiMrs, metaJson, fromSpec, fromMap] = await Promise.all([
+    const shownFile = (name: string) =>
+      g.spectra.get(name)?.[0]?.file ?? g.maps.get(name)?.[0]?.file ?? null;
+    const [niftiMrs, metaJson, fromSpec, fromMap, shownDicom] = await Promise.all([
       mrs ? readNiftiMrsHeader(mrs) : null,
       g.metaJson ? readJson(g.metaJson.file) : null,
-      specDicom ? readDicomProvenance(specDicom).catch(() => null) : null,
-      mapDicom ? readDicomProvenance(mapDicom).catch(() => null) : null,
+      dicomProvenanceOf(specDicom),
+      dicomProvenanceOf(mapDicom),
+      Promise.all(shown.map((s) => dicomProvenanceOf(shownFile(s.name)))),
     ]);
     const dicom = fromSpec
       ? {
           ...fromSpec,
           imageComments: fromMap?.imageComments ?? fromSpec.imageComments,
-          processingHistory: fromSpec.processingHistory ?? fromMap?.processingHistory,
+          // A map went through the fit; the full Spectra series never does.
+          processingHistory: fromMap?.processingHistory ?? fromSpec.processingHistory,
           pipelineImageComments: fromSpec.pipelineImageComments ?? fromMap?.pipelineImageComments,
         }
       : fromMap;
+    const series: SeriesHistoryInput[] = shown.map((s, i) => ({
+      ...s,
+      history: shownDicom[i]?.processingHistory,
+    }));
     return buildProvenance({
       niftiMrs,
       metaJson,
       dicom,
       names: [...g.spectra.keys(), ...g.maps.keys()].filter(ours),
       variant: v,
+      series,
     });
   }
 
@@ -1011,8 +1047,24 @@
       provenance = null;
       return;
     }
+    // The series on display, in the order the panel lists them.
+    const shown: { role: string; name: string }[] = [];
+    const add = (role: string, name: string | null | undefined) => {
+      if (name && !shown.some((s) => s.name === name)) shown.push({ role, name });
+    };
+    add("map", selectedMapName);
+    for (const [role, base] of [
+      ["fit", "Fits"],
+      ["baseline", "Baselines"],
+      ["windowed spectrum", "Spectra_window"],
+      ["spectrum", "Spectra"],
+    ]) {
+      const key = seriesKey(g.spectra, base, v, f);
+      if (g.spectra.has(key)) add(role, key);
+    }
+    if (compareOn && comparePair) add("compare", comparePair.cube.name);
     let stale = false;
-    studyProvenance(g, v, f)
+    studyProvenance(g, v, f, shown)
       .then((rec) => {
         if (!stale) provenance = rec;
       })
@@ -1076,6 +1128,7 @@
       baselineIm = null;
       compareRe = null;
       compareIm = null;
+      voxelNotes = [];
       return;
     }
 
@@ -1084,18 +1137,32 @@
     // identical voxels, so `patref_affine^-1 . mm` is the exact spectra voxel.
     // This needs no spectroscopy header (often absent on classic VE exports)
     // and is immune to NiiVue's RAS voxel reordering, since it works purely in
-    // world mm. When the companion grid is unavailable we fall back to the
-    // cube's own affine, then to proportional index scaling.
+    // world mm. When the companion grid is unavailable or not on the cube's
+    // grid we fall back to the cube's own affine, then to proportional index
+    // scaling.
+    const notes: string[] = [];
     let cubeIdx: [number, number, number] | null;
-    if (gridGeom) {
+    if (gridGeom && gridMatchesCube(gridGeom, spectrumCube)) {
       // A null here means the click is outside the spectroscopy FOV: clear the
       // panel rather than fall through to a less precise mapping.
       cubeIdx = mmToCubeViaGrid(gridGeom, spectrumCube, picked.mm);
+    } else if (gridGeom) {
+      // An index on the reference image's grid is not an index on this cube.
+      if (spectrumCube.rasMmToVoxel) {
+        cubeIdx = mmToCube(spectrumCube, picked.mm);
+        notes.push(
+          gridMismatchNote(gridGeom, "The reference image", spectrumCube, cubeIdx ? "geometry" : "none"),
+        );
+      } else {
+        cubeIdx = anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
+        notes.push(gridMismatchNote(gridGeom, "The reference image", spectrumCube, "scaling"));
+      }
     } else {
       cubeIdx =
         mmToCube(spectrumCube, picked.mm) ??
         anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
     }
+    voxelNotes = notes;
     if (!cubeIdx) {
       ppm = null;
       spectrumRe = null;
@@ -1112,7 +1179,20 @@
     const [sx, sy, sz] = cubeIdx;
     cubeVoxel = { x: sx, y: sy, z: sz };
 
+    // Every other series is read at the voxel that shows the same place, which
+    // is the same index only when it shares the spectrum's grid.
+    const idx = cubeIdx;
+    const voxelOf = (cube: SpectraCube | null | undefined): [number, number, number] | null => {
+      if (!cube) return null;
+      const r = voxelInSeries(spectrumCube, idx, cube);
+      if (r.note && !notes.includes(r.note)) notes.push(r.note);
+      return r.ok ? r.index : null;
+    };
+    const fitAt = voxelOf(fitCube);
+    const baselineAt = voxelOf(baselineCube);
+
     const cmpSel = compareOn ? comparePair : null;
+    const cmpAt = cmpSel ? voxelOf(cmpSel.cube) : null;
     // Cross-grid calibration probe: the "other" grid's spectrum of the same
     // voxel. Full view -> the windowed spectrum (calibrates fit/baseline onto
     // the full scale); windowed view -> the full spectrum (calibrates the
@@ -1128,14 +1208,30 @@
         calCube = fullCube;
       }
     }
+    // The calibration compares one voxel on two grids, so it needs that voxel
+    // on both; a looked-up neighbour would scale by another voxel's signal.
+    if (calCube) {
+      const r = voxelInSeries(spectrumCube, idx, calCube);
+      if (!r.ok || r.note) {
+        notes.push(
+          `The ${calCube === windowCube ? "fit and baseline" : "compare trace"} ` +
+            `${calCube === windowCube ? "are" : "is"} drawn without scale calibration: ` +
+            `${calCube.name} is not on the grid of ${spectrumCube.name}.`,
+        );
+        calCube = null;
+      }
+    }
+    voxelNotes = [...notes];
 
     try {
+      const read = (cube: SpectraCube | null | undefined, at: [number, number, number] | null) =>
+        cube && at ? getVoxel(cube, ...at) : Promise.resolve(null);
       const [spec, fit, base, cmp, cal] = await Promise.all([
         getVoxel(spectrumCube, sx, sy, sz),
-        fitCube ? getVoxel(fitCube, sx, sy, sz) : Promise.resolve(null),
-        baselineCube ? getVoxel(baselineCube, sx, sy, sz) : Promise.resolve(null),
-        cmpSel ? getVoxel(cmpSel.cube, sx, sy, sz) : Promise.resolve(null),
-        calCube ? getVoxel(calCube, sx, sy, sz) : Promise.resolve(null),
+        read(fitCube, fitAt),
+        read(baselineCube, baselineAt),
+        read(cmpSel?.cube, cmpAt),
+        read(calCube, idx),
       ]);
       // A newer pick (or a variant change) superseded us — discard.
       if (myToken !== pickToken) return;
@@ -1956,31 +2052,36 @@
         </div>
       {/if}
     </div>
-    <div class="panel">
-      <Spectrum
-        {ppm}
-        traces={{
-          spectrum: spectrumTrace ?? undefined,
-          compare: compareTrace ?? undefined,
-          fit: fitTrace ?? undefined,
-          baseline: baselineTrace ?? undefined,
-          residual: residualTrace ?? undefined,
-        }}
-        compareLabel={compareDisplayLabel}
-        voxel={cubeVoxel}
-        ppmRange={effectivePpmRange}
-        onPpmSelect={handlePpmSelect}
-        yRange={stableYRange}
-        theme={lightTheme ? "light" : "dark"}
-        title={plotTitle}
-        {showLegend}
-        {showRefs}
-        {showZeroLine}
-        {lineWidth}
-        {fontSize}
-        bind:traceVis={traceVis}
-        {pngScale}
-      />
+    <div class="spectrum-column">
+      {#each voxelNotes as note}
+        <p class="warn voxel-note" role="alert">⚠ {note}</p>
+      {/each}
+      <div class="panel">
+        <Spectrum
+          {ppm}
+          traces={{
+            spectrum: spectrumTrace ?? undefined,
+            compare: compareTrace ?? undefined,
+            fit: fitTrace ?? undefined,
+            baseline: baselineTrace ?? undefined,
+            residual: residualTrace ?? undefined,
+          }}
+          compareLabel={compareDisplayLabel}
+          voxel={cubeVoxel}
+          ppmRange={effectivePpmRange}
+          onPpmSelect={handlePpmSelect}
+          yRange={stableYRange}
+          theme={lightTheme ? "light" : "dark"}
+          title={plotTitle}
+          {showLegend}
+          {showRefs}
+          {showZeroLine}
+          {lineWidth}
+          {fontSize}
+          bind:traceVis={traceVis}
+          {pngScale}
+        />
+      </div>
     </div>
   </section>
 </main>
@@ -2328,6 +2429,17 @@
     .layout {
       grid-template-columns: 1fr;
     }
+  }
+  .spectrum-column {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-width: 0;
+  }
+  .voxel-note {
+    max-width: none;
+    margin: 0;
+    font-size: 0.85rem;
   }
   .panel {
     background: #1a1a1a;

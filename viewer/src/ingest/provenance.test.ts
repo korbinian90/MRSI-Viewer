@@ -5,6 +5,7 @@ import {
   fromMetaJson,
   fromNames,
   fromNiftiMrs,
+  groupSeriesHistories,
   hasProvenance,
   parseIsmrmrdMeta,
   versionFromImageComments,
@@ -174,7 +175,29 @@ describe("versionFromImageComments", () => {
     expect(versionFromImageComments("Deep-CRT-MRSI-dev")).toBe("Deep-CRT-MRSI dev");
     expect(versionFromImageComments(DICOM_SPECTRA.imageComments)).toBeUndefined();
   });
+
+  it("keeps a version that holds spaces, up to the next separator", () => {
+    expect(
+      versionFromImageComments(
+        "MRSI pipeline (not for clinical use) | Deep-CRT-MRSI-2026-09-14 main 1a2b3c4",
+      ),
+    ).toBe("Deep-CRT-MRSI 2026-09-14 main 1a2b3c4");
+  });
 });
+
+// Current builds: one token per step, here one run seen from three series.
+const V = "version:Deep-CRT-MRSI-dev";
+const HISTORY_SPREG = [
+  "ICE",
+  "FIRE",
+  "B0:iMUSICAL,applied,-3.0Hz",
+  "WALINET:7T_Final@a1b2c3d4,297.2MHz",
+  "L2:off",
+  "fit:SpatialRegu,basis=7T@297.22MHz,unc=sd",
+  V,
+];
+const HISTORY_PHIVE = [...HISTORY_SPREG.slice(0, 5), "fit:PHIVE,basis=alt-7T@297.22MHz,unc=crlb", V];
+const HISTORY_SPECTRA = [...HISTORY_SPREG.slice(0, 5), "fit:off,unfitted-series", V];
 
 describe("fromDicom", () => {
   it("turns the processing history into steps and reads the version", () => {
@@ -195,6 +218,93 @@ describe("fromDicom", () => {
   it("reads the version off the history list of older builds", () => {
     const r = fromDicom({ processingHistory: ["ICE", "FIRE", "Deep-CRT-MRSI-dev"] });
     expect(r.flags.pipelineVersion).toBe("Deep-CRT-MRSI dev");
+  });
+
+  it("does not list the version token of an older map as a step", () => {
+    // As an older FIRE build wrote it on every map.
+    const r = fromDicom({
+      processingHistory: ["ICE", "FIRE", "WALINET", "Deep-CRT-MRSI-2026-09-14 main 1a2b3c4"],
+    });
+    expect(r.steps.map((s) => s.method)).toEqual(["ICE", "FIRE", "WALINET"]);
+    expect(r.flags.waterLipidRemoval).toBe("WALINET");
+    expect(r.flags.pipelineVersion).toBe("Deep-CRT-MRSI 2026-09-14 main 1a2b3c4");
+  });
+
+  it("reads the flags a per-step record states", () => {
+    const r = fromDicom({ processingHistory: HISTORY_SPREG });
+    expect(r.steps).toEqual([]);
+    expect(r.flags).toEqual({
+      b0Corrected: true,
+      waterLipidRemoval: "WALINET model 7T_Final",
+      fitter: "SpatialRegu",
+      basis: "7T at 297.22 MHz",
+      pipelineVersion: "Deep-CRT-MRSI dev",
+    });
+  });
+
+  it("reads absent steps as no, not as unknown", () => {
+    const r = fromDicom({
+      processingHistory: [
+        "ICE",
+        "FIRE",
+        "B0:none,not-applied-no-reference",
+        "WALINET:off,protocol",
+        "L2:off",
+        "fit:off,protocol",
+        V,
+      ],
+    });
+    expect(r.flags).toMatchObject({ b0Corrected: false, waterLipidRemoval: "none", fitter: "none" });
+  });
+
+  it("leaves unrecorded steps open", () => {
+    const r = fromDicom({
+      processingHistory: [
+        "ICE",
+        "FIRE",
+        "B0:unknown,not-recorded",
+        "WALINET:off,branch",
+        "L2:0.1",
+        "fit:unknown,not-recorded",
+        V,
+      ],
+    });
+    expect(r.flags.b0Corrected).toBeUndefined();
+    expect(r.flags.fitter).toBeUndefined();
+    expect(r.flags.waterLipidRemoval).toBe("L2, beta=0.1");
+  });
+});
+
+describe("groupSeriesHistories", () => {
+  it("groups the series on display by identical records, in order", () => {
+    const groups = groupSeriesHistories([
+      { role: "map", name: "NAA_walinet_spreg", history: HISTORY_SPREG },
+      { role: "fit", name: "Fits_walinet_spreg", history: HISTORY_SPREG },
+      { role: "spectrum", name: "Spectra_walinet", history: HISTORY_SPECTRA },
+      { role: "baseline", name: "Baselines_walinet_spreg", history: HISTORY_SPREG },
+      { role: "compare", name: "Fits_walinet_phive", history: HISTORY_PHIVE },
+    ]);
+    expect(groups.map((g) => g.members.map((m) => m.name))).toEqual([
+      ["NAA_walinet_spreg", "Fits_walinet_spreg", "Baselines_walinet_spreg"],
+      ["Spectra_walinet"],
+      ["Fits_walinet_phive"],
+    ]);
+    expect(groups[0].members[1]).toEqual({ role: "fit", name: "Fits_walinet_spreg" });
+    expect(groups[1].history.steps.at(-1)).toMatchObject({
+      key: "fit",
+      state: "off",
+      reason: "unfitted-series",
+    });
+  });
+
+  it("leaves out series of older builds and series without a record", () => {
+    expect(
+      groupSeriesHistories([
+        { role: "map", name: "NAA_walinet", history: ["ICE", "FIRE", "WALINET", "Deep-CRT-MRSI-dev"] },
+        { role: "spectrum", name: "Spectra", history: undefined },
+        { role: "fit", name: "Fits", history: [] },
+      ]),
+    ).toEqual([]);
   });
 });
 
@@ -271,5 +381,40 @@ describe("buildProvenance", () => {
     const rec = buildProvenance({});
     expect(hasProvenance(rec)).toBe(false);
     expect(rec.notRecorded).toHaveLength(7);
+    expect(rec.series).toEqual([]);
+  });
+
+  it("keeps per-series records and does not call their steps unrecorded", () => {
+    const rec = buildProvenance({
+      dicom: { processingHistory: HISTORY_SPREG, pipelineImageComments: "x | Deep-CRT-MRSI-dev" },
+      names: ["Spectra_walinet", "NAA_walinet_spreg"],
+      series: [
+        { role: "map", name: "NAA_walinet_spreg", history: HISTORY_SPREG },
+        { role: "spectrum", name: "Spectra_walinet", history: HISTORY_SPECTRA },
+      ],
+    });
+    expect(rec.source).toBe("dicom");
+    expect(rec.steps).toEqual([]);
+    expect(rec.series).toHaveLength(2);
+    expect(rec.notRecorded).toEqual(["source file", "git state"]);
+    expect(hasProvenance(rec)).toBe(true);
+  });
+
+  it("shows the DICOM record as one series when no series list is given", () => {
+    const rec = buildProvenance({
+      dicom: { processingHistory: HISTORY_PHIVE, sequenceDescriptionAdditional: "NAA_walinet_phive" },
+    });
+    expect(rec.series.map((s) => s.members)).toEqual([[{ role: "series", name: "NAA_walinet_phive" }]]);
+  });
+
+  it("reads an older DICOM study as before, with no per-series records", () => {
+    const rec = buildProvenance({
+      dicom: { processingHistory: ["ICE", "FIRE", "WALINET"] },
+      names: ["Spectra_walinet"],
+      series: [{ role: "spectrum", name: "Spectra_walinet", history: ["ICE", "FIRE", "WALINET"] }],
+    });
+    expect(rec.series).toEqual([]);
+    expect(rec.steps.map((s) => s.method)).toEqual(["ICE", "FIRE", "WALINET"]);
+    expect(rec.notRecorded).toContain("fitter");
   });
 });
