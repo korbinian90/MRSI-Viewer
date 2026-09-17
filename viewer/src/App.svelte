@@ -14,7 +14,18 @@
   } from "./ingest/classify";
   import { filesFromDataTransfer } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
-  import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import {
+    b0ShiftPpm,
+    fieldAtMm,
+    fieldMapFromNifti,
+    isB0MapName,
+    seriesB0,
+    shiftSpectrum,
+    unshiftableReason,
+    voxelCentreMm,
+    type FieldMap,
+  } from "./ingest/b0Display";
+  import { loadDmi, readNiftiBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
   import {
     DEFAULT_MAP_COLORMAP,
     favouriteColormaps,
@@ -207,6 +218,13 @@
   // Defaults to on whenever such a series exists (see effect below); the user
   // can override per suppression.
   let fitWindowOn = $state(false);
+  /** "B0 correction (display)": shift uncorrected spectra by the B0 map. */
+  let b0DisplayOn = $state(false);
+  /** The study's B0 map, read when the option is first switched on. */
+  let fieldMap = $state<FieldMap | null>(null);
+  let fieldMapError = $state<string | null>(null);
+  /** What the option did at the current voxel, shown above the plot. */
+  let b0Status = $state<string | null>(null);
   // Last pick is kept so that toggling activeVariant re-extracts the spectrum
   // at the same voxel from the new cubes.
   let lastPick = $state<PickedVoxel | null>(null);
@@ -761,6 +779,10 @@
     baselineIm = null;
     cubeVoxel = null;
     voxelNotes = [];
+    b0DisplayOn = false;
+    fieldMap = null;
+    fieldMapError = null;
+    b0Status = null;
     gridGeom = null;
     synthBaseImage = null;
     lcmodelLoad = null;
@@ -927,8 +949,46 @@
     activeFitter;
     fitWindowOn;
     compareOn;
+    b0DisplayOn;
+    fieldMap;
     if (lastPick) updateSpectrumPanel(lastPick);
   });
+
+  /** The study's B0 map series (B0map_Hz), which the display correction needs. */
+  const b0MapName = $derived(studyGroup ? ([...studyGroup.maps.keys()].find(isB0MapName) ?? null) : null);
+
+  // Read the B0 map the first time the correction is switched on. A map that
+  // cannot be read switches the option off again and says why.
+  $effect(() => {
+    const name = b0MapName;
+    if (!b0DisplayOn || fieldMap || !name || !studyGroup) return;
+    const files = studyGroup.maps.get(name);
+    if (!files) return;
+    let cancelled = false;
+    (mapCache.get(name) ? Promise.resolve(mapCache.get(name)!) : loadMap(files.map((cf) => cf.file), name))
+      .then(async (m) => fieldMapFromNifti(await readNiftiBuffer(m.niftiFile), name))
+      .then((map) => {
+        if (!cancelled) fieldMap = map;
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        fieldMapError = `${name} could not be read: ${e instanceof Error ? e.message : String(e)}`;
+        b0DisplayOn = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  const b0ToggleTitle = $derived(
+    !b0MapName
+      ? "No B0 map (B0map_Hz) in this study, so there is no field to correct the spectra with."
+      : fieldMapError
+        ? fieldMapError
+        : "Shift each spectrum that is not B0-corrected yet (the scanner's raw Spectra) by its voxel's value in " +
+          `${b0MapName}, as the pipeline corrects its FIDs: exact, by frequency modulation of the FID. ` +
+          "Display only; series the pipeline already corrected are left as they are.",
+  );
 
   // Whether the currently selected suppression actually ships a windowed
   // (Spectra_window*) series. Drives the FIT-WINDOW default and decides
@@ -1092,6 +1152,79 @@
     return c ? { cube: c, label: "raw" } : null;
   });
 
+  type Complex = { real: Float32Array; imag: Float32Array };
+
+  /**
+   * The display B0 correction at one voxel: the spectrum and compare traces
+   * shifted by the voxel's B0 map value where their series is not corrected
+   * yet, a status line for what was done, and a warning in `notes` for every
+   * series that should have been shifted but could not be.
+   */
+  async function b0Corrected(
+    map: FieldMap,
+    spectrumCube: SpectraCube,
+    index: [number, number, number],
+    spec: Complex,
+    compareCube: SpectraCube | null,
+    cmp: Complex | null,
+    notes: string[],
+  ): Promise<{ spectrum: Complex | null; compare: Complex | null; status: string | null }> {
+    const targets: [SpectraCube, Complex][] = [[spectrumCube, spec]];
+    if (compareCube && cmp) targets.push([compareCube, cmp]);
+    const decisions = await Promise.all(
+      targets.map(async ([c]) => {
+        const first = studyGroup?.spectra.get(c.name)?.[0]?.file;
+        const mrs = studyGroup?.niftiMrs.get(c.name)?.[0]?.file;
+        const [dicom, header] = await Promise.all([
+          dicomProvenanceOf(first),
+          mrs ? readNiftiMrsHeader(mrs).catch(() => null) : null,
+        ]);
+        return seriesB0(c.name, dicom?.processingHistory, header?.processingApplied);
+      }),
+    );
+    const at = fieldAtMm(map, voxelCentreMm(spectrumCube, gridGeom, index));
+    const out: (Complex | null)[] = [null, null];
+    const shifted: string[] = [];
+    const kept: string[] = [];
+    let byName = false;
+    targets.forEach(([c, v], i) => {
+      const d = decisions[i];
+      if (d.corrected) {
+        kept.push(c.name);
+        return;
+      }
+      const why =
+        d.corrected === null
+          ? "Nothing records whether it is B0-corrected already."
+          : !at.ok
+            ? at.note
+            : unshiftableReason(c);
+      if (why || !at.ok) {
+        notes.push(`B0 correction (display): ${c.name} is not shifted. ${why}`);
+        return;
+      }
+      out[i] = shiftSpectrum(v, c, at.hz);
+      shifted.push(c.name);
+      byName ||= d.basis === "name";
+    });
+    const parts: string[] = [];
+    if (shifted.length > 0 && at.ok) {
+      const ppmShift = b0ShiftPpm(at.hz, spectrumCube);
+      const signed = (x: number, digits: number) => `${x >= 0 ? "+" : "-"}${Math.abs(x).toFixed(digits)}`;
+      parts.push(
+        `${shifted.join(" and ")} shifted by ${signed(ppmShift, 3)} ppm ` +
+          `(${map.name} ${signed(at.hz, 1)} Hz at voxel (${at.index.join(", ")}))`,
+      );
+      if (byName) parts.push("no B0 step recorded, so taken as uncorrected by name");
+    }
+    if (kept.length > 0) parts.push(`${kept.join(" and ")} already B0-corrected`);
+    return {
+      spectrum: out[0],
+      compare: out[1],
+      status: parts.length > 0 ? `B0 correction (display): ${parts.join("; ")}.` : null,
+    };
+  }
+
   async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
     const myToken = ++pickToken;
     const series = (base: string) =>
@@ -1131,6 +1264,7 @@
       compareRe = null;
       compareIm = null;
       voxelNotes = [];
+      b0Status = null;
       return;
     }
 
@@ -1176,6 +1310,7 @@
       compareRe = null;
       compareIm = null;
       cubeVoxel = null;
+      b0Status = null;
       return;
     }
     const [sx, sy, sz] = cubeIdx;
@@ -1237,10 +1372,18 @@
       ]);
       // A newer pick (or a variant change) superseded us — discard.
       if (myToken !== pickToken) return;
+      const b0 = b0DisplayOn && fieldMap
+        ? await b0Corrected(fieldMap, spectrumCube, idx, spec, cmpSel?.cube ?? null, cmp, notes)
+        : null;
+      if (myToken !== pickToken) return;
+      voxelNotes = [...notes];
+      b0Status = b0?.status ?? null;
+      const specShown = b0?.spectrum ?? spec;
+      const cmpShown = b0?.compare ?? cmp;
       const ax = ppmAxis(spectrumCube);
       ppm = ax;
-      spectrumRe = spec.real;
-      spectrumIm = spec.imag;
+      spectrumRe = specShown.real;
+      spectrumIm = specShown.imag;
       // Cross-grid calibration. The windowed and full series hold the SAME
       // spectrum on two grids, so the ratio of their magnitude integrals over
       // the fit window is the scale factor between the grids (1.0 for a
@@ -1252,7 +1395,7 @@
       fitGroupScale = 1;
       compareGridScale = 1;
       if (cal && calCube) {
-        const disp = ppmWindowMagIntegral(spec, spectrumCube, FIT_WINDOW_PPM);
+        const disp = ppmWindowMagIntegral(specShown, spectrumCube, FIT_WINDOW_PPM);
         const other = ppmWindowMagIntegral(cal, calCube, FIT_WINDOW_PPM);
         if (disp > 0 && other > 0) {
           if (calCube === windowCube) {
@@ -1276,11 +1419,11 @@
       // store it UNSCALED. The display gain (peak-matched within the visible
       // ppm window) is applied reactively by compareScale, so narrowing the
       // view rescales the overlay without re-reading the cube.
-      if (cmp && cmpSel) {
-        const cmpR = resampleOntoPpm(cmp, cmpSel.cube, ax);
+      if (cmpShown && cmpSel) {
+        const cmpR = resampleOntoPpm(cmpShown, cmpSel.cube, ax);
         compareRe = cmpR.real;
         compareIm = cmpR.imag;
-        compareSeriesLabel = cmpSel.label;
+        compareSeriesLabel = b0?.compare ? `${cmpSel.label}, B0 shifted` : cmpSel.label;
       } else {
         compareRe = null;
         compareIm = null;
@@ -1289,7 +1432,7 @@
       // so it's phase-independent). The full Spectra is non-zero across the
       // whole acquired range, so auto shows the full spectrum and only trims
       // exact-zero padding; a windowed/masked series would trim its zero tails.
-      const probeMag = rotatedProjection(spec.real, spec.imag, "abs", 0);
+      const probeMag = rotatedProjection(specShown.real, specShown.imag, "abs", 0);
       activePpmRange = computeActivePpmRange(ax, probeMag);
     } catch (e: unknown) {
       if (myToken !== pickToken) return;
@@ -1940,6 +2083,18 @@
       <button
         type="button"
         class="toggle-btn"
+        class:active={b0DisplayOn}
+        aria-pressed={b0DisplayOn}
+        disabled={!b0MapName}
+        onclick={() => {
+          fieldMapError = null;
+          b0DisplayOn = !b0DisplayOn;
+        }}
+        title={b0ToggleTitle}
+      >B0 correction (display)</button>
+      <button
+        type="button"
+        class="toggle-btn"
         class:active={autoScaleOn}
         aria-pressed={autoScaleOn}
         disabled={!compareOn || !comparePair}
@@ -2046,6 +2201,14 @@
       {#each voxelNotes as note}
         <p class="warn voxel-note" role="alert">⚠ {note}</p>
       {/each}
+      {#if fieldMapError}
+        <p class="warn voxel-note" role="alert">⚠ B0 correction (display) is off: {fieldMapError}</p>
+      {/if}
+      {#if b0DisplayOn && !fieldMap}
+        <p class="voxel-note b0-status">B0 correction (display): reading {b0MapName}...</p>
+      {:else if b0DisplayOn && b0Status}
+        <p class="voxel-note b0-status">{b0Status}</p>
+      {/if}
       <div class="panel">
         <Spectrum
           {ppm}
@@ -2430,6 +2593,9 @@
     max-width: none;
     margin: 0;
     font-size: 0.85rem;
+  }
+  .b0-status {
+    color: #9fb0c8;
   }
   .panel {
     background: #1a1a1a;
