@@ -69,6 +69,21 @@ export function variantIn(name: string): Variant {
 
 const VARIANT_SUFFIX_ALL = new RegExp(VARIANT_SUFFIX_PATTERN, "g");
 
+// "spectra" in any letter case: reconstruction-only outputs of older builds name the raw
+// series "<protocol>_spectra". Only this word; the suffixes keep their spelling.
+const SPECTRA_WORD = [..."spectra"].map((c) => `[${c.toUpperCase()}${c}]`).join("");
+const SPECTRA_SERIES = new RegExp(
+  `(^|_)${SPECTRA_WORD}(?=(?:_window)?(?:${VARIANT_SUFFIX_PATTERN})?(?:_phive|_spreg)?$)`,
+);
+
+/** The name with a trailing spectra series token spelled `Spectra`
+ *  (`proto_spectra` -> `proto_Spectra`, `spectra_window_walrus` ->
+ *  `Spectra_window_walrus`). Other names, `Spectra_tmppca` among them, are
+ *  returned as they are. */
+export function canonicalSpectraName(name: string): string {
+  return name.replace(SPECTRA_SERIES, "$1Spectra");
+}
+
 /** The name without its suppression suffix. */
 export function stripVariant(name: string): string {
   return name.replace(VARIANT_SUFFIX_ALL, "");
@@ -114,4 +129,38 @@ export function seriesKey(
     if (names.has(name)) return name;
   }
   return candidates[0];
+}
+
+/** The denoised DMI spectra, the main DMI output beside the scanner's raw `Spectra`. */
+export const DENOISED_SPECTRA = "Spectra_tmppca";
+
+/** The full-range spectrum series the panel opens for a variant: the denoised
+ *  DMI series when the study has one, `Spectra` of that variant otherwise. */
+export function fullSpectrumKey(
+  names: { has(name: string): boolean },
+  variant: Variant,
+  fitter: Fitter | null,
+): string {
+  if (variant === "raw" && names.has(DENOISED_SPECTRA)) return DENOISED_SPECTRA;
+  return seriesKey(names, "Spectra", variant, fitter);
+}
+
+/**
+ * The other full-range spectrum for the COMPARE overlay, with its legend
+ * label: the raw `Spectra` beside the denoised DMI series or a suppressed
+ * variant, the first suppressed series beside the raw one. Null when there is
+ * none.
+ */
+export function compareSeriesKey(
+  names: { has(name: string): boolean },
+  variant: Variant,
+): { name: string; label: string } | null {
+  const raw = { name: "Spectra", label: "raw" };
+  if (variant !== "raw") return names.has(raw.name) ? raw : null;
+  if (names.has(DENOISED_SPECTRA) && names.has(raw.name)) return raw;
+  for (const v of ["walrus", "L2"] as const) {
+    const name = seriesKey(names, "Spectra", v, null);
+    if (names.has(name)) return { name, label: v };
+  }
+  return null;
 }

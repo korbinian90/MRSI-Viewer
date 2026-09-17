@@ -47,6 +47,25 @@ describe("classify (name-based fast path)", () => {
     expect(r.arrayName).toBe(`Spectra_${w}`);
   });
 
+  it("finds the raw spectra series of a reconstruction-only export in either case", async () => {
+    const res = await classify([
+      makeFile("MRSpectroscopy_csi_fid_v1_spectra_00012.dcm"),
+      makeFile("MRSpectroscopy_csi_fid_v1_Spectra_00013.dcm"),
+      makeFile("MRSpectroscopy_proto_spectra_window_walrus_00014.dcm"),
+    ]);
+    expect(res.map((r) => [r.category, r.arrayName])).toEqual([
+      ["spectroscopy-dicom", "Spectra"],
+      ["spectroscopy-dicom", "Spectra"],
+      ["spectroscopy-dicom", "Spectra_window_walrus"],
+    ]);
+  });
+
+  it("keeps a spectra series outside the vocabulary under its own name", async () => {
+    const [r] = await classify([makeFile("MRSpectroscopy_proto_Spectra_tmppca_00003.dcm")]);
+    expect(r.category).toBe("spectroscopy-dicom");
+    expect(r.arrayName).toBe("proto_Spectra_tmppca");
+  });
+
   it("classifies windowed spectra DICOMs", async () => {
     const [r] = await classify([
       makeFile("MRSpectroscopy_proto_Spectra_window_L2_00007.dcm"),
@@ -328,6 +347,19 @@ describe("NIfTI-MRS companions (newer pipeline builds)", () => {
     expect(res[2].arrayName).toBe("Spectra_walinet");
   });
 
+  it("pairs a lower-case spectra NIfTI with its sidecar and companion", async () => {
+    const res = await classify([
+      makeFile("spectra.nii.gz"),
+      makeFile("spectra.grid.json"),
+      makeFile("spectra.mrs.nii.gz"),
+    ]);
+    expect(res.map((r) => [r.category, r.arrayName])).toEqual([
+      ["spectra-nifti", "Spectra"],
+      ["grid-sidecar", "Spectra"],
+      ["nifti-mrs", "Spectra"],
+    ]);
+  });
+
   it("keeps CITATIONS.txt out of the way", async () => {
     const [r] = await classify([makeFile("CITATIONS.txt")]);
     expect(r.category).toBe("ignored");
@@ -516,6 +548,24 @@ describe("FIRE DICOMs are classified by their tags", () => {
     expect(map.arrayName).toBe("NAA_crlb_walinet");
     expect(anat.category).toBe("anatomical-dicom");
     expect(anat.arrayName).toBe("PatrefImage");
+  });
+
+  it("names the raw series by SeriesDescription in either case, and leaves Spectra_tmppca alone", async () => {
+    const series = (seriesDescription: string, name: string) =>
+      fireDicom({
+        name,
+        relPath: `export/${name}`,
+        sop: SOP_SPECTROSCOPY,
+        seriesDescription,
+        protocolName: "csi_fid_v1",
+      });
+    const res = await classify([
+      series("csi_fid_v1_Spectra", "IM_0010.dcm"),
+      series("csi_fid_v1_spectra", "IM_0011.dcm"),
+      series("csi_fid_v1_Spectra_tmppca", "IM_0012.dcm"),
+      series("csi_fid_v1_Spectra_walrus", "IM_0013.dcm"),
+    ]);
+    expect(res.map((r) => r.arrayName)).toEqual(["Spectra", "Spectra", "Spectra_tmppca", "Spectra_walrus"]);
   });
 
   it.each(["walrus", "walinet"])("cuts a spectroscopy SeriesDescription to the short vocabulary (_%s)", async (w) => {

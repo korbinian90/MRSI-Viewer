@@ -13,7 +13,7 @@
 
 import dicomParser, { type DataSet } from "dicom-parser";
 import { extractSdiXml } from "./dicomHead";
-import { VARIANT_SUFFIX_PATTERN } from "./variants";
+import { canonicalSpectraName, VARIANT_SUFFIX_PATTERN } from "./variants";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
 export interface SpectralGrid {
@@ -799,7 +799,7 @@ const SERIES_SUFFIX = new RegExp(
 function deriveName(ds: DataSet, fname: string): string {
   const sd = ds.string("x0008103e");
   if (sd && sd.length > 0) {
-    const m = sd.match(SERIES_SUFFIX);
+    const m = canonicalSpectraName(sd).match(SERIES_SUFFIX);
     if (m) return m[0];
     return sd;
   }

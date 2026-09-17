@@ -2,7 +2,10 @@ import { describe, it, expect } from "vitest";
 import {
   availableFitters,
   availableVariants,
+  canonicalSpectraName,
+  compareSeriesKey,
   fitterOf,
+  fullSpectrumKey,
   pickPreferredVariant,
   seriesKey,
   stripVariant,
@@ -108,5 +111,51 @@ describe("VARIANT_LABELS", () => {
   it("names the unsuppressed variant by what it is", () => {
     expect(VARIANT_LABELS.raw).toBe("no suppression");
     expect(VARIANT_LABELS.walrus).toBe("WALRUS");
+  });
+});
+
+describe("canonicalSpectraName", () => {
+  it("spells the spectra series token Spectra whatever its case", () => {
+    expect(canonicalSpectraName("spectra")).toBe("Spectra");
+    expect(canonicalSpectraName("csi_fid_v1_spectra")).toBe("csi_fid_v1_Spectra");
+    expect(canonicalSpectraName("proto_SPECTRA")).toBe("proto_Spectra");
+    expect(canonicalSpectraName("spectra_window_walrus_spreg")).toBe("Spectra_window_walrus_spreg");
+    expect(canonicalSpectraName("spectra_L2")).toBe("Spectra_L2");
+  });
+
+  it("leaves names outside the spectra vocabulary alone", () => {
+    for (const n of ["Spectra_walrus", "Spectra_window", "Spectra_tmppca", "spectra_tmppca", "Fits_walrus", "NAA", "MRSpectra"]) {
+      expect(canonicalSpectraName(n)).toBe(n);
+    }
+    // The suffixes are not matched case-insensitively.
+    expect(canonicalSpectraName("spectra_WALRUS")).toBe("spectra_WALRUS");
+    expect(canonicalSpectraName("spectra_Window")).toBe("spectra_Window");
+  });
+});
+
+describe("the spectrum a study opens with, and its compare trace", () => {
+  it("opens the denoised DMI series and compares it with the raw Spectra", () => {
+    const dmi = new Set(["Spectra", "Spectra_tmppca"]);
+    expect(fullSpectrumKey(dmi, "raw", null)).toBe("Spectra_tmppca");
+    expect(compareSeriesKey(dmi, "raw")).toEqual({ name: "Spectra", label: "raw" });
+    // Without the raw series there is nothing to compare with.
+    expect(compareSeriesKey(new Set(["Spectra_tmppca"]), "raw")).toBeNull();
+  });
+
+  it("keeps the behaviour of studies without Spectra_tmppca", () => {
+    const names = new Set(["Spectra", "Spectra_walrus", "Spectra_window_walrus"]);
+    expect(fullSpectrumKey(names, "walrus", null)).toBe("Spectra_walrus");
+    expect(fullSpectrumKey(names, "raw", null)).toBe("Spectra");
+    expect(compareSeriesKey(names, "walrus")).toEqual({ name: "Spectra", label: "raw" });
+    expect(compareSeriesKey(names, "raw")).toEqual({ name: "Spectra_walrus", label: "walrus" });
+    expect(compareSeriesKey(new Set(["Spectra", "Spectra_walinet"]), "raw")).toEqual({
+      name: "Spectra_walinet",
+      label: "walrus",
+    });
+    expect(compareSeriesKey(new Set(["Spectra"]), "raw")).toBeNull();
+  });
+
+  it("does not take a lower-case or differently named denoised series for it", () => {
+    expect(fullSpectrumKey(new Set(["Spectra", "spectra_tmppca"]), "raw", null)).toBe("Spectra");
   });
 });

@@ -84,7 +84,7 @@ export function inferVariant(name: string): MapVariant {
   return variantIn(n);
 }
 
-const NIFTI_READERS: Record<number, [bytes: number, read: (dv: DataView, o: number, le: boolean) => number]> = {
+export const NIFTI_READERS: Record<number, [bytes: number, read: (dv: DataView, o: number, le: boolean) => number]> = {
   2: [1, (dv, o) => dv.getUint8(o)],
   4: [2, (dv, o, le) => dv.getInt16(o, le)],
   8: [4, (dv, o, le) => dv.getInt32(o, le)],
