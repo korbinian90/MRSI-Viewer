@@ -130,3 +130,37 @@ export function seriesKey(
   }
   return candidates[0];
 }
+
+/** The denoised DMI spectra, the main DMI output beside the scanner's raw `Spectra`. */
+export const DENOISED_SPECTRA = "Spectra_tmppca";
+
+/** The full-range spectrum series the panel opens for a variant: the denoised
+ *  DMI series when the study has one, `Spectra` of that variant otherwise. */
+export function fullSpectrumKey(
+  names: { has(name: string): boolean },
+  variant: Variant,
+  fitter: Fitter | null,
+): string {
+  if (variant === "raw" && names.has(DENOISED_SPECTRA)) return DENOISED_SPECTRA;
+  return seriesKey(names, "Spectra", variant, fitter);
+}
+
+/**
+ * The other full-range spectrum for the COMPARE overlay, with its legend
+ * label: the raw `Spectra` beside the denoised DMI series or a suppressed
+ * variant, the first suppressed series beside the raw one. Null when there is
+ * none.
+ */
+export function compareSeriesKey(
+  names: { has(name: string): boolean },
+  variant: Variant,
+): { name: string; label: string } | null {
+  const raw = { name: "Spectra", label: "raw" };
+  if (variant !== "raw") return names.has(raw.name) ? raw : null;
+  if (names.has(DENOISED_SPECTRA) && names.has(raw.name)) return raw;
+  for (const v of ["walrus", "L2"] as const) {
+    const name = seriesKey(names, "Spectra", v, null);
+    if (names.has(name)) return { name, label: v };
+  }
+  return null;
+}

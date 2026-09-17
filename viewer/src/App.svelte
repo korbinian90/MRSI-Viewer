@@ -68,8 +68,10 @@
   import {
     availableFitters,
     availableVariants,
+    compareSeriesKey,
     fitterOf,
     FITTER_INTERNAL,
+    fullSpectrumKey,
     pickPreferredVariant,
     seriesKey,
     stripVariant,
@@ -1056,7 +1058,7 @@
     f: Fitter | null,
     shown: { role: string; name: string }[],
   ): Promise<ProvenanceRecord> {
-    const key = seriesKey(g.spectra, "Spectra", v, f);
+    const key = fullSpectrumKey(g.spectra, v, f);
     const seriesName = g.spectra.has(key) ? key : [...g.spectra.keys()][0];
     const first = (seriesName ? g.spectra.get(seriesName)?.[0]?.file : null) ?? null;
     const isNifti = (file: File) => file.name.endsWith(".nii") || file.name.endsWith(".nii.gz");
@@ -1121,7 +1123,7 @@
       ["windowed spectrum", "Spectra_window"],
       ["spectrum", "Spectra"],
     ]) {
-      const key = seriesKey(g.spectra, base, v, f);
+      const key = base === "Spectra" ? fullSpectrumKey(g.spectra, v, f) : seriesKey(g.spectra, base, v, f);
       if (g.spectra.has(key)) add(role, key);
     }
     if (compareOn && comparePair) add("compare", comparePair.cube.name);
@@ -1136,20 +1138,13 @@
     };
   });
 
-  /** The "other" full-range spectrum for the COMPARE overlay: raw when a
-   *  suppressed variant is active, the first suppressed series when raw is.
-   *  Available in every view — in the windowed view it is resampled onto the
-   *  windowed axis and shows across the fit window. */
+  /** The "other" full-range spectrum for the COMPARE overlay (see
+   *  compareSeriesKey). Available in every view — in the windowed view it is
+   *  resampled onto the windowed axis and shows across the fit window. */
   const comparePair = $derived.by((): { cube: SpectraCube; label: string } | null => {
-    if (activeVariant === "raw") {
-      for (const v of ["walrus", "L2"] as const) {
-        const c = spectraCubes.get(seriesKey(spectraCubes, "Spectra", v, null));
-        if (c) return { cube: c, label: v };
-      }
-      return null;
-    }
-    const c = spectraCubes.get("Spectra");
-    return c ? { cube: c, label: "raw" } : null;
+    const pick = compareSeriesKey(spectraCubes, activeVariant);
+    const c = pick ? spectraCubes.get(pick.name) : undefined;
+    return c && pick ? { cube: c, label: pick.label } : null;
   });
 
   type Complex = { real: Float32Array; imag: Float32Array };
@@ -1243,7 +1238,7 @@
     // window series; otherwise use the full Spectra. Either way fall back to
     // whichever exists so brain voxels outside the VOI (full only) and
     // window-only exports both still render.
-    const fullCube = series("Spectra");
+    const fullCube = spectraCubes.get(fullSpectrumKey(spectraCubes, activeVariant, activeFitter));
     const windowCube = series("Spectra_window");
     const spectrumCube =
       (useWindowedSeries && windowCube ? windowCube : (fullCube ?? windowCube)) ??
