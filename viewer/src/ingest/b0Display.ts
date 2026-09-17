@@ -12,7 +12,7 @@ import { parseNifti1Header } from "./dmi";
 import { NIFTI_READERS } from "./map";
 import { parseProcessingHistory } from "./processingHistory";
 import { invertAffine4, type GridGeometry, type SpectraCube } from "./spectra";
-import { stripFitter, variantOf } from "./variants";
+import { canonicalSpectraName, stripFitter, variantOf } from "./variants";
 
 type Vec3 = [number, number, number];
 type Complex = { real: Float32Array; imag: Float32Array };
@@ -138,7 +138,7 @@ export function seriesB0(name: string, history?: string[] | null, processingAppl
   if (methods.length > 0) {
     return { corrected: methods.some((m) => m.trim().toLowerCase() === "b0 correction"), basis: "record" };
   }
-  const n = stripFitter(name);
+  const n = stripFitter(canonicalSpectraName(name));
   if (n === "Spectra") return { corrected: false, basis: "name" };
   if (variantOf(name) !== "raw" || /^(Spectra_window|Fits|Baselines)(_|$)/.test(n)) {
     return { corrected: true, basis: "name" };

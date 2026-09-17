@@ -197,6 +197,7 @@ describe("seriesB0", () => {
   it("takes the plain Spectra series as the uncorrected scanner reconstruction without a record", () => {
     expect(seriesB0("Spectra")).toEqual({ corrected: false, basis: "name" });
     expect(seriesB0("Spectra", ["ICE"])).toEqual({ corrected: false, basis: "name" });
+    expect(seriesB0("spectra")).toEqual({ corrected: false, basis: "name" });
   });
 
   it("takes suppressed and fitted series as corrected", () => {
@@ -207,6 +208,8 @@ describe("seriesB0", () => {
 
   it("does not decide for a series outside the naming contract", () => {
     expect(seriesB0("dmi_recon").corrected).toBeNull();
+    expect(seriesB0("Spectra_tmppca").corrected).toBeNull();
+    expect(seriesB0("spectra_window").corrected).toBe(true);
   });
 });
 

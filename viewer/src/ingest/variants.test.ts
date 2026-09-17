@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   availableFitters,
   availableVariants,
+  canonicalSpectraName,
   fitterOf,
   pickPreferredVariant,
   seriesKey,
@@ -108,5 +109,24 @@ describe("VARIANT_LABELS", () => {
   it("names the unsuppressed variant by what it is", () => {
     expect(VARIANT_LABELS.raw).toBe("no suppression");
     expect(VARIANT_LABELS.walrus).toBe("WALRUS");
+  });
+});
+
+describe("canonicalSpectraName", () => {
+  it("spells the spectra series token Spectra whatever its case", () => {
+    expect(canonicalSpectraName("spectra")).toBe("Spectra");
+    expect(canonicalSpectraName("csi_fid_v1_spectra")).toBe("csi_fid_v1_Spectra");
+    expect(canonicalSpectraName("proto_SPECTRA")).toBe("proto_Spectra");
+    expect(canonicalSpectraName("spectra_window_walrus_spreg")).toBe("Spectra_window_walrus_spreg");
+    expect(canonicalSpectraName("spectra_L2")).toBe("Spectra_L2");
+  });
+
+  it("leaves names outside the spectra vocabulary alone", () => {
+    for (const n of ["Spectra_walrus", "Spectra_window", "Spectra_tmppca", "spectra_tmppca", "Fits_walrus", "NAA", "MRSpectra"]) {
+      expect(canonicalSpectraName(n)).toBe(n);
+    }
+    // The suffixes are not matched case-insensitively.
+    expect(canonicalSpectraName("spectra_WALRUS")).toBe("spectra_WALRUS");
+    expect(canonicalSpectraName("spectra_Window")).toBe("spectra_Window");
   });
 });

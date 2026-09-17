@@ -69,6 +69,21 @@ export function variantIn(name: string): Variant {
 
 const VARIANT_SUFFIX_ALL = new RegExp(VARIANT_SUFFIX_PATTERN, "g");
 
+// "spectra" in any letter case: reconstruction-only outputs of older builds name the raw
+// series "<protocol>_spectra". Only this word; the suffixes keep their spelling.
+const SPECTRA_WORD = [..."spectra"].map((c) => `[${c.toUpperCase()}${c}]`).join("");
+const SPECTRA_SERIES = new RegExp(
+  `(^|_)${SPECTRA_WORD}(?=(?:_window)?(?:${VARIANT_SUFFIX_PATTERN})?(?:_phive|_spreg)?$)`,
+);
+
+/** The name with a trailing spectra series token spelled `Spectra`
+ *  (`proto_spectra` -> `proto_Spectra`, `spectra_window_walrus` ->
+ *  `Spectra_window_walrus`). Other names, `Spectra_tmppca` among them, are
+ *  returned as they are. */
+export function canonicalSpectraName(name: string): string {
+  return name.replace(SPECTRA_SERIES, "$1Spectra");
+}
+
 /** The name without its suppression suffix. */
 export function stripVariant(name: string): string {
   return name.replace(VARIANT_SUFFIX_ALL, "");

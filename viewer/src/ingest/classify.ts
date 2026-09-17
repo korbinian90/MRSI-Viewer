@@ -10,7 +10,7 @@
 
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
 import { parseIsmrmrdMeta } from "./provenance";
-import { VARIANT_SUFFIX_PATTERN } from "./variants";
+import { canonicalSpectraName, VARIANT_SUFFIX_PATTERN } from "./variants";
 
 export type FileCategory =
   | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
@@ -133,7 +133,7 @@ async function classifyOne(file: File): Promise<ClassifiedFile> {
     return {
       file,
       category: "grid-sidecar",
-      arrayName: file.name.slice(0, -".grid.json".length),
+      arrayName: canonicalSpectraName(file.name.slice(0, -".grid.json".length)),
     };
   }
   // meta.json (study meta) and any other loose .json (e.g. a DMI spectral
@@ -152,7 +152,7 @@ async function classifyOne(file: File): Promise<ClassifiedFile> {
 }
 
 async function classifyNifti(file: File): Promise<ClassifiedFile> {
-  const stem = stripNiftiSuffix(file.name);
+  const stem = canonicalSpectraName(stripNiftiSuffix(file.name));
   // NIfTI-MRS companion written alongside a full-grid spectra series by
   // newer pipeline builds. It holds the same voxels as <name>.nii.gz but in the
   // time domain, with the spectral grid in an ecode-44 header extension instead
@@ -163,7 +163,7 @@ async function classifyNifti(file: File): Promise<ClassifiedFile> {
     return {
       file,
       category: "nifti-mrs",
-      arrayName: stem.slice(0, -".mrs".length),
+      arrayName: canonicalSpectraName(stem.slice(0, -".mrs".length)),
     };
   }
   // Naming wins over datatype. PrescanImage is written complex by the offline
@@ -264,7 +264,7 @@ function classifyDicomByName(file: File): ClassifiedFile | null {
       .replace(TRAILING_NUMBER, "");
     // Pin to the known suffix vocabulary so callers get "Spectra_walrus",
     // not "csi_fid_SampleCrt_v1_Dev_Spectra_walrus".
-    const m = stem.match(SPECTRO_SUFFIX);
+    const m = canonicalSpectraName(stem).match(SPECTRO_SUFFIX);
     const arrayName = m ? m[1] : stem;
     return { file, category: "spectroscopy-dicom", arrayName };
   }
@@ -309,7 +309,7 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
   if (sopClassUid === SOP_MR_SPECTROSCOPY || sopClassUid === SOP_SIEMENS_CSA_NON_IMAGE) {
     // Normalize to the short vocabulary ("Spectra_walrus", "Fits_walrus", etc.)
     // so spectraCubes keys match what updateSpectrumPanel looks up.
-    const specMatch = desc.match(SPECTRO_SUFFIX);
+    const specMatch = canonicalSpectraName(desc).match(SPECTRO_SUFFIX);
     const shortName = specMatch ? specMatch[1] : desc;
     return { ...common, category: "spectroscopy-dicom", arrayName: shortName || undefined };
   }
