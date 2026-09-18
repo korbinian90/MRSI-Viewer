@@ -205,6 +205,21 @@ describe("classify (Part1 / LCModel layout)", () => {
     expect(pkgs[0].name).toBe("chain");
   });
 
+  it("opens the study with spectra first, whatever order the browser lists", async () => {
+    // A FIRE standalone output: results in rep_1/, intermediates in steps/rep_1/,
+    // which the study-dir rule files as a separate study "steps".
+    const results = ["Spectra_walrus.nii.gz", "NAA_walrus.nii.gz", "PatrefImage.nii.gz"].map((n) =>
+      makeFile(n, `run/rep_1/${n}`),
+    );
+    const steps = ["csi.nii.gz", "musical.nii.gz", "prescan.nii.gz"].map((n) =>
+      makeFile(n, `run/steps/rep_1/${n}`),
+    );
+    for (const files of [[...steps, ...results], [...results, ...steps]]) {
+      const pkgs = groupFilesByStudy(await classify(files));
+      expect(pkgs.map((p) => p.name)).toEqual(["run", "steps"]);
+    }
+  });
+
   it("keeps Parameters.mat with its coords when a parent folder is dropped", async () => {
     const files = await classify(
       ["cohort/a", "cohort/b"].flatMap((root) =>

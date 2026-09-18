@@ -521,7 +521,22 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
     });
   }
 
-  return packages;
+  // The app opens the first package. The browser lists a folder's files in no
+  // fixed order, so rank by what there is to show: a FIRE output's steps/
+  // intermediates must not open ahead of its results. The sort is stable.
+  return packages.sort((a, b) => studyContent(b) - studyContent(a));
+}
+
+/** Spectra count most, then maps and LCModel results; anatomicals alone are
+ *  not a study to open. */
+function studyContent(pkg: StudyPackage): number {
+  let n = 0;
+  for (const cf of pkg.files) {
+    if (cf.category === "spectra-nifti" || cf.category === "spectroscopy-dicom") n += 1000;
+    else if (cf.category === "map-nifti" || cf.category === "map-dicom") n += 10;
+    else if (cf.category === "lcmodel-coord") n += 1;
+  }
+  return n;
 }
 
 // ----- Cross-check (adding files to an already-loaded study) ----------------

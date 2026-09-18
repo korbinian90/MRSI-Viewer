@@ -90,6 +90,9 @@
 
   let container: HTMLDivElement;
   let plot: uPlot | null = null;
+  /** Whether the plot holds real traces rather than the empty frame. Plain,
+   *  not $state: it is bookkeeping for the effect below, not something to track. */
+  let showingData = false;
 
   /** Two palettes: dark matches the rest of the viewer UI, light is tuned
    *  for paper figures (high contrast on white, common publication colours).
@@ -516,16 +519,20 @@
     const vis = visibleTraces();
     const haveAnyTrace = !!(vis.spectrum ?? vis.compare ?? vis.fit ?? vis.baseline ?? vis.residual);
     if (!ppm || !haveAnyTrace) {
-      // No real data — keep showing the placeholder axis frame.
-      // (We don't rebuild here on every ppmRange change while empty — it'd
-      // be wasted work and the placeholder ppm spans the full default range
-      // anyway.)
+      // No real data. If the plot still shows the last voxel's traces (a new
+      // study, or one without spectra), swap it for the empty frame once;
+      // otherwise the placeholder is already up and is left alone.
+      if (showingData) {
+        buildPlot(placeholderData());
+        showingData = false;
+      }
       return;
     }
     // Real data — rebuild with the actual traces. We always rebuild rather
     // than setData because uPlot's y-axis can get stuck in `u-off` state
     // when transitioning from all-null traces.
     buildPlot(dataArrays(ppm, vis) as unknown as uPlot.AlignedData);
+    showingData = true;
   });
 </script>
 
