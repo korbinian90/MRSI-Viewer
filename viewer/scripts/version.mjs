@@ -37,6 +37,13 @@ function readVersion() {
   return pkg.version;
 }
 
+/** File name of the built page, e.g. voxelspectrum-viewer-v0.10.0.html, so a
+ *  shared copy says what it is before it is opened. Dev builds end in -dev. */
+export function artifactName(version, isRelease) {
+  const { name } = JSON.parse(readFileSync(PACKAGE_JSON, "utf8"));
+  return `${name}-v${version}${isRelease ? "" : "-dev"}.html`;
+}
+
 /** Today as YYYY-MM-DD (local time). */
 function today() {
   const d = new Date();
@@ -103,12 +110,14 @@ export function getVersionInfo() {
   // scripts) must not flag an otherwise-clean release build as dirty.
   const dirty = git("status --porcelain --untracked-files=no", root) !== "";
   const changelog = latestChangelog(root, version);
+  const isRelease = !!process.env.RELEASE_BUILD;
   return {
     version,
     hash: hashRaw || "unknown",
     buildDate: today(),
     dirty,
-    isRelease: !!process.env.RELEASE_BUILD,
+    isRelease,
+    artifactName: artifactName(version, isRelease),
     changelog,
     changelogShort: shortChangelog(changelog),
     repoRoot: root,

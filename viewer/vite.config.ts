@@ -1,4 +1,6 @@
-import { defineConfig } from "vite";
+import { copyFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { getVersionInfo } from "./scripts/version.mjs";
@@ -7,6 +9,22 @@ import { debugFs } from "./vite/debugFs";
 // Read version / git / changelog once at config-load time and bake the values
 // in as compile-time constants. The badge in the UI reads these globals.
 const v = getVersionInfo();
+
+/** Also write the page as v.artifactName, the file to share. index.html stays
+ *  for `vite preview`. */
+function namedArtifact(): Plugin {
+  let outDir = "";
+  return {
+    name: "named-artifact",
+    apply: "build",
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      copyFileSync(resolve(outDir, "index.html"), resolve(outDir, v.artifactName));
+    },
+  };
+}
 
 export default defineConfig({
   define: {
@@ -19,7 +37,7 @@ export default defineConfig({
     __CHANGELOG_SHORT__: JSON.stringify(v.changelogShort),
   },
   // debugFs() is apply:"serve" — dev-server only, absent from the built bundle.
-  plugins: [svelte(), debugFs(), viteSingleFile()],
+  plugins: [svelte(), debugFs(), viteSingleFile(), namedArtifact()],
   // @niivue/dcm2niix constructs its WASM Web Worker via
   //   new Worker(new URL("./worker.js", import.meta.url), { type: "module" })
   // Vite's default dep optimisation pre-bundles index.js into

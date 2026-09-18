@@ -13,7 +13,7 @@
 // The version is the single source of truth in package.json. Bump it there
 // (and move CHANGELOG [Unreleased] items into a dated section) before releasing.
 import { execSync } from "node:child_process";
-import { getVersionInfo } from "./version.mjs";
+import { artifactName, getVersionInfo } from "./version.mjs";
 
 function fail(msg) {
   console.error(`\nERROR: ${msg}\n`);
@@ -125,9 +125,10 @@ console.log("=========================================");
 console.log(`  version:  ${version}`);
 console.log(`  commit:   ${info.hash}`);
 console.log(`  built:    ${info.buildDate}`);
-console.log(`  artifact: viewer/dist/index.html (single self-contained file)`);
+const artifact = artifactName(version, true);
+console.log(`  artifact: viewer/dist/${artifact} (single self-contained file)`);
 console.log("");
 console.log("Next steps:");
-console.log(`  - Share viewer/dist/index.html with users.`);
+console.log(`  - Share viewer/dist/${artifact} with users.`);
 console.log(`  - If/when a remote is configured: git push && git push --tags`);
 console.log("");
