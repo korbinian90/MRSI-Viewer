@@ -523,20 +523,17 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
 
   // The app opens the first package. The browser lists a folder's files in no
   // fixed order, so rank by what there is to show: a FIRE output's steps/
-  // intermediates must not open ahead of its results. The sort is stable.
-  return packages.sort((a, b) => studyContent(b) - studyContent(a));
+  // intermediates must not open ahead of its results. The rank counts kinds,
+  // not files, and the sort is stable, so studies with the same kinds of data
+  // keep the order they were listed in.
+  return packages.sort((a, b) => studyRank(b) - studyRank(a));
 }
 
-/** Spectra count most, then maps and LCModel results; anatomicals alone are
- *  not a study to open. */
-function studyContent(pkg: StudyPackage): number {
-  let n = 0;
-  for (const cf of pkg.files) {
-    if (cf.category === "spectra-nifti" || cf.category === "spectroscopy-dicom") n += 1000;
-    else if (cf.category === "map-nifti" || cf.category === "map-dicom") n += 10;
-    else if (cf.category === "lcmodel-coord") n += 1;
-  }
-  return n;
+/** 2 for anything with spectra (LCModel coords included), plus 1 for maps. */
+function studyRank(pkg: StudyPackage): number {
+  const has = (...cats: FileCategory[]) => pkg.files.some((cf) => cats.includes(cf.category));
+  return (has("spectra-nifti", "spectroscopy-dicom", "lcmodel-coord") ? 2 : 0) +
+    (has("map-nifti", "map-dicom") ? 1 : 0);
 }
 
 // ----- Cross-check (adding files to an already-loaded study) ----------------

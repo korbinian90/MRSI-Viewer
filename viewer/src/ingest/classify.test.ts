@@ -214,10 +214,28 @@ describe("classify (Part1 / LCModel layout)", () => {
     const steps = ["csi.nii.gz", "musical.nii.gz", "prescan.nii.gz"].map((n) =>
       makeFile(n, `run/steps/rep_1/${n}`),
     );
-    for (const files of [[...steps, ...results], [...results, ...steps]]) {
+    // Many more intermediates than results must not tip it either.
+    const manySteps = Array.from({ length: 200 }, (_, i) => makeFile(`m${i}.nii.gz`, `run/steps/rep_1/m${i}.nii.gz`));
+    for (const files of [[...steps, ...manySteps, ...results], [...results, ...steps]]) {
       const pkgs = groupFilesByStudy(await classify(files));
       expect(pkgs.map((p) => p.name)).toEqual(["run", "steps"]);
     }
+  });
+
+  it("ranks LCModel coords as spectra, above a study with maps only", async () => {
+    const maps = ["NAA.nii.gz", "tCr.nii.gz"].map((n) => makeFile(n, `cohort/b/x/${n}`));
+    const coords = [makeFile("NoName_x01_y01_z01.coord", "cohort/a/spectra/CoordFiles/NoName_x01_y01_z01.coord")];
+    const pkgs = groupFilesByStudy(await classify([...maps, ...coords]));
+    expect(pkgs.map((p) => p.name)).toEqual(["a", "b"]);
+  });
+
+  it("keeps the listing order of studies with the same kinds of data", async () => {
+    const study = (sub: string, nMaps: number) => [
+      makeFile("Spectra_walrus.nii.gz", `cohort/${sub}/rep_1/Spectra_walrus.nii.gz`),
+      ...Array.from({ length: nMaps }, (_, i) => makeFile(`M${i}.nii.gz`, `cohort/${sub}/rep_1/M${i}.nii.gz`)),
+    ];
+    const pkgs = groupFilesByStudy(await classify([...study("sub-01", 40), ...study("sub-02", 60)]));
+    expect(pkgs.map((p) => p.name)).toEqual(["sub-01", "sub-02"]);
   });
 
   it("keeps Parameters.mat with its coords when a parent folder is dropped", async () => {
