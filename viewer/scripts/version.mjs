@@ -117,7 +117,8 @@ export function getVersionInfo() {
     buildDate: today(),
     dirty,
     isRelease,
-    artifactName: artifactName(version, isRelease),
+    // Named like the badge: only a clean release build drops the -dev.
+    artifactName: artifactName(version, isRelease && !dirty),
     changelog,
     changelogShort: shortChangelog(changelog),
     repoRoot: root,

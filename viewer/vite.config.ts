@@ -1,4 +1,4 @@
-import { copyFileSync } from "node:fs";
+import { copyFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
@@ -20,8 +20,11 @@ function namedArtifact(): Plugin {
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir);
     },
+    // Runs even when the build failed after emptying dist; the build's own
+    // error must stay the one reported.
     closeBundle() {
-      copyFileSync(resolve(outDir, "index.html"), resolve(outDir, v.artifactName));
+      const page = resolve(outDir, "index.html");
+      if (existsSync(page)) copyFileSync(page, resolve(outDir, v.artifactName));
     },
   };
 }
