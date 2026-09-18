@@ -223,6 +223,9 @@
   let fitWindowOn = $state(false);
   /** "B0 correction (display)": shift uncorrected spectra by the B0 map. */
   let b0DisplayOn = $state(false);
+  /** Whether the display B0 correction has anything on screen to shift: the drawn
+   *  spectrum or the overlay is a full spectrum the pipeline did not correct. */
+  let b0Shiftable = $state(false);
   /** The study's B0 map, read when the option is first switched on. */
   let fieldMap = $state<FieldMap | null>(null);
   let fieldMapError = $state<string | null>(null);
@@ -986,6 +989,9 @@
   const b0ToggleTitle = $derived(
     !b0MapName
       ? "No B0 map (B0map_Hz) in this study, so there is no field to correct the spectra with."
+      : !b0Shiftable
+        ? "Nothing on screen to correct: the spectrum shown is B0-corrected already, or is a fit-window slice. " +
+          "Show the raw spectra (no suppression), or overlay them with RAW SPECTRA, to correct them for display."
       : fieldMapError
         ? fieldMapError
         : "Shift each spectrum that is not B0-corrected yet (the scanner's raw Spectra) by its voxel's value in " +
@@ -1150,6 +1156,88 @@
 
   type Complex = { real: Float32Array; imag: Float32Array };
 
+  /** Whether a series is B0-corrected already, from what its files record. */
+  async function b0DecisionOf(c: SpectraCube) {
+    const first = studyGroup?.spectra.get(c.name)?.[0];
+    // Part1 runs say so in Parameters.mat, which classify carried onto the files.
+    if (first?.b0Corrected !== undefined) return { corrected: first.b0Corrected, basis: "record" as const };
+    const mrs = studyGroup?.niftiMrs.get(c.name)?.[0]?.file;
+    const [dicom, header] = await Promise.all([
+      dicomProvenanceOf(first?.file),
+      mrs ? readNiftiMrsHeader(mrs).catch(() => null) : null,
+    ]);
+    return seriesB0(c.name, dicom?.processingHistory, header?.processingApplied);
+  }
+
+  /** The cube the spectrum panel draws from, chosen as a pick chooses it. */
+  const displayedSpectrumCube = $derived.by((): SpectraCube | null => {
+    const fullCube = spectraCubes.get(fullSpectrumKey(spectraCubes, activeVariant, activeFitter));
+    const windowCube = spectraCubes.get(seriesKey(spectraCubes, "Spectra_window", activeVariant, activeFitter));
+    return (
+      (useWindowedSeries && windowCube ? windowCube : (fullCube ?? windowCube)) ??
+      (spectraCubes.size === 1 ? (spectraCubes.values().next().value ?? null) : null)
+    );
+  });
+
+  // Keeps b0Shiftable (declared with the other B0 state) in step with the screen.
+  $effect(() => {
+    const targets = [displayedSpectrumCube, compareOn ? (comparePair?.cube ?? null) : null].filter(
+      (c): c is SpectraCube => c !== null,
+    );
+    let alive = true;
+    void Promise.all(
+      targets.map(async (c) => !unshiftableReason(c) && (await b0DecisionOf(c)).corrected === false),
+    ).then((found) => {
+      if (!alive) return;
+      b0Shiftable = found.some(Boolean);
+      if (!b0Shiftable) b0DisplayOn = false;
+    });
+    return () => {
+      alive = false;
+    };
+  });
+
+  /** The overlay button names what it overlays: the raw spectra while a suppressed
+   *  variant is shown, the suppressed ones while the raw spectra are. */
+  const compareButtonLabel = $derived(
+    comparePair && comparePair.label !== "raw" ? `${comparePair.label.toUpperCase()} SPECTRA` : "RAW SPECTRA",
+  );
+
+  /** Spectra read voxel by voxel from their files (scanner DICOMs); slow over a network share. */
+  const cubesOnDisk = $derived([...spectraCubes.values()].filter((c) => !c.file.name.endsWith(".f32")));
+  const onDiskBytes = $derived(
+    cubesOnDisk.reduce((n, c) => n + (c.files ? c.files.reduce((m, f) => m + f.size, 0) : c.file.size), 0),
+  );
+  let preloading = $state(false);
+  const sizeLabel = (bytes: number) =>
+    bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+
+  /** Read the spectra files into memory, so voxel picks no longer go back to disk. */
+  async function preloadSpectra(): Promise<void> {
+    const gb = onDiskBytes / 1024 ** 3;
+    if (gb > 2 && !confirm(`Load ${sizeLabel(onDiskBytes)} of spectra into memory?`)) return;
+    preloading = true;
+    try {
+      // Named .f32 like the cubes the NIfTI loaders build in memory.
+      const inMemory = async (f: File) => new File([await f.arrayBuffer()], `${f.name}.f32`);
+      const next = new Map(spectraCubes);
+      for (const [key, c] of next) {
+        if (c.file.name.endsWith(".f32")) continue;
+        next.set(key, {
+          ...c,
+          file: await inMemory(c.file),
+          files: c.files ? await Promise.all(c.files.map(inMemory)) : undefined,
+        });
+      }
+      spectraCubes = next;
+      voxelCache.clear();
+    } catch (e: unknown) {
+      error = `Loading the spectra into memory failed: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      preloading = false;
+    }
+  }
+
   /**
    * The display B0 correction at one voxel: the spectrum and compare traces
    * shifted by the voxel's B0 map value where their series is not corrected
@@ -1167,17 +1255,7 @@
   ): Promise<{ spectrum: Complex | null; compare: Complex | null; status: string | null }> {
     const targets: [SpectraCube, Complex][] = [[spectrumCube, spec]];
     if (compareCube && cmp) targets.push([compareCube, cmp]);
-    const decisions = await Promise.all(
-      targets.map(async ([c]) => {
-        const first = studyGroup?.spectra.get(c.name)?.[0]?.file;
-        const mrs = studyGroup?.niftiMrs.get(c.name)?.[0]?.file;
-        const [dicom, header] = await Promise.all([
-          dicomProvenanceOf(first),
-          mrs ? readNiftiMrsHeader(mrs).catch(() => null) : null,
-        ]);
-        return seriesB0(c.name, dicom?.processingHistory, header?.processingApplied);
-      }),
-    );
+    const decisions = await Promise.all(targets.map(([c]) => b0DecisionOf(c)));
     const at = fieldAtMm(map, voxelCentreMm(spectrumCube, gridGeom, index));
     const out: (Complex | null)[] = [null, null];
     const shifted: string[] = [];
@@ -1901,7 +1979,6 @@
             <li class="muted">{studyGroup.ignored} ignored (.ima/.IceHead/etc.)</li>
           {/if}
         </ul>
-        <ProvenancePanel record={provenance} />
       </section>
     {/if}
   </div>
@@ -1939,6 +2016,7 @@
           bind:selected={selectedMapName}
           bind:opacity={overlayOpacity}
         />
+        <ProvenancePanel record={provenance} />
         <label class="cmap-picker">
           Colormap
           <select
@@ -2081,19 +2159,28 @@
         title={comparePair
           ? `Overlay the ${comparePair.label} full-range spectrum, gain-matched to the primary within the visible ppm window (the applied × factor shows in the legend).`
           : "No second full-range spectrum available to compare against."}
-      >COMPARE</button>
+      >{compareButtonLabel}</button>
       <button
         type="button"
         class="toggle-btn"
         class:active={b0DisplayOn}
         aria-pressed={b0DisplayOn}
-        disabled={!b0MapName}
+        disabled={!b0MapName || !b0Shiftable}
         onclick={() => {
           fieldMapError = null;
           b0DisplayOn = !b0DisplayOn;
         }}
         title={b0ToggleTitle}
       >B0 correction (display)</button>
+      {#if cubesOnDisk.length > 0}
+        <button
+          type="button"
+          class="toggle-btn"
+          disabled={preloading}
+          onclick={preloadSpectra}
+          title="The spectra are read from their files at every voxel pick, which keeps memory low but is slow when the files sit on a network share. Load them into memory once instead."
+        >{preloading ? "Loading spectra" : `Load spectra (${sizeLabel(onDiskBytes)})`}</button>
+      {/if}
       <button
         type="button"
         class="toggle-btn"

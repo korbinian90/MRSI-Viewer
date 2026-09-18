@@ -54,11 +54,28 @@
 </script>
 
 {#if record && hasProvenance(record)}
-  <details class="provenance">
-    <summary>
-      Provenance
-      <span class="source">from {PROVENANCE_SOURCE_LABELS[record.source]}</span>
-    </summary>
+  <!-- A popover floats above the page, so opening it moves nothing, and it closes
+       on Escape or a click outside while the views stay usable. -->
+  <button
+    type="button"
+    class="prov-btn"
+    popovertarget="provenance-panel"
+    title="How these spectra and maps were made, from {PROVENANCE_SOURCE_LABELS[record.source]}"
+  >Provenance</button>
+  <div id="provenance-panel" class="provenance" popover="auto">
+    <header>
+      <span>
+        Provenance
+        <span class="source">from {PROVENANCE_SOURCE_LABELS[record.source]}</span>
+      </span>
+      <button
+        type="button"
+        class="close"
+        popovertarget="provenance-panel"
+        popovertargetaction="hide"
+        aria-label="Close provenance"
+      >&times;</button>
+    </header>
     {#if steps.length > 0}
       <ol class="steps">
         {#each steps as s}
@@ -111,21 +128,63 @@
     {#if record.notRecorded.length > 0}
       <p class="muted">Not recorded in this study: {record.notRecorded.join(", ")}.</p>
     {/if}
-  </details>
+  </div>
 {/if}
 
 <style>
-  .provenance {
-    margin-top: 0.6rem;
-    border-top: 1px solid #2a2a2a;
-    padding-top: 0.4rem;
-    font-size: 0.85rem;
-  }
-  summary {
+  /* Same look as the toolbar's toggle buttons beside it. */
+  .prov-btn {
+    background: #222;
+    color: #bbb;
+    border: 1px solid #333;
+    padding: 0.25rem 0.6rem;
+    border-radius: 4px;
+    font: inherit;
     cursor: pointer;
-    color: #ccc;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.72rem;
+    line-height: 1.1;
     user-select: none;
   }
+  .prov-btn:hover { color: #fff; border-color: #555; }
+  .prov-btn:focus-visible {
+    outline: 1px solid #5a86c2;
+    outline-offset: 1px;
+  }
+  .provenance {
+    position: fixed;
+    inset: auto;
+    top: 6rem;
+    left: 1rem;
+    width: min(38rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 8rem);
+    overflow: auto;
+    margin: 0;
+    padding: 0.6rem 0.9rem 0.8rem;
+    background: #1a1a1a;
+    color: #ddd;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+    font-size: 0.85rem;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    color: #ccc;
+  }
+  .close {
+    background: none;
+    border: none;
+    color: #999;
+    font-size: 1.2rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .close:hover { color: #fff; }
   .source {
     color: #777;
     margin-left: 0.3rem;
