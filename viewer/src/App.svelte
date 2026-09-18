@@ -21,6 +21,7 @@
     isB0MapName,
     seriesB0,
     shiftSpectrum,
+    isWindowSlice,
     unshiftableReason,
     voxelCentreMm,
     type FieldMap,
@@ -226,6 +227,10 @@
   /** Whether the display B0 correction has anything on screen to shift: the drawn
    *  spectrum or the overlay is a full spectrum the pipeline did not correct. */
   let b0Shiftable = $state(false);
+  /** Whether a spectrum on screen could be shifted but nothing records if it is B0-corrected. */
+  let b0Unrecorded = $state(false);
+  /** Why the spectrum on screen cannot be shifted, when that is the reason the toggle is off. */
+  let b0Unshiftable = $state<string | null>(null);
   /** The study's B0 map, read when the option is first switched on. */
   let fieldMap = $state<FieldMap | null>(null);
   let fieldMapError = $state<string | null>(null);
@@ -822,7 +827,9 @@
         gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         // A study of maps only (Part2's LCModel maps) takes the variant its maps name.
-        activeVariant = pickPreferredVariant(availableVariants(loaded.size ? loaded.keys() : studyGroup.maps.keys()));
+        activeVariant = pickPreferredVariant(
+          loaded.size ? availableVariants(loaded.keys()) : [...studyGroup.maps.keys()].map(variantIn),
+        );
         activeFitter = availableFitters(loaded.keys())[0] ?? "phive";
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
@@ -990,6 +997,10 @@
   const b0ToggleTitle = $derived(
     !b0MapName
       ? "No B0 map (B0map_Hz) in this study, so there is no field to correct the spectra with."
+      : b0Unshiftable
+        ? b0Unshiftable
+      : b0Unrecorded
+        ? "Nothing records whether the spectrum shown is B0-corrected already, so the correction is not offered."
       : !b0Shiftable
         ? "Nothing on screen to correct: the spectrum shown is B0-corrected already, or is a fit-window slice. " +
           "Show the raw spectra (no suppression), or overlay them with RAW SPECTRA, to correct them for display."
@@ -1186,11 +1197,15 @@
       (c): c is SpectraCube => c !== null,
     );
     let alive = true;
+    const reasons = targets.map(unshiftableReason);
     void Promise.all(
-      targets.map(async (c) => !unshiftableReason(c) && (await b0DecisionOf(c)).corrected === false),
+      targets.map(async (c, i) => (reasons[i] ? undefined : (await b0DecisionOf(c)).corrected)),
     ).then((found) => {
       if (!alive) return;
-      b0Shiftable = found.some(Boolean);
+      b0Shiftable = found.some((c) => c === false);
+      b0Unrecorded = !b0Shiftable && found.some((c) => c === null);
+      // A slice of the fit window is expected; any other refusal is worth naming.
+      b0Unshiftable = b0Shiftable ? null : (reasons.find((r, i) => r && !isWindowSlice(targets[i])) ?? null);
       if (!b0Shiftable) b0DisplayOn = false;
     });
     return () => {
@@ -1523,6 +1538,8 @@
     g: ClassifiedStudy,
   ): Promise<Map<string, SpectraCube>> {
     const entries = [...g.spectra.entries()];
+    // Part1's spectral maps inflate to hundreds of MB each, so they load one at a time.
+    let specMapTurn: Promise<unknown> = Promise.resolve();
     const results = await Promise.all(
       entries.map(
         async ([sname, files]): Promise<[string, SpectraCube] | null> => {
@@ -1532,7 +1549,9 @@
             const real = files.find((cf) => cf.specmapPart === "real");
             if (real) {
               const imag = files.find((cf) => cf.specmapPart === "imag")?.file ?? null;
-              return [sname, await loadSpecMap(real.file, imag, sname, real.larmorHz ?? null)];
+              const turn = specMapTurn.then(() => loadSpecMap(real.file, imag, sname, real.larmorHz ?? null));
+              specMapTurn = turn.catch(() => undefined);
+              return [sname, await turn];
             }
             if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
               let meta = await spectralMetaForSeries(g, sname);
@@ -1779,7 +1798,8 @@
           .replace(/_(\d{1,6})$/, "")     // drop trailing instance number
           .replace(/_crlb/i, "_CRLB")     // emphasise the uncertainty marker
           .replace(/_sd(?=_|$)/, "_SD")
-          .replace(/_(phive|spreg)$/, (_, f: Fitter) => ` (${FITTER_LABELS[f]})`);
+          .replace(/_(phive|spreg)$/, (_, f: Fitter) => ` (${FITTER_LABELS[f]})`)
+          .replace(/_lcmodel$/, " (LCModel)");
         if (!label) label = base;          // safety net
         return { name: n, label };
       })

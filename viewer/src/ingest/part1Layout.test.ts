@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { part1Fitters, part1Role, part1SeriesName, loadSpecMap, type Part1Settings } from "./part1Layout";
+import { part1Fitters, part1Layout, part1Role, part1SeriesName, loadSpecMap, type Part1Settings } from "./part1Layout";
 import { classify, group, groupFilesByStudy } from "./classify";
 import { ppmAxis, voxelSpectrum } from "./spectra";
+import { unshiftableReason } from "./b0Display";
 
 const walrus: Part1Settings = { suppression: "_walrus", larmorHz: 297.2e6, b0Corrected: true };
 
@@ -56,7 +57,7 @@ describe("part1SeriesName", () => {
   const one = new Set(["spreg"] as const);
   const both = new Set(["spreg", "phive"] as const);
   const name = (path: string, settings: Part1Settings = walrus, fitters: ReadonlySet<"spreg" | "phive"> = one) =>
-    part1SeriesName(part1Role(path)!, settings, fitters);
+    part1SeriesName(part1Role(path)!, settings, fitters, { hasRaw: true, deepMaps: fitters.size > 0 });
 
   it("names maps like the online route, fitter token only with two fitters", () => {
     expect(name("r/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz")).toBe("NAA_walrus");
@@ -69,10 +70,33 @@ describe("part1SeriesName", () => {
   it("names the spectra: raw, processed, and each fitter's window, fit and baseline", () => {
     expect(name("r/maps/SpecMap_Raw_real.nii.gz")).toBe("Spectra");
     expect(name("r/maps/SpecMap_Processed_real.nii.gz")).toBe("Spectra_walrus");
-    expect(name("r/maps/SpecMap_Processed_real.nii.gz", { ...walrus, suppression: "" })).toBe("Spectra_processed");
+    expect(name("r/maps/SpecMap_Processed_real.nii.gz", { ...walrus, suppression: "" })).toBeNull();
     expect(name("r/maps/SpecMap_SpatialReguInput_real.nii.gz")).toBe("Spectra_window_walrus");
     expect(name("r/maps/SpecMap_PHIVEFit_real.nii.gz", walrus, both)).toBe("Fits_walrus_phive");
     expect(name("r/maps/SpecMap_SpatialReguBaseline_imag.nii.gz", walrus, both)).toBe("Baselines_walrus_spreg");
+  });
+
+  it("tells LCModel's maps from a deep fitter's in the same run", () => {
+    expect(name("r/maps/Orig/Glu_amp_map.mnc")).toBe("Glu_walrus_lcmodel");
+    expect(name("r/maps/Orig/Glu_sd_map.mnc")).toBe("Glu_sd_walrus_lcmodel");
+    expect(name("r/maps/Orig_SpatialRegu/Glu_amp_map.nii.gz")).toBe("Glu_walrus");
+    expect(name("r/maps/Orig/Glu_amp_map.mnc", walrus, new Set())).toBe("Glu_walrus");
+    // A fitter's spectral maps without its maps leave LCModel's maps unmarked.
+    const role = part1Role("r/maps/Orig/Glu_amp_map.mnc")!;
+    expect(part1SeriesName(role, walrus, new Set(["phive"] as const), { hasRaw: true, deepMaps: false })).toBe("Glu_walrus");
+  });
+
+  it("names the processed spectra Spectra when a run without lipid removal has no raw ones", () => {
+    const role = part1Role("r/maps/SpecMap_Processed_real.nii.gz")!;
+    const none = { ...walrus, suppression: "" };
+    expect(part1SeriesName(role, none, new Set(), { hasRaw: false, deepMaps: false })).toBe("Spectra");
+    expect(part1SeriesName(role, none, new Set(), { hasRaw: true, deepMaps: false })).toBeNull();
+  });
+
+  it("reads the layout from a run's roles", () => {
+    const roles = ["r/maps/Orig_PHIVE/NAA_amp_map.nii.gz", "r/maps/SpecMap_Raw_real.nii.gz"].map((p) => part1Role(p)!);
+    expect(part1Layout(roles)).toEqual({ hasRaw: true, deepMaps: true });
+    expect(part1Layout([part1Role("r/maps/SpecMap_PHIVEFit_real.nii.gz")!])).toEqual({ hasRaw: false, deepMaps: false });
   });
 
   it("finds the fitters a run holds", () => {
@@ -94,9 +118,19 @@ describe("loadSpecMap", () => {
     );
     expect(Array.from(ppmAxis(cube))).toEqual(Array.from({ length: 8 }, (_, k) => Math.fround(4.1 - 0.25 * k)).map((v) => expect.closeTo(v, 5)));
     expect(cube.spectrometerFrequencyMhz).toBeCloseTo(297.2, 6);
+    expect(unshiftableReason(cube)).toBeNull();
     const s = await voxelSpectrum(cube, 2, 1, 1);
     expect(Array.from(s.real)).toEqual([2110, 2111, 2112, 2113, 2114, 2115, 2116, 2117]);
     expect(Array.from(s.imag)).toEqual([-2110, -2111, -2112, -2113, -2114, -2115, -2116, -2117]);
+  });
+});
+
+describe("loadSpecMap without the spectrometer frequency", () => {
+  it("keeps the ppm axis and refuses the B0 shift", async () => {
+    const dims: [number, number, number, number] = [1, 1, 1, 8];
+    const cube = await loadSpecMap(new File([specNifti(dims, () => 1, 4.1, -0.25)], "r.nii"), null, "Spectra", null);
+    expect(ppmAxis(cube)[0]).toBeCloseTo(4.1, 5);
+    expect(unshiftableReason(cube)).toMatch(/no spectrometer frequency/);
   });
 });
 
@@ -118,5 +152,17 @@ describe("a Part1 run dropped as a folder", () => {
     expect([...g.maps.keys()].sort()).toEqual(["B0map_Hz", "NAA_sd_walrus", "NAA_walrus"]);
     expect([...g.spectra.keys()].sort()).toEqual(["Spectra", "Spectra_walrus"]);
     expect(g.spectra.get("Spectra_walrus")!.map((cf) => cf.specmapPart).sort()).toEqual(["imag", "real"]);
+  });
+
+  it("marks LCModel's maps beside a fitter's and drops the processed spectra without lipid removal", async () => {
+    const files = [
+      "run/maps/Orig/Glu_amp_map.mnc",
+      "run/maps/Orig_PHIVE/Glu_amp_map.nii.gz",
+      "run/maps/SpecMap_Raw_real.nii.gz",
+      "run/maps/SpecMap_Processed_real.nii.gz",
+    ].map((p) => file(p));
+    const g = group(groupFilesByStudy(await classify(files))[0].files);
+    expect([...g.maps.keys()].sort()).toEqual(["Glu", "Glu_lcmodel"]);
+    expect([...g.spectra.keys()]).toEqual(["Spectra"]);
   });
 });

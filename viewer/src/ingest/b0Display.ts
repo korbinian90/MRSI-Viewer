@@ -146,18 +146,28 @@ export function seriesB0(name: string, history?: string[] | null, processingAppl
   return { corrected: null, basis: "name" };
 }
 
+/** Whether a cube holds a model-window slice of a longer grid rather than a full spectrum. */
+export function isWindowSlice(cube: SpectraCube): boolean {
+  const T = cube.shape[3];
+  const g = cube.grid;
+  const parent = g && g.signal_length > 0 ? g.signal_length : T;
+  return parent !== T || (!!g && g.interval_a !== 0);
+}
+
 /** Why a cube's spectrum cannot be shifted in time domain, or null when it can.
  *  A model-window series holds a slice of a longer grid, so it has no FID of
  *  its own to modulate. */
 export function unshiftableReason(cube: SpectraCube): string | null {
-  const T = cube.shape[3];
   const g = cube.grid;
-  const parent = g && g.signal_length > 0 ? g.signal_length : T;
-  if (parent !== T || (g && g.interval_a !== 0)) {
+  if (isWindowSlice(cube)) {
+    const parent = g && g.signal_length > 0 ? g.signal_length : cube.shape[3];
     return `${cube.name} is a slice of a ${parent}-point grid, not a full spectrum.`;
   }
   if (!(cube.spectralWidthHz > 0) || !(cube.spectrometerFrequencyMhz > 0)) {
     return `${cube.name} has no spectral width or spectrometer frequency.`;
+  }
+  if (g && !(g.dwelltime_ns > 0)) {
+    return `${cube.name} has no spectrometer frequency recorded, so its bandwidth in Hz is unknown.`;
   }
   return null;
 }

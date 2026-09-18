@@ -76,22 +76,30 @@ function fitterOfLabel(label: string): Fitter | null {
 }
 
 /**
- * The viewer's series name for a Part1 file, `<met>[_tCr|_sd|_crlb][_walrus|_L2][_phive|_spreg]`
- * for maps, `Spectra`, `Spectra_window`, `Fits`, `Baselines` for spectra. `fitters` is the set of
- * fitters the run holds; the fitter token only appears when there is more than one, as online.
+ * The viewer's series name for a Part1 file, `<met>[_tCr|_sd|_crlb][_walrus|_L2][_phive|_spreg|_lcmodel]`
+ * for maps, `Spectra`, `Spectra_window`, `Fits`, `Baselines` for spectra, null for a file the viewer
+ * does not show. `fitters` is the set of deep fitters the run holds; their token only appears when
+ * there is more than one, as online. LCModel's maps (`maps/Orig/`) carry `_lcmodel` when the run
+ * holds a deep fitter's maps as well.
  */
-export function part1SeriesName(role: Part1Role, settings: Part1Settings, fitters: ReadonlySet<Fitter>): string | null {
+export function part1SeriesName(
+  role: Part1Role,
+  settings: Part1Settings,
+  fitters: ReadonlySet<Fitter>,
+  layout: Part1Layout,
+): string | null {
   const v = settings.suppression;
   const token = (fitter: Fitter | null) => (fitter && fitters.size > 1 ? `_${fitter}` : "");
   if (role.kind === "map") {
     const quantity = role.quantity === "amp" ? "" : `_${role.quantity}`;
-    return `${role.met}${quantity}${v}${token(fitterOfLabel(role.folder))}`;
+    const fitter = role.folder === "Orig" ? (layout.deepMaps ? "_lcmodel" : "") : token(fitterOfLabel(role.folder));
+    return `${role.met}${quantity}${v}${fitter}`;
   }
   if (role.kind === "specmap") {
     if (role.series === "Raw") return "Spectra";
     // With no lipid removal the processed spectra differ from the raw ones only by
-    // Part1's field correction, and "Spectra" already names the raw ones.
-    if (role.series === "Processed") return v ? `Spectra${v}` : "Spectra_processed";
+    // Part1's field correction, which the B0 display correction shows on the raw ones.
+    if (role.series === "Processed") return v ? `Spectra${v}` : layout.hasRaw ? null : "Spectra";
     const m = role.series.match(/^(.*?)(Input|Fit|Baseline)$/);
     if (!m) return null;
     const kind = { Input: "Spectra_window", Fit: "Fits", Baseline: "Baselines" }[m[2] as "Input" | "Fit" | "Baseline"];
@@ -106,6 +114,24 @@ export function part1Fitters(roles: Iterable<Part1Role>): Set<Fitter> {
   for (const r of roles) {
     const f = r.kind === "map" ? fitterOfLabel(r.folder) : r.kind === "specmap" ? fitterOfLabel(r.series) : null;
     if (f) out.add(f);
+  }
+  return out;
+}
+
+/** What else a run holds, where it changes a file's name. */
+export interface Part1Layout {
+  /** The run has the raw spectral maps (SpecMap_Raw_*). */
+  hasRaw: boolean;
+  /** The run has a deep fitter's maps (maps/Orig_<Fitter>/). */
+  deepMaps: boolean;
+}
+
+/** The layout facts part1SeriesName needs, from all of a run's roles. */
+export function part1Layout(roles: Iterable<Part1Role>): Part1Layout {
+  const out: Part1Layout = { hasRaw: false, deepMaps: false };
+  for (const r of roles) {
+    if (r.kind === "specmap" && r.series === "Raw") out.hasRaw = true;
+    if (r.kind === "map" && fitterOfLabel(r.folder)) out.deepMaps = true;
   }
   return out;
 }
@@ -164,12 +190,15 @@ export async function loadSpecMap(real: File, imag: File | null, name: string, l
 
   // ppmAxis gives ref + dir * (k - T/2) * SW / (T * f): choose SW and ref so it
   // reproduces the header's axis exactly, with the real frequency where known.
-  const fMhz = larmorHz && larmorHz > 0 ? larmorHz / 1e6 : 1;
+  // Without it the axis still holds, but the bandwidth in Hz is unknown, which
+  // the zero dwell time records (unshiftableReason).
+  const known = !!larmorHz && larmorHz > 0;
+  const fMhz = known ? larmorHz / 1e6 : 1;
   const half = T >> 1;
   const cube: SpectraCube = {
     name,
     shape: [X, Y, Z, T],
-    grid: { signal_length: T, dwelltime_ns: 1e9 / (Math.abs(dppm) * fMhz * T), interval_a: 0, interval_b: T },
+    grid: { signal_length: T, dwelltime_ns: known ? 1e9 / (Math.abs(dppm) * fMhz * T) : 0, interval_a: 0, interval_b: T },
     spectrometerFrequencyMhz: fMhz,
     referencePpm: ppm0 + half * dppm,
     spectralWidthHz: Math.abs(dppm) * fMhz * T,
@@ -188,7 +217,10 @@ function floatVolume(buf: ArrayBuffer, h: ReturnType<typeof parseNifti1Header>, 
   if (h.datatype !== 16) throw new Error(`${name}: expected float32 data (datatype 16), got ${h.datatype}`);
   const n = h.dims[1] * h.dims[2] * h.dims[3] * h.dims[4];
   const off = h.voxOffset || 352;
-  if (h.little) return new Float32Array(buf.slice(off, off + n * 4));
+  if (off + n * 4 > buf.byteLength) {
+    throw new Error(`${name}: NIfTI data is truncated (${buf.byteLength - off} of ${n * 4} bytes)`);
+  }
+  if (h.little) return off % 4 === 0 ? new Float32Array(buf, off, n) : new Float32Array(buf.slice(off, off + n * 4));
   const dv = new DataView(buf);
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) out[i] = dv.getFloat32(off + i * 4, false);

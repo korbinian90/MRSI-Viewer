@@ -10,7 +10,17 @@
 
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
 import { parseIsmrmrdMeta } from "./provenance";
-import { part1Fitters, part1Role, part1Run, part1SeriesName, part1Settings, type Part1Role, type Part1Settings } from "./part1Layout";
+import {
+  part1Fitters,
+  part1Layout,
+  part1Role,
+  part1Run,
+  part1SeriesName,
+  part1Settings,
+  type Part1Layout,
+  type Part1Role,
+  type Part1Settings,
+} from "./part1Layout";
 import { canonicalSpectraName, VARIANT_SUFFIX_PATTERN, type Fitter } from "./variants";
 
 export type FileCategory =
@@ -122,6 +132,7 @@ interface Part1Run {
   fitters: Set<Fitter>;
   /** Paths of the run's NIfTI maps without the extension, to find a MINC map's twin. */
   niftiMaps: Set<string>;
+  layout: Part1Layout;
 }
 
 /** Part1 runs in the drop, each with the settings its Parameters.mat records and the
@@ -148,7 +159,12 @@ async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
     const settings = await part1Settings(at("Parameters.mat"));
     // Without Parameters.mat, the copy Part1 keeps from before WALRUS still says it ran.
     if (!settings.suppression && at("CombinedCSI_beforeWalrus.mat")) settings.suppression = "_walrus";
-    runs.set(run, { settings, fitters: part1Fitters(list), niftiMaps: niftiMaps.get(run) ?? new Set() });
+    runs.set(run, {
+      settings,
+      fitters: part1Fitters(list),
+      niftiMaps: niftiMaps.get(run) ?? new Set(),
+      layout: part1Layout(list),
+    });
   }
   return runs;
 }
@@ -211,8 +227,8 @@ function classifyPart1(file: File, runs: Map<string, Part1Run>): ClassifiedFile 
   if (role.kind === "map" && path.endsWith(".mnc") && run.niftiMaps.has(path.slice(0, -".mnc".length))) {
     return { file, category: "ignored" };
   }
-  const arrayName = part1SeriesName(role, run.settings, run.fitters);
-  if (!arrayName) return null;
+  const arrayName = part1SeriesName(role, run.settings, run.fitters, run.layout);
+  if (!arrayName) return { file, category: "ignored" };
   if (role.kind === "map") return { file, category: "map-nifti", arrayName };
   return {
     file,
