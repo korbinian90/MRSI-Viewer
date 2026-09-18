@@ -13,6 +13,8 @@
 // The version is the single source of truth in package.json. Bump it there
 // (and move CHANGELOG [Unreleased] items into a dated section) before releasing.
 import { execSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { artifactName, getVersionInfo } from "./version.mjs";
 
 function fail(msg) {
@@ -99,6 +101,13 @@ try {
   fail("build failed - not tagging. Fix the build and re-run npm run release.");
 }
 
+// The build names the page -dev when it saw a dirty tree, e.g. a file saved
+// while it ran; such a page must not go out under a release tag.
+const artifact = artifactName(version, true);
+if (!existsSync(join(root, "viewer", "dist", artifact))) {
+  fail(`the build did not write viewer/dist/${artifact} - the tree changed while it ran? Not tagging.`);
+}
+
 // ---------------------------------------------------------------------------
 // TAG (annotated, message carries the latest changelog section).
 // ---------------------------------------------------------------------------
@@ -125,7 +134,6 @@ console.log("=========================================");
 console.log(`  version:  ${version}`);
 console.log(`  commit:   ${info.hash}`);
 console.log(`  built:    ${info.buildDate}`);
-const artifact = artifactName(version, true);
 console.log(`  artifact: viewer/dist/${artifact} (single self-contained file)`);
 console.log("");
 console.log("Next steps:");
