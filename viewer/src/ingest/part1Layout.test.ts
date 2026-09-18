@@ -125,6 +125,19 @@ describe("loadSpecMap", () => {
   });
 });
 
+describe("loadSpecMap on a broken pair", () => {
+  const dims: [number, number, number, number] = [1, 1, 1, 8];
+  it("names a truncated data section", async () => {
+    const short = new File([specNifti(dims, () => 1, 4.1, -0.25).slice(0, 352 + 4)], "r.nii");
+    await expect(loadSpecMap(short, null, "Spectra", 297.2e6)).rejects.toThrow(/truncated/);
+  });
+  it("refuses real and imaginary maps of different size", async () => {
+    const re = new File([specNifti(dims, () => 1, 4.1, -0.25)], "r.nii");
+    const im = new File([specNifti([1, 1, 1, 6], () => 1, 4.1, -0.25)], "i.nii");
+    await expect(loadSpecMap(re, im, "Spectra", 297.2e6)).rejects.toThrow(/differ in size/);
+  });
+});
+
 describe("loadSpecMap without the spectrometer frequency", () => {
   it("keeps the ppm axis and refuses the B0 shift", async () => {
     const dims: [number, number, number, number] = [1, 1, 1, 8];

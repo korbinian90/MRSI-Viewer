@@ -174,6 +174,7 @@ export async function loadSpecMap(real: File, imag: File | null, name: string, l
   const re = floatVolume(rb, h, name);
   const ib = imag ? await readNiftiBuffer(imag) : null;
   const im = ib ? floatVolume(ib, parseNifti1Header(ib), name) : null;
+  if (im && im.length !== re.length) throw new Error(`${name}: the real and imaginary maps differ in size`);
 
   // Column-major [X,Y,Z,T] -> viewer stride [Z,Y,X,T], T contiguous per voxel.
   const data = new Float32Array(X * Y * Z * T * 2);
@@ -216,7 +217,7 @@ export async function loadSpecMap(real: File, imag: File | null, name: string, l
 function floatVolume(buf: ArrayBuffer, h: ReturnType<typeof parseNifti1Header>, name: string): Float32Array {
   if (h.datatype !== 16) throw new Error(`${name}: expected float32 data (datatype 16), got ${h.datatype}`);
   const n = h.dims[1] * h.dims[2] * h.dims[3] * h.dims[4];
-  const off = h.voxOffset || 352;
+  const off = h.voxOffset > 0 ? h.voxOffset : 352;
   if (off + n * 4 > buf.byteLength) {
     throw new Error(`${name}: NIfTI data is truncated (${buf.byteLength - off} of ${n * 4} bytes)`);
   }
