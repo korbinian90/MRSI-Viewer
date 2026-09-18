@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { favouriteColormaps, inferVariant, maskValue, resolveColormap, UNCERTAINTY_UNDEFINED } from "./map";
+import { favouriteColormaps, inferVariant, loadMap, maskValue, resolveColormap, UNCERTAINTY_UNDEFINED } from "./map";
 import { parseNifti1Header } from "./dmi";
+// libminc output (rawtominc, then mincmath -mult): MINC 2, chunked and deflated, float
+// voxels 2 * (0.25 * (x + 10 y + 100 z) - 5) on a 3 x 2 x 4 grid rotated 20 degrees about x.
+import floatSlices from "./fixtures/minc/float_slices.mnc?inline";
 
 /** An int16 NIfTI-1 volume as dcm2niix writes a scaled map. */
 function int16Nifti(raw: number[], slope: number): ArrayBuffer {
@@ -78,5 +81,25 @@ describe("favouriteColormaps", () => {
 
   it("drops favourites the build does not provide", () => {
     expect(favouriteColormaps(["gray", "hot"])).toEqual([]);
+  });
+});
+
+describe("loadMap (MINC)", () => {
+  it("converts a MINC 2 map to NIfTI, voxels and geometry as stored", async () => {
+    const bytes = Uint8Array.from(atob(floatSlices.split(",")[1]), (c) => c.charCodeAt(0));
+    const map = await loadMap([new File([bytes], "NAA_amp_map.mnc")], "NAA");
+    expect(map.niftiFile.name).toBe("NAA_amp_map.nii");
+    const buf = await map.niftiFile.arrayBuffer();
+    const h = parseNifti1Header(buf);
+    expect(h.dims.slice(1, 4)).toEqual([3, 2, 4]);
+    expect(h.datatype).toBe(16);
+    const data = new Float32Array(buf, h.voxOffset, 24);
+    for (let z = 0; z < 4; z++)
+      for (let y = 0; y < 2; y++)
+        for (let x = 0; x < 3; x++) expect(data[(z * 2 + y) * 3 + x]).toBe(2 * (0.25 * (x + 10 * y + 100 * z) - 5));
+    const c = Math.cos((20 * Math.PI) / 180);
+    const s = Math.sin((20 * Math.PI) / 180);
+    const want = [1.25, 0, 0, -20, 0, 2 * c, 2.5 * s, 15 * c - 40 * s, 0, 2 * s, -2.5 * c, 15 * s + 40 * c];
+    want.forEach((v, i) => expect(h.affine[i]).toBeCloseTo(v, 4));
   });
 });

@@ -39,8 +39,9 @@ describe("part1Role", () => {
     expect(part1Role("run/maps/Orig/NAA+NAAG_amp_map.mnc")).toMatchObject({ folder: "Orig", met: "NAA+NAAG" });
     expect(part1Role("run/maps/Orig_SpatialRegu/tNAA_tCr_amp_map.nii.gz")).toMatchObject({ met: "tNAA", quantity: "tCr" });
     expect(part1Role("a/b/run/maps/SpecMap_SpatialReguFit_imag.nii.gz")).toMatchObject({ kind: "specmap", run: "a/b/run", series: "SpatialReguFit", part: "imag" });
-    expect(part1Role("run/maps/csi_template.nii.gz")).toMatchObject({ kind: "template" });
-    expect(part1Role("run/maps/mask_lipid.raw")).toMatchObject({ kind: "template" });
+    expect(part1Role("run/maps/csi_template.nii.gz")).toMatchObject({ kind: "unused" });
+    expect(part1Role("run/maps/mask_lipid.raw")).toMatchObject({ kind: "unused" });
+    expect(part1Role("run/maps/Orig/registered_NAA+NAAG_amp_map.mnc")).toMatchObject({ kind: "unused" });
   });
 
   it("leaves everything else alone", () => {

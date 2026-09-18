@@ -98,7 +98,7 @@ const IGNORED_EXTENSIONS = new Set([
   ".log",
   ".md",
   // Part1 / LCModel companions nothing in this stack reads: MINC volumes
-  // (MINC 2 is HDF5, and NiiVue ships no MINC reader), raw masks, the
+  // other than the maps of a Part1 layout (see classifyPart1), raw masks, the
   // PostScript plot beside each fit, source archives. Bulk MATLAB workspaces
   // too - Parameters.mat is picked out by name before this set is consulted.
   ".mnc",
@@ -120,18 +120,27 @@ export async function classify(files: File[]): Promise<ClassifiedFile[]> {
 interface Part1Run {
   settings: Part1Settings;
   fitters: Set<Fitter>;
+  /** Paths of the run's NIfTI maps without the extension, to find a MINC map's twin. */
+  niftiMaps: Set<string>;
 }
 
 /** Part1 runs in the drop, each with the settings its Parameters.mat records and the
  *  fitters its maps name; read once, before any file is named. */
 async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
   const roles = new Map<string, Part1Role[]>();
+  const niftiMaps = new Map<string, Set<string>>();
   for (const f of files) {
-    const role = part1Role(f.webkitRelativePath || f.name);
+    const path = f.webkitRelativePath || f.name;
+    const role = part1Role(path);
     if (!role) continue;
     const list = roles.get(role.run) ?? [];
     list.push(role);
     roles.set(role.run, list);
+    if (role.kind === "map" && !path.endsWith(".mnc")) {
+      const set = niftiMaps.get(role.run) ?? new Set<string>();
+      set.add(stripNiftiSuffix(path));
+      niftiMaps.set(role.run, set);
+    }
   }
   const runs = new Map<string, Part1Run>();
   for (const [run, list] of roles) {
@@ -139,7 +148,7 @@ async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
     const settings = await part1Settings(at("Parameters.mat"));
     // Without Parameters.mat, the copy Part1 keeps from before WALRUS still says it ran.
     if (!settings.suppression && at("CombinedCSI_beforeWalrus.mat")) settings.suppression = "_walrus";
-    runs.set(run, { settings, fitters: part1Fitters(list) });
+    runs.set(run, { settings, fitters: part1Fitters(list), niftiMaps: niftiMaps.get(run) ?? new Set() });
   }
   return runs;
 }
@@ -192,13 +201,16 @@ async function classifyOne(file: File, runs: Map<string, Part1Run>): Promise<Cla
 
 /** A file of Part1's own layout under its viewer name, or null when it is not one. */
 function classifyPart1(file: File, runs: Map<string, Part1Run>): ClassifiedFile | null {
-  const role = part1Role(file.webkitRelativePath || file.name);
+  const path = file.webkitRelativePath || file.name;
+  const role = part1Role(path);
   if (!role) return null;
-  if (role.kind === "template") return { file, category: "ignored" };
+  if (role.kind === "unused") return { file, category: "ignored" };
   const run = runs.get(role.run);
   if (!run) return null;
-  // MINC twins of the NIfTI maps are not read here; the NIfTI carries the same map.
-  if (role.kind === "map" && file.name.endsWith(".mnc")) return { file, category: "ignored" };
+  // Part2 writes its maps as MINC, and as NIfTI too with -N Both; the NIfTI is read then.
+  if (role.kind === "map" && path.endsWith(".mnc") && run.niftiMaps.has(path.slice(0, -".mnc".length))) {
+    return { file, category: "ignored" };
+  }
   const arrayName = part1SeriesName(role, run.settings, run.fitters);
   if (!arrayName) return null;
   if (role.kind === "map") return { file, category: "map-nifti", arrayName };
@@ -674,6 +686,10 @@ function getStudyDir(file: File): string {
   const run = part1Run(file.webkitRelativePath);
   if (run) return run.split("/").pop() ?? run;
   const parts = file.webkitRelativePath.split("/");
+  // The rest of a Part1 run's maps/ too: Part2's Segmentation, Masks, Extra and the
+  // clipped and ratio map folders.
+  const mapsIdx = parts.lastIndexOf("maps");
+  if (mapsIdx >= 1 && mapsIdx < parts.length - 2) return parts[mapsIdx - 1];
   const dicomIdx = parts.indexOf("DICOM");
   if (dicomIdx !== -1 && dicomIdx + 1 < parts.length) {
     return parts[dicomIdx + 1];

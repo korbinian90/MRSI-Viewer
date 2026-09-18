@@ -821,7 +821,8 @@
         spectraCubes = loaded;
         gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
-        activeVariant = pickPreferredVariant(availableVariants(loaded.keys()));
+        // A study of maps only (Part2's LCModel maps) takes the variant its maps name.
+        activeVariant = pickPreferredVariant(availableVariants(loaded.size ? loaded.keys() : studyGroup.maps.keys()));
         activeFitter = availableFitters(loaded.keys())[0] ?? "phive";
 
         // Build the spectra-grid geometry from the PatrefImage companion (it

@@ -122,6 +122,26 @@ describe("classify (name-based fast path)", () => {
   });
 });
 
+describe("classify (Part2's MINC maps)", () => {
+  it("reads a MINC map, and the NIfTI instead when Part2 wrote both", async () => {
+    const paths = [
+      "run/maps/Orig/NAA_amp_map.mnc",
+      "run/maps/Orig/Glu_amp_map.mnc",
+      "run/maps/Orig/Glu_amp_map.nii",
+      "run/maps/Orig/registered_Glu_amp_map.mnc",
+      "run/maps/csi_template.mnc",
+    ];
+    const res = await classify(paths.map((p) => makeFile(p.split("/").pop()!, p)));
+    expect(res.map((r) => [r.category, r.arrayName])).toEqual([
+      ["map-nifti", "NAA"],
+      ["ignored", undefined],
+      ["map-nifti", "Glu"],
+      ["ignored", undefined],
+      ["ignored", undefined],
+    ]);
+  });
+});
+
 describe("classify (Part1 / LCModel layout)", () => {
   it("classifies the per-voxel LCModel output", async () => {
     const [coord, , table] = await classifyPart1();
@@ -203,6 +223,18 @@ describe("classify (Part1 / LCModel layout)", () => {
     const pkgs = groupFilesByStudy(await classifyPart1());
     expect(pkgs.length).toBe(1);
     expect(pkgs[0].name).toBe("chain");
+  });
+
+  it("keeps Part2's folders under maps/ in the run's study", async () => {
+    const paths = [
+      "run/maps/Orig/NAA_amp_map.mnc",
+      "run/maps/Segmentation/magnitude_resamToCsi_bet.nii.gz",
+      "run/maps/Masks/brain_mask.mnc",
+      "run/maps/magnitude.nii.gz",
+      "run/Parameters.mat",
+    ];
+    const pkgs = groupFilesByStudy(await classify(paths.map((p) => makeFile(p.split("/").pop()!, p))));
+    expect(pkgs.map((p) => p.name)).toEqual(["run"]);
   });
 
   it("opens the study with spectra first, whatever order the browser lists", async () => {

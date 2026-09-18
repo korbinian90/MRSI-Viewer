@@ -7,6 +7,7 @@
 //        with <met>_tCr_amp_map, <met>_sd_map, <met>_crlb_map beside each amplitude
 //   <run>/maps/SpecMap_<X>_{real,imag}.nii.gz       spectra, ppm = toffset + index * pixdim[4]
 //   <run>/maps/{csi_template,mask}*.nii.gz          grid templates, not maps
+//   <run>/maps/Orig/registered_<met>_*_map.*        Part2's copies on the anatomical grid, not read
 //   <run>/Parameters.mat                             the run's settings: lipid removal, alignment
 //
 // The layout names no processing, so the WALRUS or L2 label comes from Parameters.mat.
@@ -20,7 +21,7 @@ export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb";
 export type Part1Role =
   | { kind: "map"; run: string; folder: string; met: string; quantity: Part1Quantity }
   | { kind: "specmap"; run: string; series: string; part: "real" | "imag" }
-  | { kind: "template"; run: string };
+  | { kind: "unused"; run: string };
 
 /** The run's settings that decide the series names. */
 export interface Part1Settings {
@@ -49,13 +50,14 @@ export function part1Role(relPath: string): Part1Role | null {
   if (rest.length === 2 && /^Orig(_[A-Za-z0-9]+)?$/.test(rest[0])) {
     const m = name.match(MAP_FILE);
     if (!m) return null;
+    if (m[1].startsWith("registered_")) return { kind: "unused", run };
     const quantity: Part1Quantity = m[2] === "tCr_amp" ? "tCr" : (m[2] as Part1Quantity);
     return { kind: "map", run, folder: rest[0], met: m[1], quantity };
   }
   if (rest.length === 1) {
     const s = name.match(SPECMAP_FILE);
     if (s) return { kind: "specmap", run, series: s[1], part: s[2] as "real" | "imag" };
-    if (TEMPLATE_FILE.test(name)) return { kind: "template", run };
+    if (TEMPLATE_FILE.test(name)) return { kind: "unused", run };
   }
   return null;
 }

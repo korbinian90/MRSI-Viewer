@@ -1,4 +1,4 @@
-// Load metabolite maps from EnhancedMRImage DICOMs (or *.nii.gz NIfTIs).
+// Load metabolite maps from EnhancedMRImage DICOMs (or *.nii.gz NIfTIs, or MINC).
 //
 // We re-use the @niivue/nv-ext-dcm2niix path that already worked for the
 // anatomicals: hand the file(s) to dcm2niix, get NIfTI File(s) back, then
@@ -13,6 +13,7 @@
 //   _L2     -> L2 lipid suppression
 //   (no suffix) -> raw amplitude
 
+import { mnc2nii } from "@niivue/minc-loader";
 import { runDcm2niix } from "./dcm2niix_custom";
 import { parseNifti1Header, readNiftiBuffer } from "./dmi";
 import { stripFitter, variantIn, VARIANT_TOKENS } from "./variants";
@@ -52,9 +53,13 @@ export async function loadMap(
     (f) => f.name.endsWith(".nii") || f.name.endsWith(".nii.gz"),
   );
 
+  const minc = files.find((f) => f.name.endsWith(".mnc"));
+
   let niftiFile: File;
   if (niftiAlready) {
     niftiFile = niftiAlready;
+  } else if (minc) {
+    niftiFile = await mincToNifti(minc);
   } else {
     const out = await runDcm2niix(files);
     if (out.length === 0) {
@@ -74,6 +79,12 @@ export async function loadMap(
     variant,
     niftiFile,
   };
+}
+
+/** A MINC 1 or MINC 2 volume as an uncompressed NIfTI-1 File, by NiiVue's MINC loader. */
+export async function mincToNifti(file: File): Promise<File> {
+  const nifti = await mnc2nii(await file.arrayBuffer());
+  return new File([nifti], file.name.replace(/\.mnc$/, ".nii"));
 }
 
 export function inferVariant(name: string): MapVariant {
