@@ -4,7 +4,7 @@ import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { getVersionInfo } from "./scripts/version.mjs";
-import { debugFs } from "./vite/debugFs";
+import { debugFs } from "./vite/debugFs.ts";
 
 // Read version / git / changelog once at config-load time and bake the values
 // in as compile-time constants. The badge in the UI reads these globals.
@@ -54,8 +54,5 @@ export default defineConfig({
     target: "es2022",
     assetsInlineLimit: 100_000_000,
     cssCodeSplit: false,
-    rollupOptions: {
-      output: { inlineDynamicImports: true },
-    },
   },
 });
