@@ -216,7 +216,7 @@ describe("classify (Part1 / LCModel layout)", () => {
     );
     // Many more intermediates than results must not tip it either.
     const manySteps = Array.from({ length: 200 }, (_, i) => makeFile(`m${i}.nii.gz`, `run/steps/rep_1/m${i}.nii.gz`));
-    for (const files of [[...steps, ...manySteps, ...results], [...results, ...steps]]) {
+    for (const files of [[...steps, ...manySteps, ...results], [...results, ...steps, ...manySteps]]) {
       const pkgs = groupFilesByStudy(await classify(files));
       expect(pkgs.map((p) => p.name)).toEqual(["run", "steps"]);
     }

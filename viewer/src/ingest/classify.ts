@@ -529,11 +529,12 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
   return packages.sort((a, b) => studyRank(b) - studyRank(a));
 }
 
-/** 2 for anything with spectra (LCModel coords included), plus 1 for maps. */
+/** 2 for anything with spectra (LCModel coords included), else 1 for maps.
+ *  Maps do not lift a study past one that has spectra. */
 function studyRank(pkg: StudyPackage): number {
   const has = (...cats: FileCategory[]) => pkg.files.some((cf) => cats.includes(cf.category));
-  return (has("spectra-nifti", "spectroscopy-dicom", "lcmodel-coord") ? 2 : 0) +
-    (has("map-nifti", "map-dicom") ? 1 : 0);
+  if (has("spectra-nifti", "spectroscopy-dicom", "lcmodel-coord")) return 2;
+  return has("map-nifti", "map-dicom") ? 1 : 0;
 }
 
 // ----- Cross-check (adding files to an already-loaded study) ----------------
