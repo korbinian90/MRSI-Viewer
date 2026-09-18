@@ -10,7 +10,8 @@
 
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
 import { parseIsmrmrdMeta } from "./provenance";
-import { canonicalSpectraName, VARIANT_SUFFIX_PATTERN } from "./variants";
+import { part1Fitters, part1Role, part1Run, part1SeriesName, part1Settings, type Part1Role, type Part1Settings } from "./part1Layout";
+import { canonicalSpectraName, VARIANT_SUFFIX_PATTERN, type Fitter } from "./variants";
 
 export type FileCategory =
   | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
@@ -41,6 +42,12 @@ export interface ClassifiedFile {
   studyInstanceUid?: string;
   seriesInstanceUid?: string;
   patientName?: string;
+  /** Part1 spectral maps come as a real and an imaginary file per series. */
+  specmapPart?: "real" | "imag";
+  /** Part1 runs: the spectrometer frequency from Parameters.mat, Hz. */
+  larmorHz?: number | null;
+  /** Part1 runs: whether this series is frequency-aligned, from Parameters.mat. */
+  b0Corrected?: boolean;
 }
 
 // SOP Class UIDs we care about — DICOM Part 4 + Siemens.
@@ -75,6 +82,8 @@ const ANATOMICAL_NAME_TOKENS = [
   "MPRAGE",
   "MP2RAGE",
   "anatomical",
+  // Part1's magnitude image on the spectroscopy grid.
+  "magnitude",
 ];
 
 const IGNORED_EXTENSIONS = new Set([
@@ -104,10 +113,40 @@ const IGNORED_EXTENSIONS = new Set([
 ]);
 
 export async function classify(files: File[]): Promise<ClassifiedFile[]> {
-  return Promise.all(files.map(classifyOne));
+  const runs = await part1Runs(files);
+  return Promise.all(files.map((f) => classifyOne(f, runs)));
 }
 
-async function classifyOne(file: File): Promise<ClassifiedFile> {
+interface Part1Run {
+  settings: Part1Settings;
+  fitters: Set<Fitter>;
+}
+
+/** Part1 runs in the drop, each with the settings its Parameters.mat records and the
+ *  fitters its maps name; read once, before any file is named. */
+async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
+  const roles = new Map<string, Part1Role[]>();
+  for (const f of files) {
+    const role = part1Role(f.webkitRelativePath || f.name);
+    if (!role) continue;
+    const list = roles.get(role.run) ?? [];
+    list.push(role);
+    roles.set(role.run, list);
+  }
+  const runs = new Map<string, Part1Run>();
+  for (const [run, list] of roles) {
+    const at = (name: string) => files.find((f) => f.webkitRelativePath === `${run}/${name}`) ?? null;
+    const settings = await part1Settings(at("Parameters.mat"));
+    // Without Parameters.mat, the copy Part1 keeps from before WALRUS still says it ran.
+    if (!settings.suppression && at("CombinedCSI_beforeWalrus.mat")) settings.suppression = "_walrus";
+    runs.set(run, { settings, fitters: part1Fitters(list) });
+  }
+  return runs;
+}
+
+async function classifyOne(file: File, runs: Map<string, Part1Run>): Promise<ClassifiedFile> {
+  const part1 = classifyPart1(file, runs);
+  if (part1) return part1;
   const ext = extension(file.name).toLowerCase();
   // Part1's Parameters.mat is the only geometry the layout ships in a form we
   // can read, so it is picked out before .mat lands in the ignored set.
@@ -149,6 +188,28 @@ async function classifyOne(file: File): Promise<ClassifiedFile> {
   const byHeader = await classifyDicomByHeader(file);
   if (byHeader) return byHeader;
   return classifyDicomByName(file) ?? { file, category: "ignored" };
+}
+
+/** A file of Part1's own layout under its viewer name, or null when it is not one. */
+function classifyPart1(file: File, runs: Map<string, Part1Run>): ClassifiedFile | null {
+  const role = part1Role(file.webkitRelativePath || file.name);
+  if (!role) return null;
+  if (role.kind === "template") return { file, category: "ignored" };
+  const run = runs.get(role.run);
+  if (!run) return null;
+  // MINC twins of the NIfTI maps are not read here; the NIfTI carries the same map.
+  if (role.kind === "map" && file.name.endsWith(".mnc")) return { file, category: "ignored" };
+  const arrayName = part1SeriesName(role, run.settings, run.fitters);
+  if (!arrayName) return null;
+  if (role.kind === "map") return { file, category: "map-nifti", arrayName };
+  return {
+    file,
+    category: "spectra-nifti",
+    arrayName,
+    specmapPart: role.part,
+    larmorHz: run.settings.larmorHz,
+    b0Corrected: role.series === "Raw" ? false : run.settings.b0Corrected,
+  };
 }
 
 async function classifyNifti(file: File): Promise<ClassifiedFile> {
@@ -609,6 +670,9 @@ export function crossCheckStudy(
 
 function getStudyDir(file: File): string {
   if (!file.webkitRelativePath) return "";
+  // Part1's maps/Orig_<Fitter>/ is two levels down, like CoordFiles below.
+  const run = part1Run(file.webkitRelativePath);
+  if (run) return run.split("/").pop() ?? run;
   const parts = file.webkitRelativePath.split("/");
   const dicomIdx = parts.indexOf("DICOM");
   if (dicomIdx !== -1 && dicomIdx + 1 < parts.length) {

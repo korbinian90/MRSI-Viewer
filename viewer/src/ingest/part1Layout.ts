@@ -1,0 +1,194 @@
+// Part1's own output layout (an offline MRSI pipeline, and the container that extends
+// it), translated into the series names the rest of the viewer reads, so a Part1 run
+// shows like an online-route study:
+//
+//   <run>/maps/Orig_<Fitter>/<met>_amp_map.nii.gz   the deep fitters (SpatialRegu, PHIVE)
+//   <run>/maps/Orig/<met>_amp_map.{nii,nii.gz,mnc}  Part2's LCModel maps, the DeepLearning route
+//        with <met>_tCr_amp_map, <met>_sd_map, <met>_crlb_map beside each amplitude
+//   <run>/maps/SpecMap_<X>_{real,imag}.nii.gz       spectra, ppm = toffset + index * pixdim[4]
+//   <run>/maps/{csi_template,mask}*.nii.gz          grid templates, not maps
+//   <run>/Parameters.mat                             the run's settings: lipid removal, alignment
+//
+// The layout names no processing, so the WALRUS or L2 label comes from Parameters.mat.
+import { parseNifti1Header, readNiftiBuffer } from "./dmi";
+import { matPath, matScalar, readMatFile } from "./matfile";
+import { invertAffine4, type SpectraCube } from "./spectra";
+import type { Fitter } from "./variants";
+
+export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb";
+
+export type Part1Role =
+  | { kind: "map"; run: string; folder: string; met: string; quantity: Part1Quantity }
+  | { kind: "specmap"; run: string; series: string; part: "real" | "imag" }
+  | { kind: "template"; run: string };
+
+/** The run's settings that decide the series names. */
+export interface Part1Settings {
+  /** Name token of the lipid removal Part1 ran before fitting: "_walrus", "_L2" or "". */
+  suppression: string;
+  /** Spectrometer frequency, Hz. */
+  larmorHz: number | null;
+  /** Whether Part1 aligned the frequency (its -A step) before fitting. */
+  b0Corrected: boolean;
+}
+
+const FITTER_OF_FOLDER: Record<string, Fitter> = { SpatialRegu: "spreg", PHIVE: "phive" };
+
+const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd|crlb)_map\.(nii|nii\.gz|mnc)$/;
+const SPECMAP_FILE = /^SpecMap_(.+)_(real|imag)\.nii(\.gz)?$/;
+const TEMPLATE_FILE = /^(csi_template|mask)[^/]*\.(nii|nii\.gz|mnc|raw)$/;
+
+/** Where a file sits in Part1's layout, or null when it is not part of it. */
+export function part1Role(relPath: string): Part1Role | null {
+  const parts = relPath.split("/");
+  const at = parts.lastIndexOf("maps");
+  if (at < 1) return null;
+  const run = parts.slice(0, at).join("/");
+  const rest = parts.slice(at + 1);
+  const name = rest[rest.length - 1];
+  if (rest.length === 2 && /^Orig(_[A-Za-z0-9]+)?$/.test(rest[0])) {
+    const m = name.match(MAP_FILE);
+    if (!m) return null;
+    const quantity: Part1Quantity = m[2] === "tCr_amp" ? "tCr" : (m[2] as Part1Quantity);
+    return { kind: "map", run, folder: rest[0], met: m[1], quantity };
+  }
+  if (rest.length === 1) {
+    const s = name.match(SPECMAP_FILE);
+    if (s) return { kind: "specmap", run, series: s[1], part: s[2] as "real" | "imag" };
+    if (TEMPLATE_FILE.test(name)) return { kind: "template", run };
+  }
+  return null;
+}
+
+/** The run folder of a Part1 file, for grouping it with the rest of its study. */
+export function part1Run(relPath: string): string | null {
+  return part1Role(relPath)?.run ?? null;
+}
+
+/** The fitter token a map folder or spectral-map series stands for, or null. */
+function fitterOfLabel(label: string): Fitter | null {
+  for (const [folder, fitter] of Object.entries(FITTER_OF_FOLDER)) {
+    if (label === folder || label === `Orig_${folder}` || label.startsWith(folder)) return fitter;
+  }
+  return null;
+}
+
+/**
+ * The viewer's series name for a Part1 file, `<met>[_tCr|_sd|_crlb][_walrus|_L2][_phive|_spreg]`
+ * for maps, `Spectra`, `Spectra_window`, `Fits`, `Baselines` for spectra. `fitters` is the set of
+ * fitters the run holds; the fitter token only appears when there is more than one, as online.
+ */
+export function part1SeriesName(role: Part1Role, settings: Part1Settings, fitters: ReadonlySet<Fitter>): string | null {
+  const v = settings.suppression;
+  const token = (fitter: Fitter | null) => (fitter && fitters.size > 1 ? `_${fitter}` : "");
+  if (role.kind === "map") {
+    const quantity = role.quantity === "amp" ? "" : `_${role.quantity}`;
+    return `${role.met}${quantity}${v}${token(fitterOfLabel(role.folder))}`;
+  }
+  if (role.kind === "specmap") {
+    if (role.series === "Raw") return "Spectra";
+    // With no lipid removal the processed spectra differ from the raw ones only by
+    // Part1's field correction, and "Spectra" already names the raw ones.
+    if (role.series === "Processed") return v ? `Spectra${v}` : "Spectra_processed";
+    const m = role.series.match(/^(.*?)(Input|Fit|Baseline)$/);
+    if (!m) return null;
+    const kind = { Input: "Spectra_window", Fit: "Fits", Baseline: "Baselines" }[m[2] as "Input" | "Fit" | "Baseline"];
+    return `${kind}${v}${token(fitterOfLabel(m[1]))}`;
+  }
+  return null;
+}
+
+/** The fitters a run's map folders and spectral maps name. */
+export function part1Fitters(roles: Iterable<Part1Role>): Set<Fitter> {
+  const out = new Set<Fitter>();
+  for (const r of roles) {
+    const f = r.kind === "map" ? fitterOfLabel(r.folder) : r.kind === "specmap" ? fitterOfLabel(r.series) : null;
+    if (f) out.add(f);
+  }
+  return out;
+}
+
+/** The settings a run records in its Parameters.mat. */
+export async function part1Settings(parameters: File | null): Promise<Part1Settings> {
+  const none: Part1Settings = { suppression: "", larmorHz: null, b0Corrected: false };
+  if (!parameters) return none;
+  try {
+    const vars = await readMatFile(parameters);
+    const decon = matScalar(vars, "Par.Flags.LipidDecon_flag");
+    const method = matPath(vars, "Par.Settings.LipidDecon_MethodAndNoOfLoops");
+    const text = method?.kind === "char" ? method.value.trim().toUpperCase() : "";
+    const suppression = decon === 0 ? "" : text.startsWith("WALRUS") || text.startsWith("WALINET") ? "_walrus" : text.startsWith("L2") ? "_L2" : "";
+    return {
+      suppression,
+      larmorHz: matScalar(vars, "Par.CSI.LarmorFreq"),
+      b0Corrected: matScalar(vars, "Par.Flags.AlignFreq_flag") === 1,
+    };
+  } catch {
+    return none;
+  }
+}
+
+/**
+ * A spectral map as a cube: the real part and, when there is one, the imaginary part,
+ * each a 4D float NIfTI whose header carries the ppm axis as toffset + index * pixdim[4].
+ */
+export async function loadSpecMap(real: File, imag: File | null, name: string, larmorHz: number | null): Promise<SpectraCube> {
+  const rb = await readNiftiBuffer(real);
+  const h = parseNifti1Header(rb);
+  const [, X, Y, Z, T] = h.dims;
+  if (h.dims[0] < 4 || T < 2) throw new Error(`${name}: expected a 4D spectral map`);
+  const dv = new DataView(rb);
+  const ppm0 = dv.getFloat32(136, h.little);
+  const dppm = dv.getFloat32(92, h.little);
+  if (!Number.isFinite(ppm0) || !Number.isFinite(dppm) || dppm === 0) {
+    throw new Error(`${name}: no ppm axis in the header (toffset, pixdim[4])`);
+  }
+  const re = floatVolume(rb, h, name);
+  const ib = imag ? await readNiftiBuffer(imag) : null;
+  const im = ib ? floatVolume(ib, parseNifti1Header(ib), name) : null;
+
+  // Column-major [X,Y,Z,T] -> viewer stride [Z,Y,X,T], T contiguous per voxel.
+  const data = new Float32Array(X * Y * Z * T * 2);
+  for (let z = 0; z < Z; z++)
+    for (let y = 0; y < Y; y++)
+      for (let x = 0; x < X; x++) {
+        const vox = (z * Y + y) * X + x;
+        for (let t = 0; t < T; t++) {
+          const s = x + X * (y + Y * (z + Z * t));
+          data[(vox * T + t) * 2] = re[s];
+          data[(vox * T + t) * 2 + 1] = im ? im[s] : 0;
+        }
+      }
+
+  // ppmAxis gives ref + dir * (k - T/2) * SW / (T * f): choose SW and ref so it
+  // reproduces the header's axis exactly, with the real frequency where known.
+  const fMhz = larmorHz && larmorHz > 0 ? larmorHz / 1e6 : 1;
+  const half = T >> 1;
+  const cube: SpectraCube = {
+    name,
+    shape: [X, Y, Z, T],
+    grid: { signal_length: T, dwelltime_ns: 1e9 / (Math.abs(dppm) * fMhz * T), interval_a: 0, interval_b: T },
+    spectrometerFrequencyMhz: fMhz,
+    referencePpm: ppm0 + half * dppm,
+    spectralWidthHz: Math.abs(dppm) * fMhz * T,
+    isTimeDomain: false,
+    ppmIncreasesWithIndex: dppm > 0,
+    imagSign: 1,
+    voxelToRasMm: h.affine,
+    rasMmToVoxel: invertAffine4(h.affine),
+    file: new File([data.buffer], `${name}.f32`),
+    dataOffset: 0,
+  };
+  return cube;
+}
+
+function floatVolume(buf: ArrayBuffer, h: ReturnType<typeof parseNifti1Header>, name: string): Float32Array {
+  if (h.datatype !== 16) throw new Error(`${name}: expected float32 data (datatype 16), got ${h.datatype}`);
+  const n = h.dims[1] * h.dims[2] * h.dims[3] * h.dims[4];
+  const off = h.voxOffset || 352;
+  if (h.little) return new Float32Array(buf.slice(off, off + n * 4));
+  const dv = new DataView(buf);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = dv.getFloat32(off + i * 4, false);
+  return out;
+}

@@ -1,0 +1,121 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { part1Fitters, part1Role, part1SeriesName, loadSpecMap, type Part1Settings } from "./part1Layout";
+import { classify, group, groupFilesByStudy } from "./classify";
+import { ppmAxis, voxelSpectrum } from "./spectra";
+
+const walrus: Part1Settings = { suppression: "_walrus", larmorHz: 297.2e6, b0Corrected: true };
+
+function file(relPath: string, bytes: ArrayBuffer = new ArrayBuffer(0)): File {
+  const f = new File([bytes], relPath.split("/").pop()!);
+  Object.defineProperty(f, "webkitRelativePath", { value: relPath });
+  return f;
+}
+
+/** A 4D float32 NIfTI-1 with the spectral axis in toffset and pixdim[4]. */
+function specNifti(dims: [number, number, number, number], values: (x: number, y: number, z: number, t: number) => number, toffset: number, dppm: number): ArrayBuffer {
+  const [X, Y, Z, T] = dims;
+  const buf = new ArrayBuffer(352 + X * Y * Z * T * 4);
+  const dv = new DataView(buf);
+  dv.setInt32(0, 348, true);
+  [4, X, Y, Z, T, 1, 1, 1].forEach((d, i) => dv.setInt16(40 + i * 2, d, true));
+  dv.setInt16(70, 16, true);
+  dv.setInt16(72, 32, true);
+  [1, 3, 3, 3, dppm].forEach((p, i) => dv.setFloat32(76 + i * 4, p, true));
+  dv.setFloat32(108, 352, true);
+  dv.setFloat32(136, toffset, true);
+  let i = 0;
+  for (let t = 0; t < T; t++)
+    for (let z = 0; z < Z; z++)
+      for (let y = 0; y < Y; y++)
+        for (let x = 0; x < X; x++) dv.setFloat32(352 + 4 * i++, values(x, y, z, t), true);
+  return buf;
+}
+
+describe("part1Role", () => {
+  it("reads a fitter's maps, Part2's maps, spectral maps and templates", () => {
+    expect(part1Role("run/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz")).toMatchObject({ kind: "map", run: "run", folder: "Orig_SpatialRegu", met: "NAA", quantity: "amp" });
+    expect(part1Role("run/maps/Orig_PHIVE/GABA+_crlb_map.nii.gz")).toMatchObject({ met: "GABA+", quantity: "crlb" });
+    expect(part1Role("run/maps/Orig/NAA+NAAG_amp_map.mnc")).toMatchObject({ folder: "Orig", met: "NAA+NAAG" });
+    expect(part1Role("run/maps/Orig_SpatialRegu/tNAA_tCr_amp_map.nii.gz")).toMatchObject({ met: "tNAA", quantity: "tCr" });
+    expect(part1Role("a/b/run/maps/SpecMap_SpatialReguFit_imag.nii.gz")).toMatchObject({ kind: "specmap", run: "a/b/run", series: "SpatialReguFit", part: "imag" });
+    expect(part1Role("run/maps/csi_template.nii.gz")).toMatchObject({ kind: "template" });
+    expect(part1Role("run/maps/mask_lipid.raw")).toMatchObject({ kind: "template" });
+  });
+
+  it("leaves everything else alone", () => {
+    expect(part1Role("run/rep_1/NAA_walrus.nii.gz")).toBeNull();
+    expect(part1Role("maps/Orig/NAA_amp_map.nii")).toBeNull();
+    expect(part1Role("run/maps/magnitude.nii.gz")).toBeNull();
+    expect(part1Role("run/maps/Orig_SpatialRegu/notes.txt")).toBeNull();
+  });
+});
+
+describe("part1SeriesName", () => {
+  const one = new Set(["spreg"] as const);
+  const both = new Set(["spreg", "phive"] as const);
+  const name = (path: string, settings: Part1Settings = walrus, fitters: ReadonlySet<"spreg" | "phive"> = one) =>
+    part1SeriesName(part1Role(path)!, settings, fitters);
+
+  it("names maps like the online route, fitter token only with two fitters", () => {
+    expect(name("r/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz")).toBe("NAA_walrus");
+    expect(name("r/maps/Orig_SpatialRegu/NAA_sd_map.nii.gz")).toBe("NAA_sd_walrus");
+    expect(name("r/maps/Orig_SpatialRegu/NAA_tCr_amp_map.nii.gz")).toBe("NAA_tCr_walrus");
+    expect(name("r/maps/Orig_PHIVE/NAA_crlb_map.nii.gz", walrus, both)).toBe("NAA_crlb_walrus_phive");
+    expect(name("r/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz", { ...walrus, suppression: "_L2" }, both)).toBe("NAA_L2_spreg");
+  });
+
+  it("names the spectra: raw, processed, and each fitter's window, fit and baseline", () => {
+    expect(name("r/maps/SpecMap_Raw_real.nii.gz")).toBe("Spectra");
+    expect(name("r/maps/SpecMap_Processed_real.nii.gz")).toBe("Spectra_walrus");
+    expect(name("r/maps/SpecMap_Processed_real.nii.gz", { ...walrus, suppression: "" })).toBe("Spectra_processed");
+    expect(name("r/maps/SpecMap_SpatialReguInput_real.nii.gz")).toBe("Spectra_window_walrus");
+    expect(name("r/maps/SpecMap_PHIVEFit_real.nii.gz", walrus, both)).toBe("Fits_walrus_phive");
+    expect(name("r/maps/SpecMap_SpatialReguBaseline_imag.nii.gz", walrus, both)).toBe("Baselines_walrus_spreg");
+  });
+
+  it("finds the fitters a run holds", () => {
+    const roles = ["r/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz", "r/maps/SpecMap_PHIVEFit_real.nii.gz", "r/maps/SpecMap_Raw_real.nii.gz"].map((p) => part1Role(p)!);
+    expect([...part1Fitters(roles)].sort()).toEqual(["phive", "spreg"]);
+  });
+});
+
+describe("loadSpecMap", () => {
+  it("reproduces the header's ppm axis, highest first, and each voxel's complex spectrum", async () => {
+    const dims: [number, number, number, number] = [3, 2, 2, 8];
+    const re = (x: number, y: number, z: number, t: number) => 1000 * x + 100 * y + 10 * z + t;
+    const im = (x: number, y: number, z: number, t: number) => -(1000 * x + 100 * y + 10 * z + t);
+    const cube = await loadSpecMap(
+      new File([specNifti(dims, re, 4.1, -0.25)], "r.nii"),
+      new File([specNifti(dims, im, 4.1, -0.25)], "i.nii"),
+      "Fits_walrus",
+      297.2e6,
+    );
+    expect(Array.from(ppmAxis(cube))).toEqual(Array.from({ length: 8 }, (_, k) => Math.fround(4.1 - 0.25 * k)).map((v) => expect.closeTo(v, 5)));
+    expect(cube.spectrometerFrequencyMhz).toBeCloseTo(297.2, 6);
+    const s = await voxelSpectrum(cube, 2, 1, 1);
+    expect(Array.from(s.real)).toEqual([2110, 2111, 2112, 2113, 2114, 2115, 2116, 2117]);
+    expect(Array.from(s.imag)).toEqual([-2110, -2111, -2112, -2113, -2114, -2115, -2116, -2117]);
+  });
+});
+
+describe("a Part1 run dropped as a folder", () => {
+  it("stays one study and takes the WALRUS label from the copy kept before it", async () => {
+    const files = [
+      "run/CombinedCSI_beforeWalrus.mat",
+      "run/AlignFreq/B0map_Hz.nii.gz",
+      "run/maps/csi_template.nii.gz",
+      "run/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz",
+      "run/maps/Orig_SpatialRegu/NAA_sd_map.nii.gz",
+      "run/maps/SpecMap_Raw_real.nii.gz",
+      "run/maps/SpecMap_Processed_real.nii.gz",
+      "run/maps/SpecMap_Processed_imag.nii.gz",
+    ].map((p) => file(p));
+    const pkgs = groupFilesByStudy(await classify(files));
+    expect(pkgs.map((p) => p.name)).toEqual(["run"]);
+    const g = group(pkgs[0].files);
+    expect([...g.maps.keys()].sort()).toEqual(["B0map_Hz", "NAA_sd_walrus", "NAA_walrus"]);
+    expect([...g.spectra.keys()].sort()).toEqual(["Spectra", "Spectra_walrus"]);
+    expect(g.spectra.get("Spectra_walrus")!.map((cf) => cf.specmapPart).sort()).toEqual(["imag", "real"]);
+  });
+});

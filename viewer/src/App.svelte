@@ -26,6 +26,7 @@
     type FieldMap,
   } from "./ingest/b0Display";
   import { loadDmi, readNiftiBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import { loadSpecMap } from "./ingest/part1Layout";
   import {
     DEFAULT_MAP_COLORMAP,
     favouriteColormaps,
@@ -1448,6 +1449,12 @@
         async ([sname, files]): Promise<[string, SpectraCube] | null> => {
           const first = files[0].file;
           try {
+            // Part1's spectral maps: a real and an imaginary file with the ppm axis in the header.
+            const real = files.find((cf) => cf.specmapPart === "real");
+            if (real) {
+              const imag = files.find((cf) => cf.specmapPart === "imag")?.file ?? null;
+              return [sname, await loadSpecMap(real.file, imag, sname, real.larmorHz ?? null)];
+            }
             if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
               let meta = await spectralMetaForSeries(g, sname);
               let source = first;
