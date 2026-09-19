@@ -140,8 +140,8 @@ export function pickedCubeVoxel(
   }
   if (cube.rasMmToVoxel) {
     const index = mmToCube(cube, pick.mm);
-    const notes = grid ? [gridMismatchNote(grid, "The reference image", cube, index ? "geometry" : "none")] : [];
-    return { index, notes };
+    if (grid) return { index, notes: [gridMismatchNote(grid, "The reference image", cube, index ? "geometry" : "none")] };
+    return { index, notes: index ? [] : [`The pick lies outside ${cube.name}.`] };
   }
   const index = anatomicalVoxelToCube(pick.voxel, pick.dims, cube);
   const notes = grid ? [gridMismatchNote(grid, "The reference image", cube, "scaling")] : [];

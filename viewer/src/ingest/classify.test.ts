@@ -243,8 +243,10 @@ describe("classify (Part1 / LCModel layout)", () => {
     const res = await classify([...steps, ...results]);
     expect(res.map((r) => r.category)).toEqual(["ignored", "ignored", "spectra-nifti", "map-nifti"]);
     expect(groupFilesByStudy(res).map((p) => p.name)).toEqual(["run"]);
-    // steps/ on its own is still read.
+    // steps/ on its own is still read, and so is a repetition without results.
     expect((await classify(steps)).every((r) => r.category !== "ignored")).toBe(true);
+    const rep2 = makeFile("csi.nii.gz", "run/steps/rep_2/csi.nii.gz");
+    expect((await classify([rep2, ...results]))[0].category).not.toBe("ignored");
   });
 
   it("opens the study with spectra first, whatever order the browser lists", async () => {

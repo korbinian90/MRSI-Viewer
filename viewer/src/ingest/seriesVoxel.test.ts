@@ -137,7 +137,9 @@ describe("pickedCubeVoxel", () => {
   });
 
   it("clears the pick outside a cube with geometry instead of scaling it onto the grid", () => {
-    expect(pickedCubeVoxel(null, spectra, pick(below)).index).toBeNull();
+    const r = pickedCubeVoxel(null, spectra, pick(below));
+    expect(r.index).toBeNull();
+    expect(r.notes).toEqual(["The pick lies outside Spectra_walinet."]);
   });
 
   it("scales the base image voxel only for a cube without geometry", () => {

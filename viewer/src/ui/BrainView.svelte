@@ -41,6 +41,7 @@
     onOverlayRange = undefined,
     onOverlayValue = undefined,
     onLoadError = undefined,
+    onLoaded = undefined,
   }: {
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
@@ -62,6 +63,8 @@
     onOverlayValue?: (value: number | null) => void;
     /** Reports a base image or map NiiVue could not load; the scene keeps what it showed before. */
     onLoadError?: (message: string) => void;
+    /** Reports that the base image and map on screen loaded. */
+    onLoaded?: () => void;
   } = $props();
 
   function overlayColormap(): string {
@@ -190,6 +193,7 @@
         .then(async () => {
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
+          onLoaded?.();
           scaleCrosshairToFov();
           if (crosshairPlaced) {
             reportingOverlay = true;

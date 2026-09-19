@@ -29,8 +29,14 @@ export async function loadAnatomical(
     (f) => f.name.endsWith(".nii") || f.name.endsWith(".nii.gz"),
   );
   if (niftiAlready) {
-    const head = parseNifti1Header(await readNiftiHeadBuffer(niftiAlready));
-    if (!COMPLEX_DATATYPES.has(head.datatype)) return { name, niftiFile: niftiAlready };
+    // What this reader cannot parse (NIfTI-2, say) goes to NiiVue as it is.
+    let datatype: number;
+    try {
+      datatype = parseNifti1Header(await readNiftiHeadBuffer(niftiAlready)).datatype;
+    } catch {
+      return { name, niftiFile: niftiAlready };
+    }
+    if (!COMPLEX_DATATYPES.has(datatype)) return { name, niftiFile: niftiAlready };
     const magnitude = complexToMagnitude(await readNiftiBuffer(niftiAlready));
     return { name, niftiFile: new File([magnitude!], `${name}.nii`) };
   }
@@ -63,6 +69,11 @@ export function complexToMagnitude(buf: ArrayBuffer): ArrayBuffer | null {
   dst.setInt16(70, 16, le);
   dst.setInt16(72, 32, le);
   dst.setFloat32(108, 352, le);
+  // Scaling and display window described the complex data, not its magnitude.
+  dst.setFloat32(112, 1, le);
+  dst.setFloat32(116, 0, le);
+  dst.setFloat32(124, 0, le);
+  dst.setFloat32(128, 0, le);
   const off = h.voxOffset || 352;
   const wide = h.datatype === 1792;
   for (let i = 0; i < n; i++) {
@@ -73,9 +84,11 @@ export function complexToMagnitude(buf: ArrayBuffer): ArrayBuffer | null {
   return out;
 }
 
-/** Whether a NIfTI volume holds only zeros. False for anything unreadable. */
-export async function isAllZeroNifti(file: File): Promise<boolean> {
+/** Whether a NIfTI volume holds only zeros. False for anything unreadable, and
+ *  for files above `maxBytes`, which are not read. */
+export async function isAllZeroNifti(file: File, maxBytes = 64 * 1024 * 1024): Promise<boolean> {
   if (!file.name.endsWith(".nii") && !file.name.endsWith(".nii.gz")) return false;
+  if (file.size > maxBytes) return false;
   try {
     const buf = await readNiftiBuffer(file);
     const h = parseNifti1Header(buf);

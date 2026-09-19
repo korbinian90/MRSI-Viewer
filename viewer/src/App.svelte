@@ -203,6 +203,8 @@
   let gridGeom = $state<GridGeometry | null>(null);
   /** Base-image series that hold only zeros, e.g. a PrescanImage_hom written without a prescan. */
   let emptyAnatomicals = $state(new Set<string>());
+  /** What NiiVue could not display, until the next load succeeds. */
+  let displayError = $state<string | null>(null);
   let activeVariant = $state<Variant>("walrus");
   /** Which fitter's Fits / Baselines / windowed series to show, when the
    *  study holds both. Irrelevant, and ignored, when it holds one. */
@@ -848,7 +850,7 @@
         // whatever we select (and reloads on base-picker change).
         emptyAnatomicals = await emptyGridAnatomicals(studyGroup);
         const base =
-          pickPreferredAnatomical(studyGroup) ?? firstBaseChoice(studyGroup);
+          pickPreferredAnatomical(studyGroup) ?? firstBaseChoice(studyGroup) ?? firstAnatomical(studyGroup);
         if (base) {
           selectedAnatomicalName = base[0];
         } else if (synthBaseImage) {
@@ -1640,14 +1642,20 @@
         }
       }
     }
-    const first = [...g.anatomicals.entries()].find(([k]) => !emptyAnatomicals.has(k)) ?? g.anatomicals.entries().next().value;
+    const first = [...g.anatomicals.entries()].find(([k]) => !emptyAnatomicals.has(k));
+    return first ? [first[0], first[1]] : null;
+  }
+
+  /** The first base-image series, empty or not: the last resort. */
+  function firstAnatomical(g: ClassifiedStudy): [string, ClassifiedFile[]] | null {
+    const first = g.anatomicals.entries().next().value;
     return first ? [first[0], first[1]] : null;
   }
 
   /** The acquisition-grid images (PrescanImage*, PatrefImage, musical) that hold only
-   *  zeros. They are small, so reading them costs little; the anatomy proper is not read. */
+   *  zeros. They are on the MRSI grid and small; the anatomy proper is not read. */
   async function emptyGridAnatomicals(g: ClassifiedStudy): Promise<Set<string>> {
-    const grid = /PrescanImage|PatrefImage|musical|prescan/;
+    const grid = /(^|_)(PrescanImage(_hom|_bet)?|PatrefImage|musical|prescan)$/;
     const names = [...g.anatomicals.entries()].filter(([k, v]) => grid.test(k) && v.length === 1);
     const empty = await Promise.all(names.map(([, v]) => isAllZeroNifti(v[0].file)));
     return new Set(names.filter((_, i) => empty[i]).map(([k]) => k));
@@ -1901,6 +1909,7 @@
         {#if loading}<p class="info">Loading…</p>{/if}
         {#if addNote}<p class="info">✓ {addNote}</p>{/if}
         {#if error}<p class="err">⚠ {error}</p>{/if}
+        {#if displayError}<p class="err">⚠ {displayError}</p>{/if}
         {#if gridWarning}<p class="warn" role="alert">⚠ {gridWarning}</p>{/if}
         {#if pendingAdd}
           <div class="add-warn" role="alert">
@@ -2263,7 +2272,8 @@
   <section class="layout">
     <div class="panel">
       <BrainView
-        onLoadError={(message) => (error = message)}
+        onLoadError={(message) => (displayError = message)}
+        onLoaded={() => (displayError = null)}
         volume={anatomical}
         overlay={activeMap}
         {overlayOpacity}

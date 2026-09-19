@@ -139,13 +139,13 @@ function fireIntermediates(files: File[]): Set<File> {
   for (const f of files) {
     const parts = (f.webkitRelativePath || "").split("/");
     const at = parts.findIndex((p, i) => rep.test(p) && parts[i - 1] !== "steps");
-    if (at >= 0) withResults.add(parts.slice(0, at).join("/"));
+    if (at >= 0) withResults.add([...parts.slice(0, at), parts[at]].join("/"));
   }
   const out = new Set<File>();
   for (const f of files) {
     const parts = (f.webkitRelativePath || "").split("/");
     const at = parts.findIndex((p, i) => p === "steps" && rep.test(parts[i + 1] ?? ""));
-    if (at >= 0 && withResults.has(parts.slice(0, at).join("/"))) out.add(f);
+    if (at >= 0 && withResults.has([...parts.slice(0, at), parts[at + 1]].join("/"))) out.add(f);
   }
   return out;
 }
@@ -606,7 +606,10 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
   for (const [key, files] of groups.entries()) {
     // A folder of nothing readable (MINC masks, FIRE intermediates beside their
     // results) is not a study of its own, unless it is all there is.
-    if (groups.size > 1 && files.every((cf) => cf.category === "ignored")) continue;
+    if (groups.size > 1 && files.every((cf) => cf.category === "ignored")) {
+      console.info(`[study] ${keyToDir.get(key) || key}: ${files.length} file(s), none readable, not listed as a study`);
+      continue;
+    }
     const dir = keyToDir.get(key) || "";
 
     // Find unique patient names
