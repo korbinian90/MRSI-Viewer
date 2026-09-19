@@ -801,6 +801,7 @@
     b0Status = null;
     gridGeom = null;
     displayError = null;
+    emptyAnatomicals = new Set();
     synthBaseImage = null;
     lcmodelLoad = null;
     lcmodelUnused = 0;

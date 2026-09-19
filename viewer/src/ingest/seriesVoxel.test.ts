@@ -142,6 +142,13 @@ describe("pickedCubeVoxel", () => {
     expect(r.notes).toEqual(["The pick lies outside Spectra_walinet."]);
   });
 
+  it("says so when a pick misses the cube through a matching reference grid", () => {
+    const matching: GridGeometry = { inv: invertAffine4(axialAffine(64))!, dims: [64, 64, 1] };
+    const r = pickedCubeVoxel(matching, spectra, pick(below));
+    expect(r.index).toBeNull();
+    expect(r.notes).toEqual(["The pick lies outside Spectra_walinet."]);
+  });
+
   it("scales the base image voxel only for a cube without geometry", () => {
     const bare = cube("Spectra", [64, 64, 1], null);
     expect(pickedCubeVoxel(null, bare, pick(below)).index).not.toBeNull();

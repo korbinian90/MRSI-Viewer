@@ -86,7 +86,7 @@ export function complexToMagnitude(buf: ArrayBuffer): ArrayBuffer | null {
 
 /** Whether a NIfTI volume holds only zeros. Streams the (inflated) file and
  *  stops at the first non-zero data byte, so a volume with data costs a few
- *  chunks. False for anything unreadable. */
+ *  chunks. False for anything unreadable, and beyond 64 MB inflated. */
 export async function isAllZeroNifti(file: File): Promise<boolean> {
   if (!file.name.endsWith(".nii") && !file.name.endsWith(".nii.gz")) return false;
   try {
@@ -98,7 +98,12 @@ export async function isAllZeroNifti(file: File): Promise<boolean> {
     let seen = 0;
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return seen > voxOffset;
+      if (done) return seen >= voxOffset;
+      // An all-zero volume is read to the end, so the scan stops at a budget.
+      if (seen > 64 * 1024 * 1024) {
+        await reader.cancel();
+        return false;
+      }
       const skip = Math.max(0, voxOffset - seen);
       seen += value.length;
       for (let i = skip; i < value.length; i++) {
