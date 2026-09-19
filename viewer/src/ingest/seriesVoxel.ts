@@ -135,13 +135,15 @@ export function pickedCubeVoxel(
   cube: SpectraCube,
   pick: Pick,
 ): { index: Vec3 | null; notes: string[] } {
+  const outside = [`The pick lies outside ${cube.name}.`];
   if (grid && gridMatchesCube(grid, cube)) {
-    return { index: mmToCubeViaGrid(grid, cube, pick.mm), notes: [] };
+    const index = mmToCubeViaGrid(grid, cube, pick.mm);
+    return { index, notes: index ? [] : outside };
   }
   if (cube.rasMmToVoxel) {
     const index = mmToCube(cube, pick.mm);
     if (grid) return { index, notes: [gridMismatchNote(grid, "The reference image", cube, index ? "geometry" : "none")] };
-    return { index, notes: index ? [] : [`The pick lies outside ${cube.name}.`] };
+    return { index, notes: index ? [] : outside };
   }
   const index = anatomicalVoxelToCube(pick.voxel, pick.dims, cube);
   const notes = grid ? [gridMismatchNote(grid, "The reference image", cube, "scaling")] : [];

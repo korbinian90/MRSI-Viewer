@@ -122,12 +122,13 @@
   /** Series offered as the base image in the picker: the dedicated anatomicals,
    *  or, when a study has none, the metabolite maps (still displayable images)
    *  so the study is usable without a PatrefImage / PrescanImage. */
+  // The maps join the anatomicals when no anatomical has anything to show.
   const baseImageSeries = $derived<Map<string, ClassifiedFile[]>>(
     !studyGroup
       ? new Map()
-      : studyGroup.anatomicals.size > 0
+      : [...studyGroup.anatomicals.keys()].some((k) => !emptyAnatomicals.has(k))
         ? studyGroup.anatomicals
-        : studyGroup.maps,
+        : new Map([...studyGroup.anatomicals, ...studyGroup.maps]),
   );
   let anatomical = $state<AnatomicalVolume | null>(null);
   /** What the Part1 / LCModel ingest placed, so the manifest can report the
@@ -799,6 +800,7 @@
     fieldMapError = null;
     b0Status = null;
     gridGeom = null;
+    displayError = null;
     synthBaseImage = null;
     lcmodelLoad = null;
     lcmodelUnused = 0;

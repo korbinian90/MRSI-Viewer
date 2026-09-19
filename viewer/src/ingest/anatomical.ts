@@ -84,16 +84,30 @@ export function complexToMagnitude(buf: ArrayBuffer): ArrayBuffer | null {
   return out;
 }
 
-/** Whether a NIfTI volume holds only zeros. False for anything unreadable, and
- *  for files above `maxBytes`, which are not read. */
-export async function isAllZeroNifti(file: File, maxBytes = 64 * 1024 * 1024): Promise<boolean> {
+/** Whether a NIfTI volume holds only zeros. Streams the (inflated) file and
+ *  stops at the first non-zero data byte, so a volume with data costs a few
+ *  chunks. False for anything unreadable. */
+export async function isAllZeroNifti(file: File): Promise<boolean> {
   if (!file.name.endsWith(".nii") && !file.name.endsWith(".nii.gz")) return false;
-  if (file.size > maxBytes) return false;
   try {
-    const buf = await readNiftiBuffer(file);
-    const h = parseNifti1Header(buf);
-    const bytes = new Uint8Array(buf, h.voxOffset || 352);
-    return bytes.every((b) => b === 0);
+    const voxOffset = parseNifti1Header(await readNiftiHeadBuffer(file)).voxOffset || 352;
+    const magic = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    const gzipped = magic[0] === 0x1f && magic[1] === 0x8b;
+    const stream = gzipped ? file.stream().pipeThrough(new DecompressionStream("gzip")) : file.stream();
+    const reader = stream.getReader();
+    let seen = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return seen > voxOffset;
+      const skip = Math.max(0, voxOffset - seen);
+      seen += value.length;
+      for (let i = skip; i < value.length; i++) {
+        if (value[i] !== 0) {
+          await reader.cancel();
+          return false;
+        }
+      }
+    }
   } catch {
     return false;
   }

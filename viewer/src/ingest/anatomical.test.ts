@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { complexToMagnitude, isAllZeroNifti } from "./anatomical";
+import { complexToMagnitude, isAllZeroNifti, loadAnatomical } from "./anatomical";
 import { parseNifti1Header } from "./dmi";
 
 /** A complex64 NIfTI-1 volume of the given (re, im) pairs, with scaling and window set. */
@@ -54,7 +55,19 @@ describe("isAllZeroNifti", () => {
     expect(await isAllZeroNifti(float32([0, 0, 0]))).toBe(true);
     expect(await isAllZeroNifti(float32([0, 2, 0]))).toBe(false);
   });
-  it("does not read files above the size bound", async () => {
-    expect(await isAllZeroNifti(float32([0, 0, 0]), 10)).toBe(false);
+  it("reads gzipped volumes", async () => {
+    const gz = async (f: File) =>
+      new File([await new Response(f.stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer()], "x.nii.gz");
+    expect(await isAllZeroNifti(await gz(float32([0, 0, 0])))).toBe(true);
+    expect(await isAllZeroNifti(await gz(float32([0, 0, 1])))).toBe(false);
+  });
+});
+
+describe("loadAnatomical", () => {
+  it("hands a NIfTI it cannot parse, such as NIfTI-2, to NiiVue unchanged", async () => {
+    const buf = new ArrayBuffer(560);
+    new DataView(buf).setInt32(0, 540, true);
+    const f = new File([buf], "t1.nii");
+    expect((await loadAnatomical([f], "t1")).niftiFile).toBe(f);
   });
 });
