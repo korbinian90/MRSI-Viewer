@@ -237,17 +237,27 @@ describe("classify (Part1 / LCModel layout)", () => {
     expect(pkgs.map((p) => p.name)).toEqual(["run"]);
   });
 
+  it("leaves out a FIRE run's steps/ when its results are there", async () => {
+    const results = ["Spectra_walrus.nii.gz", "NAA_walrus.nii.gz"].map((n) => makeFile(n, `run/rep_1/${n}`));
+    const steps = ["csi.nii.gz", "musical_uncombined.nii.gz"].map((n) => makeFile(n, `run/steps/rep_1/${n}`));
+    const res = await classify([...steps, ...results]);
+    expect(res.map((r) => r.category)).toEqual(["ignored", "ignored", "spectra-nifti", "map-nifti"]);
+    expect(groupFilesByStudy(res).map((p) => p.name)).toEqual(["run"]);
+    // steps/ on its own is still read.
+    expect((await classify(steps)).every((r) => r.category !== "ignored")).toBe(true);
+  });
+
   it("opens the study with spectra first, whatever order the browser lists", async () => {
-    // A FIRE standalone output: results in rep_1/, intermediates in steps/rep_1/,
-    // which the study-dir rule files as a separate study "steps".
+    // A FIRE standalone output's intermediates dropped without their results:
+    // steps/rep_1/ is filed as a study "steps" of its own.
     const results = ["Spectra_walrus.nii.gz", "NAA_walrus.nii.gz", "PatrefImage.nii.gz"].map((n) =>
       makeFile(n, `run/rep_1/${n}`),
     );
     const steps = ["csi.nii.gz", "musical.nii.gz", "prescan.nii.gz"].map((n) =>
-      makeFile(n, `run/steps/rep_1/${n}`),
+      makeFile(n, `other/steps/rep_1/${n}`),
     );
     // Many more intermediates than results must not tip it either.
-    const manySteps = Array.from({ length: 200 }, (_, i) => makeFile(`m${i}.nii.gz`, `run/steps/rep_1/m${i}.nii.gz`));
+    const manySteps = Array.from({ length: 200 }, (_, i) => makeFile(`m${i}.nii.gz`, `other/steps/rep_1/m${i}.nii.gz`));
     for (const files of [[...steps, ...manySteps, ...results], [...results, ...steps, ...manySteps]]) {
       const pkgs = groupFilesByStudy(await classify(files));
       expect(pkgs.map((p) => p.name)).toEqual(["run", "steps"]);

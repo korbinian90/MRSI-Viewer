@@ -40,6 +40,7 @@
     onColormaps = undefined,
     onOverlayRange = undefined,
     onOverlayValue = undefined,
+    onLoadError = undefined,
   }: {
     volume: AnatomicalVolume | null;
     overlay: MetaboliteMap | null;
@@ -59,6 +60,8 @@
     /** Reports the overlay's value at the crosshair whenever the crosshair
      *  moves or a new overlay loads under it; null without an overlay. */
     onOverlayValue?: (value: number | null) => void;
+    /** Reports a base image or map NiiVue could not load; the scene keeps what it showed before. */
+    onLoadError?: (message: string) => void;
   } = $props();
 
   function overlayColormap(): string {
@@ -212,7 +215,11 @@
           const robust = Number.isFinite(rlo) && Number.isFinite(rhi) && rhi > rlo;
           onOverlayRange?.(lo, hi, robust ? rlo : lo, robust ? rhi : hi);
         })
-        .catch((err: unknown) => console.error("loadVolumes failed:", err));
+        .catch((err: unknown) => {
+          console.error("loadVolumes failed:", err);
+          const what = overlay ? `${volume.name} with ${overlay.label}` : volume.name;
+          onLoadError?.(`Could not display ${what}: ${err instanceof Error ? err.message : String(err)}`);
+        });
     } else if (nv.volumes.length >= 2 && overlay) {
       // Opacity-only update — adjust the overlay layer in place.
       nv.setVolume(1, { opacity: overlayOpacity }).catch(

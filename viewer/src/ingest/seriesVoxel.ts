@@ -7,7 +7,7 @@
 // looked up by position through its own geometry, or not shown: an index
 // reused across grids reads a different voxel and still looks plausible.
 
-import type { GridGeometry, SpectraCube } from "./spectra";
+import { anatomicalVoxelToCube, mmToCube, mmToCubeViaGrid, type GridGeometry, type SpectraCube } from "./spectra";
 
 export type Vec3 = [number, number, number];
 
@@ -115,4 +115,35 @@ export function gridMismatchNote(
     return `${head}, and ${cube.name} carries no geometry: the voxel is estimated by scaling the pick to its grid.`;
   }
   return `${head}: the pick lies outside ${cube.name}.`;
+}
+
+/** A pick on the base image: world mm, and the voxel of the base image it hit. */
+export interface Pick {
+  mm: Vec3;
+  voxel: Vec3;
+  dims: Vec3;
+}
+
+/**
+ * The voxel of `cube` a pick shows, and how it was found. Through the reference
+ * image's grid when that is the cube's grid, else through the cube's own geometry;
+ * only a cube without any geometry is reached by scaling the base image's voxel
+ * onto its grid. `index` is null when the pick lies outside the cube.
+ */
+export function pickedCubeVoxel(
+  grid: GridGeometry | null,
+  cube: SpectraCube,
+  pick: Pick,
+): { index: Vec3 | null; notes: string[] } {
+  if (grid && gridMatchesCube(grid, cube)) {
+    return { index: mmToCubeViaGrid(grid, cube, pick.mm), notes: [] };
+  }
+  if (cube.rasMmToVoxel) {
+    const index = mmToCube(cube, pick.mm);
+    const notes = grid ? [gridMismatchNote(grid, "The reference image", cube, index ? "geometry" : "none")] : [];
+    return { index, notes };
+  }
+  const index = anatomicalVoxelToCube(pick.voxel, pick.dims, cube);
+  const notes = grid ? [gridMismatchNote(grid, "The reference image", cube, "scaling")] : [];
+  return { index, notes };
 }

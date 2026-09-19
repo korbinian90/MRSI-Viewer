@@ -124,7 +124,30 @@ const IGNORED_EXTENSIONS = new Set([
 
 export async function classify(files: File[]): Promise<ClassifiedFile[]> {
   const runs = await part1Runs(files);
-  return Promise.all(files.map((f) => classifyOne(f, runs)));
+  const intermediates = fireIntermediates(files);
+  return Promise.all(
+    files.map((f) => (intermediates.has(f) ? { file: f, category: "ignored" as const } : classifyOne(f, runs))),
+  );
+}
+
+/** The pipeline's intermediates, `<run>/steps/rep_N/*`, of runs whose results
+ *  (`<run>/rep_N/*`) are in the drop too: the results hold the same data in
+ *  its final form, and the uncombined coil data there runs to gigabytes. */
+function fireIntermediates(files: File[]): Set<File> {
+  const rep = /^rep_\d+$/;
+  const withResults = new Set<string>();
+  for (const f of files) {
+    const parts = (f.webkitRelativePath || "").split("/");
+    const at = parts.findIndex((p, i) => rep.test(p) && parts[i - 1] !== "steps");
+    if (at >= 0) withResults.add(parts.slice(0, at).join("/"));
+  }
+  const out = new Set<File>();
+  for (const f of files) {
+    const parts = (f.webkitRelativePath || "").split("/");
+    const at = parts.findIndex((p, i) => p === "steps" && rep.test(parts[i + 1] ?? ""));
+    if (at >= 0 && withResults.has(parts.slice(0, at).join("/"))) out.add(f);
+  }
+  return out;
 }
 
 interface Part1Run {
@@ -581,6 +604,9 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
   // 3. Formulate the StudyPackage objects
   const packages: StudyPackage[] = [];
   for (const [key, files] of groups.entries()) {
+    // A folder of nothing readable (MINC masks, FIRE intermediates beside their
+    // results) is not a study of its own, unless it is all there is.
+    if (groups.size > 1 && files.every((cf) => cf.category === "ignored")) continue;
     const dir = keyToDir.get(key) || "";
 
     // Find unique patient names

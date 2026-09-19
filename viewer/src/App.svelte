@@ -13,7 +13,7 @@
     type StudyMatch,
   } from "./ingest/classify";
   import { filesFromDataTransfer } from "./ingest/dropFiles";
-  import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
+  import { isAllZeroNifti, loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import {
     b0ShiftPpm,
     fieldAtMm,
@@ -40,10 +40,7 @@
     ppmAxis,
     resampleOntoPpm,
     voxelSpectrum,
-    mmToCube,
-    anatomicalVoxelToCube,
     loadGridGeometry,
-    mmToCubeViaGrid,
     checkSpectralGrids,
     type GridGeometry,
     type SpectraCube,
@@ -66,7 +63,7 @@
     type SeriesHistoryInput,
   } from "./ingest/provenance";
   import { readDicomProvenance } from "./ingest/provenanceDicom";
-  import { gridMatchesCube, gridMismatchNote, voxelInSeries } from "./ingest/seriesVoxel";
+  import { pickedCubeVoxel, voxelInSeries } from "./ingest/seriesVoxel";
   import {
     availableFitters,
     availableVariants,
@@ -204,6 +201,8 @@
   // (world mm -> patref voxel == spectra voxel) instead of the spectroscopy
   // DICOM's own header. Null when no companion grid is available.
   let gridGeom = $state<GridGeometry | null>(null);
+  /** Base-image series that hold only zeros, e.g. a PrescanImage_hom written without a prescan. */
+  let emptyAnatomicals = $state(new Set<string>());
   let activeVariant = $state<Variant>("walrus");
   /** Which fitter's Fits / Baselines / windowed series to show, when the
    *  study holds both. Irrelevant, and ignored, when it holds one. */
@@ -574,13 +573,16 @@
   // filesystem via the dev server's debugFs middleware, reproducing a picker
   // selection (same File[] with webkitRelativePath) without the OS dialog.
   // No-op in the built bundle (import.meta.env.DEV is false there).
+  // `&debug_add=<abs folder>` then adds a second folder, as "Add to study" does.
   onMount(() => {
     if (!import.meta.env.DEV) return;
-    const dir = new URLSearchParams(location.search).get("debug_load");
-    if (dir) void debugLoadFolder(dir);
+    const params = new URLSearchParams(location.search);
+    const dir = params.get("debug_load");
+    const add = params.get("debug_add");
+    if (dir) void debugLoadFolder(dir).then(() => (add ? debugLoadFolder(add, true) : undefined));
   });
 
-  async function debugLoadFolder(dir: string): Promise<void> {
+  async function debugLoadFolder(dir: string, asAdd = false): Promise<void> {
     try {
       loading = true;
       const list: string[] = await (
@@ -604,8 +606,8 @@
         });
         files.push(f);
       }
-      console.info(`[debug_load] ${files.length} file(s) from ${dir}`);
-      await loadFiles(files);
+      console.info(`[debug_load] ${files.length} file(s) from ${dir}${asAdd ? " (added)" : ""}`);
+      await (asAdd ? addFiles(files) : loadFiles(files));
     } catch (e: unknown) {
       error =
         "debug_load failed: " + (e instanceof Error ? e.message : String(e));
@@ -844,6 +846,7 @@
         // if present, otherwise fall back to a metabolite map so a study with no
         // anatomical series is still viewable. The separate effect below loads
         // whatever we select (and reloads on base-picker change).
+        emptyAnatomicals = await emptyGridAnatomicals(studyGroup);
         const base =
           pickPreferredAnatomical(studyGroup) ?? firstBaseChoice(studyGroup);
         if (base) {
@@ -1366,28 +1369,9 @@
     // world mm. When the companion grid is unavailable or not on the cube's
     // grid we fall back to the cube's own affine, then to proportional index
     // scaling.
-    const notes: string[] = [];
-    let cubeIdx: [number, number, number] | null;
-    if (gridGeom && gridMatchesCube(gridGeom, spectrumCube)) {
-      // A null here means the click is outside the spectroscopy FOV: clear the
-      // panel rather than fall through to a less precise mapping.
-      cubeIdx = mmToCubeViaGrid(gridGeom, spectrumCube, picked.mm);
-    } else if (gridGeom) {
-      // An index on the reference image's grid is not an index on this cube.
-      if (spectrumCube.rasMmToVoxel) {
-        cubeIdx = mmToCube(spectrumCube, picked.mm);
-        notes.push(
-          gridMismatchNote(gridGeom, "The reference image", spectrumCube, cubeIdx ? "geometry" : "none"),
-        );
-      } else {
-        cubeIdx = anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
-        notes.push(gridMismatchNote(gridGeom, "The reference image", spectrumCube, "scaling"));
-      }
-    } else {
-      cubeIdx =
-        mmToCube(spectrumCube, picked.mm) ??
-        anatomicalVoxelToCube(picked.voxel, picked.dims, spectrumCube);
-    }
+    // A null index means the click is outside the spectroscopy FOV: the panel is
+    // cleared rather than filled from a less precise mapping.
+    const { index: cubeIdx, notes } = pickedCubeVoxel(gridGeom, spectrumCube, picked);
     voxelNotes = notes;
     if (!cubeIdx) {
       ppm = null;
@@ -1650,13 +1634,23 @@
     ];
     for (const name of order) {
       for (const [k, v] of g.anatomicals.entries()) {
+        if (emptyAnatomicals.has(k)) continue;
         if (k === name || k.endsWith("_" + name) || k.includes(name)) {
           return [k, v];
         }
       }
     }
-    const first = g.anatomicals.entries().next().value;
+    const first = [...g.anatomicals.entries()].find(([k]) => !emptyAnatomicals.has(k)) ?? g.anatomicals.entries().next().value;
     return first ? [first[0], first[1]] : null;
+  }
+
+  /** The acquisition-grid images (PrescanImage*, PatrefImage, musical) that hold only
+   *  zeros. They are small, so reading them costs little; the anatomy proper is not read. */
+  async function emptyGridAnatomicals(g: ClassifiedStudy): Promise<Set<string>> {
+    const grid = /PrescanImage|PatrefImage|musical|prescan/;
+    const names = [...g.anatomicals.entries()].filter(([k, v]) => grid.test(k) && v.length === 1);
+    const empty = await Promise.all(names.map(([, v]) => isAllZeroNifti(v[0].file)));
+    return new Set(names.filter((_, i) => empty[i]).map(([k]) => k));
   }
 
   /** Fallback base image when a study carries no dedicated anatomical: the first
@@ -2010,8 +2004,11 @@
         <label class="base-picker">
           Base
           <select bind:value={selectedAnatomicalName}>
+            {#if synthBaseImage}
+              <option value={null}>{synthBaseImage.name} (from the spectra)</option>
+            {/if}
             {#each [...baseImageSeries.keys()] as name}
-              <option value={name}>{anatLabel(name)}</option>
+              <option value={name}>{anatLabel(name)}{emptyAnatomicals.has(name) ? " (empty)" : ""}</option>
             {/each}
           </select>
         </label>
@@ -2266,6 +2263,7 @@
   <section class="layout">
     <div class="panel">
       <BrainView
+        onLoadError={(message) => (error = message)}
         volume={anatomical}
         overlay={activeMap}
         {overlayOpacity}

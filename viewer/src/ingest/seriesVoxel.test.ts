@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { invertAffine4, type GridGeometry, type SpectraCube } from "./spectra";
-import { gridMatchesCube, gridMismatchNote, voxelInSeries, type Vec3 } from "./seriesVoxel";
+import { gridMatchesCube, gridMismatchNote, pickedCubeVoxel, voxelInSeries, type Vec3 } from "./seriesVoxel";
 
 /** An axial grid over one 220 mm FOV, as a 7T FIRE export writes it: `n`
  *  voxels in plane, the first voxel centre half a voxel in from the edge. */
@@ -122,5 +122,26 @@ describe("gridMatchesCube", () => {
       "The reference image is on a 32×32×1 grid, Spectra_walinet on 64×64×1: " +
         "the voxel is found through Spectra_walinet's own geometry instead.",
     );
+  });
+});
+
+describe("pickedCubeVoxel", () => {
+  const pick = (mm: Vec3) => ({ mm, voxel: [128, 150, 160] as Vec3, dims: [256, 300, 320] as Vec3 });
+  const inside: Vec3 = [0, 0, -5.5];
+  const below: Vec3 = [0, 0, -200];
+
+  it("finds the voxel through the cube's own geometry without a reference grid", () => {
+    const r = pickedCubeVoxel(null, spectra, pick(inside));
+    expect(r.index).not.toBeNull();
+    expect(r.notes).toEqual([]);
+  });
+
+  it("clears the pick outside a cube with geometry instead of scaling it onto the grid", () => {
+    expect(pickedCubeVoxel(null, spectra, pick(below)).index).toBeNull();
+  });
+
+  it("scales the base image voxel only for a cube without geometry", () => {
+    const bare = cube("Spectra", [64, 64, 1], null);
+    expect(pickedCubeVoxel(null, bare, pick(below)).index).not.toBeNull();
   });
 });
