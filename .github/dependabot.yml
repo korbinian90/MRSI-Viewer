@@ -1,13 +1,16 @@
 version: 2
 
-# Monthly and grouped. Majors stay ungrouped so a breaking bump (Vite, Svelte,
-# TypeScript) arrives on its own and can be reviewed and reverted alone.
+# Monthly, grouped, and only releases that are at least 14 days old. Majors
+# stay ungrouped so a breaking bump (Vite, Svelte, TypeScript) arrives on its
+# own and can be reviewed and reverted alone.
 
 updates:
   - package-ecosystem: 'npm'
     directory: '/viewer'
     schedule:
       interval: 'monthly'
+    cooldown:
+      default-days: 14
     open-pull-requests-limit: 3
     groups:
       viewer:
@@ -19,6 +22,8 @@ updates:
     directory: '/'
     schedule:
       interval: 'monthly'
+    cooldown:
+      default-days: 14
     open-pull-requests-limit: 2
     groups:
       actions:
