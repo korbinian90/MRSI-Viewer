@@ -1,4 +1,5 @@
-import Dcm2niixWorker from "./worker.jpeg.js?worker&inline";
+// The worker of the installed @niivue/dcm2niix, see vite/dcm2niixWorker.ts.
+import Dcm2niixWorker from "$dcm2niix-worker?worker&inline";
 
 export async function runDcm2niix(
   files: File[],

@@ -4,6 +4,7 @@ import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { getVersionInfo } from "./scripts/version.mjs";
+import { dcm2niixWorker } from "./vite/dcm2niixWorker.ts";
 import { debugFs } from "./vite/debugFs.ts";
 
 // Read version / git / changelog once at config-load time and bake the values
@@ -41,15 +42,7 @@ export default defineConfig({
   },
   // debugFs() is apply:"serve" — dev-server only, absent from the built bundle.
   plugins: [svelte(), debugFs(), viteSingleFile(), namedArtifact()],
-  // @niivue/dcm2niix constructs its WASM Web Worker via
-  //   new Worker(new URL("./worker.js", import.meta.url), { type: "module" })
-  // Vite's default dep optimisation pre-bundles index.js into
-  // .vite/deps/@niivue_dcm2niix.js, leaving the sibling worker.js behind,
-  // which makes the URL resolve to a 404. Exclude it (and the wrapper
-  // package that imports it) so the worker stays next to its bundle.
-  optimizeDeps: {
-    exclude: ["@niivue/dcm2niix", "@niivue/nv-ext-dcm2niix"],
-  },
+  resolve: { alias: [dcm2niixWorker] },
   build: {
     target: "es2022",
     assetsInlineLimit: 100_000_000,

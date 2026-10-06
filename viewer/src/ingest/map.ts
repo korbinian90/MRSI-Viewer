@@ -1,8 +1,8 @@
 // Load metabolite maps from EnhancedMRImage DICOMs (or *.nii.gz NIfTIs, or MINC).
 //
-// We re-use the @niivue/nv-ext-dcm2niix path that already worked for the
-// anatomicals: hand the file(s) to dcm2niix, get NIfTI File(s) back, then
-// pass the result to NiiVue.loadVolumes as an overlay layer.
+// DICOM maps take the dcm2niix path of the anatomicals (dcm2niix_custom.ts):
+// hand the file(s) to dcm2niix, get NIfTI File(s) back, then pass the result
+// to NiiVue.loadVolumes as an overlay layer.
 //
 // Variant detection (uncertainty maps get their undefined marker masked), on the
 // pipeline's grammar <met>[/tCr|_crlb|_sd][_walrus|_L2][_phive|_spreg]:

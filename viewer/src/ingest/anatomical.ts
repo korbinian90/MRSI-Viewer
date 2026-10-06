@@ -1,7 +1,7 @@
 // Load anatomical references (T1, MPRAGE, PrescanImage, PatrefImage, musical).
 //
-// DICOM path: convert in-browser to NIfTI via the @niivue/nv-ext-dcm2niix
-// extension (wraps the dcm2niix WASM build).
+// DICOM path: convert in-browser to NIfTI with the dcm2niix WASM build of
+// @niivue/dcm2niix (dcm2niix_custom.ts).
 // NIfTI path: pass the file through directly, or its magnitude when it is
 // complex (the pipeline writes the PrescanImage complex), which NiiVue cannot read.
 
