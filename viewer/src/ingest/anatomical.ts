@@ -44,10 +44,18 @@ export async function loadAnatomical(
   }
 
   const minc = files.find((f) => f.name.endsWith(".mnc"));
-  if (minc) return { name, niftiFile: await mincToNifti(minc) };
+  const others = files.filter((f) => !f.name.endsWith(".mnc"));
+  if (minc) {
+    try {
+      return { name, niftiFile: await mincToNifti(minc) };
+    } catch (error) {
+      // An unreadable MINC file must not hide a DICOM series beside it.
+      if (others.length === 0) throw error;
+    }
+  }
 
   // Otherwise, treat the file list as a DICOM series.
-  const out = await runDcm2niix(files);
+  const out = await runDcm2niix(others);
   if (out.length === 0) {
     throw new Error(`loadAnatomical(${name}): dcm2niix produced no NIfTI output`);
   }
