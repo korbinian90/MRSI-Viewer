@@ -83,7 +83,13 @@ export async function loadMap(
 
 /** A MINC 1 or MINC 2 volume as an uncompressed NIfTI-1 File, by NiiVue's MINC loader. */
 export async function mincToNifti(file: File): Promise<File> {
-  const nifti = await mnc2nii(await file.arrayBuffer());
+  let nifti: BlobPart;
+  try {
+    nifti = await mnc2nii(await file.arrayBuffer());
+  } catch (e) {
+    // The loader's own errors on a damaged file name no file and no format.
+    throw new Error(`${file.name} is not a readable MINC file (${e instanceof Error ? e.message : String(e)})`);
+  }
   return new File([nifti], file.name.replace(/\.mnc$/, ".nii"));
 }
 

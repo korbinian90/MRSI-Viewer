@@ -4,9 +4,11 @@
 // @niivue/dcm2niix (dcm2niix_custom.ts).
 // NIfTI path: pass the file through directly, or its magnitude when it is
 // complex (the pipeline writes the PrescanImage complex), which NiiVue cannot read.
+// MINC path: convert as a MINC map is converted (a Part2 map offered as base).
 
 import { runDcm2niix } from "./dcm2niix_custom";
 import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer } from "./dmi";
+import { mincToNifti } from "./map";
 
 const COMPLEX_DATATYPES = new Set([32, 1792]);
 
@@ -40,6 +42,9 @@ export async function loadAnatomical(
     const magnitude = complexToMagnitude(await readNiftiBuffer(niftiAlready));
     return { name, niftiFile: new File([magnitude!], `${name}.nii`) };
   }
+
+  const minc = files.find((f) => f.name.endsWith(".mnc"));
+  if (minc) return { name, niftiFile: await mincToNifti(minc) };
 
   // Otherwise, treat the file list as a DICOM series.
   const out = await runDcm2niix(files);
