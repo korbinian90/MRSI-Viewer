@@ -20,7 +20,7 @@
     "@niivue/niivue": "next",
     "@niivue/nv-ext-dcm2niix": "next",
     "dicom-parser": "^1.8.21",
-    "svelte": "^5.57.0",
+    "svelte": "^5.57.1",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
