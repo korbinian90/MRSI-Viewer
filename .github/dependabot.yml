@@ -12,6 +12,10 @@ updates:
     cooldown:
       default-days: 14
     open-pull-requests-limit: 3
+    # Updated by hand with a look at the built page: no test loads NiiVue.
+    ignore:
+      - dependency-name: '@niivue/niivue'
+      - dependency-name: '@niivue/nv-ext-dcm2niix'
     groups:
       viewer:
         applies-to: version-updates
