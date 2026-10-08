@@ -64,7 +64,7 @@
     onOverlayValue?: (value: number | null, map: string | null) => void;
     /** Reports a base image or map NiiVue could not load; the scene keeps what it showed before. */
     onLoadError?: (message: string) => void;
-    /** Reports that the base image and map on screen loaded. */
+    /** Reports that the requested base image and map are on screen. */
     onLoaded?: () => void;
   } = $props();
 
@@ -177,6 +177,9 @@
     const needsReload =
       anatomicalKey !== loadedAnatomicalKey ||
       overlayKey !== loadedOverlayKey;
+
+    // What was asked for is on screen, so an earlier failure no longer applies.
+    if (!needsReload) onLoaded?.();
 
     if (needsReload && volume) {
       const layers: { url: File; name: string; colormap?: string; opacity?: number }[] = [
