@@ -10,6 +10,7 @@ import {
   seriesKey,
   stripDicomTwin,
   stripVariant,
+  studyVariants,
   variantIn,
   variantOf,
   VARIANT_LABELS,
@@ -89,6 +90,24 @@ describe.each(["walrus", "walinet"])("names with _%s", (w) => {
       expect(availableVariants([`Spectra_${w}`, `Fits_${w}`])).toEqual(["walrus"]);
       expect(availableVariants([])).toEqual([]);
     });
+  });
+});
+
+describe("studyVariants", () => {
+  const MAPS = ["NAA", "NAA_sd", "NAA_walrus", "NAA_sd_walrus", "B0map_Hz"];
+
+  it("offers the variants of the maps when a study has no spectra", () => {
+    expect(studyVariants([], MAPS)).toEqual(["walrus", "raw"]);
+    expect(studyVariants([], ["NAA_L2_spreg", "NAA_crlb_L2_spreg"])).toEqual(["L2"]);
+  });
+
+  it("does not count a measured map as an unsuppressed one", () => {
+    expect(studyVariants([], ["NAA_walrus", "B0map_Hz"])).toEqual(["walrus"]);
+    expect(studyVariants([], ["B0map_Hz"])).toEqual([]);
+  });
+
+  it("follows the spectra when there are any", () => {
+    expect(studyVariants(["Spectra_walrus", "Fits_walrus"], MAPS)).toEqual(["walrus"]);
   });
 });
 

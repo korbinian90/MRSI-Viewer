@@ -68,16 +68,17 @@
   import { pickedCubeVoxel, voxelInSeries } from "./ingest/seriesVoxel";
   import {
     availableFitters,
-    availableVariants,
     compareSeriesKey,
     DICOM_TWIN,
     fitterOf,
     FITTER_INTERNAL,
     fullSpectrumKey,
+    isMeasuredMap,
     pickPreferredVariant,
     seriesKey,
     stripDicomTwin,
     stripVariant,
+    studyVariants,
     variantIn,
     variantOf,
     VARIANT_LABELS,
@@ -841,9 +842,7 @@
         gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         // A study of maps only (Part2's LCModel maps) takes the variant its maps name.
-        activeVariant = pickPreferredVariant(
-          loaded.size ? availableVariants(loaded.keys()) : [...studyGroup.maps.keys()].map(variantIn),
-        );
+        activeVariant = pickPreferredVariant(studyVariants(loaded.keys(), studyGroup.maps.keys()));
         activeFitter = availableFitters(loaded.keys())[0] ?? "phive";
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
@@ -1075,7 +1074,7 @@
     traceVis.residual = useWindowedSeries;
   });
 
-  const variants = $derived(availableVariants(spectraCubes.keys()));
+  const variants = $derived(studyVariants(spectraCubes.keys(), studyGroup?.maps.keys() ?? []));
   const fitters = $derived(availableFitters(spectraCubes.keys()));
   const FITTER_LABELS = Object.fromEntries(
     (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
@@ -1810,8 +1809,7 @@
     if (!studyGroup) return [] as { name: string; label: string }[];
     const all = [...studyGroup.maps.keys()];
     const v = activeVariant;
-    // A measured map (B0map_Hz) is the same whichever suppression is shown.
-    const matchesVariant = (s: string) => s.includes("B0map") || variantIn(s) === v;
+    const matchesVariant = (s: string) => isMeasuredMap(s) || variantIn(s) === v;
     const filtered = all.filter(matchesVariant);
     // Strip variant suffix first so the sequence-run search ignores it.
     const cleaned = filtered.map((n) =>

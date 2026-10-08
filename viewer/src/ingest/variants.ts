@@ -104,6 +104,21 @@ export function availableVariants(names: Iterable<string>): Variant[] {
   return VARIANT_ORDER.filter((v) => present.has(v));
 }
 
+/** A measured map (B0map_Hz) is the same whichever suppression is shown. */
+export function isMeasuredMap(name: string): boolean {
+  return name.includes("B0map");
+}
+
+/** Variants a study can be switched between, in canonical order: those of its
+ *  loaded spectra, or those its maps name when it has no spectra. */
+export function studyVariants(cubes: Iterable<string>, maps: Iterable<string>): Variant[] {
+  const fromCubes = availableVariants(cubes);
+  if (fromCubes.length > 0) return fromCubes;
+  const present = new Set<Variant>();
+  for (const n of maps) if (!isMeasuredMap(n)) present.add(variantIn(n));
+  return VARIANT_ORDER.filter((v) => present.has(v));
+}
+
 /** Fitters present among the loaded series, in canonical order. */
 export function availableFitters(names: Iterable<string>): Fitter[] {
   const present = new Set<Fitter>();
