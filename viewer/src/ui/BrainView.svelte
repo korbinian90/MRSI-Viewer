@@ -78,6 +78,9 @@
 
   let loadedAnatomicalKey: string | null = null;
   let loadedOverlayKey: string | null = null;
+  /** Loads started so far, and the latest of them known to be on screen. */
+  let loadsStarted = 0;
+  let shownLoad = 0;
   /** Whether the crosshair has been placed, so a newly loaded overlay can
    *  report its value there without inventing a pick. */
   let crosshairPlaced = false;
@@ -189,8 +192,13 @@
           opacity: overlayOpacity,
         });
       }
+      const request = ++loadsStarted;
       nv.loadVolumes(layers)
         .then(async () => {
+          // NiiVue can settle a later load first. Its volumes stay on screen,
+          // so an earlier load that settles after it changes nothing.
+          if (request < shownLoad) return;
+          shownLoad = request;
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
           onLoaded?.();
