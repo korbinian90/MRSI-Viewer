@@ -97,6 +97,15 @@ export function stripDicomTwin(name: string): string {
   return name.endsWith(DICOM_TWIN) ? name.slice(0, -DICOM_TWIN.length) : name;
 }
 
+/** The entry to keep selected for a remembered label: the one with that label,
+ *  else the one that differs from it only by the DICOM mark. */
+export function entryForLabel<T extends { label: string }>(entries: T[], label: string): T | undefined {
+  return (
+    entries.find((e) => e.label === label) ??
+    entries.find((e) => stripDicomTwin(e.label) === stripDicomTwin(label))
+  );
+}
+
 /** Variants present among the loaded series, in canonical order. */
 export function availableVariants(names: Iterable<string>): Variant[] {
   const present = new Set<Variant>();

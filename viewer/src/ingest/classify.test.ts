@@ -4,6 +4,7 @@ import {
   group,
   groupFilesByStudy,
   crossCheckStudy,
+  firstDicomFile,
   stripProtocol,
   type ClassifiedFile,
 } from "./classify";
@@ -711,5 +712,31 @@ describe("complex anatomicals (regression)", () => {
     // list.
     const [r] = await classify([makeFile("PrescanImage.nii.gz")]);
     expect(r.category).toBe("anatomical-nifti");
+  });
+});
+
+describe("firstDicomFile", () => {
+  const cf = (name: string, category: ClassifiedFile["category"]): ClassifiedFile => ({
+    file: makeFile(name),
+    category,
+    arrayName: name,
+  });
+
+  it("takes the DICOM series behind the NIfTI series of the same name", () => {
+    const g = group([
+      { ...cf("NAA_walrus.nii.gz", "map-nifti"), arrayName: "NAA_walrus" },
+      { ...cf("naa_walrus.dcm", "map-dicom"), arrayName: "NAA_walrus" },
+    ]);
+    expect(firstDicomFile(g.maps, g.maps.keys())?.name).toBe("naa_walrus.dcm");
+  });
+
+  it("finds none among NIfTI and MINC series, or among the names it was not given", () => {
+    const maps = new Map([
+      ["NAA", [cf("NAA.nii.gz", "map-nifti")]],
+      ["Glu", [cf("Glu.mnc", "map-nifti")]],
+      ["Cr", [cf("cr.dcm", "map-dicom")]],
+    ]);
+    expect(firstDicomFile(maps, ["NAA", "Glu"])).toBeNull();
+    expect(firstDicomFile(maps, ["NAA", "missing", "Cr"])?.name).toBe("cr.dcm");
   });
 });

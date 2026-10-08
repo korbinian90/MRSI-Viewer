@@ -575,6 +575,15 @@ function splitFormats(series: Map<string, ClassifiedFile[]>): Map<string, Classi
   return out;
 }
 
+/** The first file of the first of these series that is a DICOM series. */
+export function firstDicomFile(series: Map<string, ClassifiedFile[]>, names: Iterable<string>): File | null {
+  for (const name of names) {
+    const first = series.get(name)?.[0];
+    if (first?.category.endsWith("-dicom")) return first.file;
+  }
+  return null;
+}
+
 function pushTo<K, V>(m: Map<K, V[]>, k: K, v: V): void {
   const arr = m.get(k);
   if (arr) arr.push(v);

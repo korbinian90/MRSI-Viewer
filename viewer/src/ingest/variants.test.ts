@@ -4,6 +4,7 @@ import {
   availableVariants,
   canonicalSpectraName,
   compareSeriesKey,
+  entryForLabel,
   fitterOf,
   fullSpectrumKey,
   pickPreferredVariant,
@@ -116,6 +117,25 @@ describe("stripDicomTwin", () => {
     expect(stripDicomTwin("NAA_crlb_walrus_phive (DICOM)")).toBe("NAA_crlb_walrus_phive");
     expect(stripDicomTwin("PrescanImage")).toBe("PrescanImage");
     expect(stripDicomTwin("NAA (DICOM)_walrus")).toBe("NAA (DICOM)_walrus");
+  });
+});
+
+describe("entryForLabel", () => {
+  const entries = [
+    { name: "NAA_walrus", label: "NAA" },
+    { name: "Glu_walrus", label: "Glu" },
+    { name: "Glu_walrus (DICOM)", label: "Glu (DICOM)" },
+  ];
+
+  it("keeps the entry of the same label", () => {
+    expect(entryForLabel(entries, "Glu (DICOM)")?.name).toBe("Glu_walrus (DICOM)");
+    expect(entryForLabel(entries, "Glu")?.name).toBe("Glu_walrus");
+  });
+
+  it("falls back to the entry that differs only by the DICOM mark", () => {
+    expect(entryForLabel(entries, "NAA (DICOM)")?.name).toBe("NAA_walrus");
+    expect(entryForLabel([{ name: "NAA (DICOM)", label: "NAA (DICOM)" }], "NAA")?.name).toBe("NAA (DICOM)");
+    expect(entryForLabel(entries, "Cr")).toBeUndefined();
   });
 });
 

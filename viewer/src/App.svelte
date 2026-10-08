@@ -4,6 +4,7 @@
   // that voxel.
   import {
     classify,
+    firstDicomFile,
     group,
     groupFilesByStudy,
     crossCheckStudy,
@@ -70,6 +71,7 @@
     availableFitters,
     compareSeriesKey,
     DICOM_TWIN,
+    entryForLabel,
     fitterOf,
     FITTER_INTERNAL,
     fullSpectrumKey,
@@ -1116,9 +1118,7 @@
     };
     // A map keeps ImageComments as the pipeline set it; on a spectra series
     // the scanner reconstruction writes its own string there.
-    const mapName = [...g.maps.keys()].find(ours);
-    const mapFirst = (mapName ? g.maps.get(mapName)?.[0]?.file : null) ?? null;
-    const mapDicom = mapFirst && !isNifti(mapFirst) ? mapFirst : null;
+    const mapDicom = firstDicomFile(g.maps, [...g.maps.keys()].filter(ours));
     const mrs = seriesName ? g.niftiMrs.get(seriesName)?.[0]?.file : undefined;
     const shownFile = (name: string) =>
       g.spectra.get(name)?.[0]?.file ?? g.maps.get(name)?.[0]?.file ?? null;
@@ -1856,7 +1856,7 @@
       selectedMapName &&
       pickerLabels.get(selectedMapName) === lastChosenLabel
     ) return;
-    const match = entries.find((e) => e.label === lastChosenLabel);
+    const match = entryForLabel(entries, lastChosenLabel);
     selectedMapName = match ? match.name : null;
   });
 </script>
