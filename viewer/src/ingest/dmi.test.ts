@@ -180,6 +180,86 @@ describe("voxel picking must land on the voxel that is drawn", () => {
   });
 });
 
+describe("geometry of a NIfTI without an sform", () => {
+  /** A header with qform_code 1 and the given pixdim[0..3], quaternion (b, c, d) and offsets. */
+  function qformHeader(pixdim: number[], quatern: number[], qoffset: number[], srow?: number[][]): ArrayBuffer {
+    const buf = new ArrayBuffer(352);
+    const dv = new DataView(buf);
+    dv.setInt32(0, 348, true);
+    [3, 2, 2, 2].forEach((v, i) => dv.setInt16(40 + 2 * i, v, true));
+    dv.setInt16(70, 16, true);
+    pixdim.forEach((v, i) => dv.setFloat32(76 + 4 * i, v, true));
+    dv.setFloat32(108, 352, true);
+    dv.setInt16(252, 1, true);
+    quatern.forEach((v, i) => dv.setFloat32(256 + 4 * i, v, true));
+    qoffset.forEach((v, i) => dv.setFloat32(268 + 4 * i, v, true));
+    if (srow) {
+      dv.setInt16(254, 1, true);
+      srow.flat().forEach((v, i) => dv.setFloat32(280 + 4 * i, v, true));
+    }
+    return buf;
+  }
+  const rows = (a: Float64Array) => [0, 1, 2].map((r) => Array.from(a.slice(r * 4, r * 4 + 4)));
+
+  // The fields nibabel 5.4 writes for a qform-only file, and the affine it reads back.
+  const OBLIQUE = {
+    pixdim: [1, 4.4, 4.4, 4.5],
+    quatern: [-0.05, -0.3, 0.95],
+    qoffset: [100.5, 110.25, -4.5],
+    affine: [
+      [-4.334, -0.459142, -0.618419, 100.5],
+      [0.723142, -3.564, -2.53318, 110.25],
+      [-0.231324, -2.539113, 3.6675, -4.5],
+    ],
+  };
+  const CASES = [
+    ["an oblique grid", OBLIQUE],
+    [
+      "a left-handed grid, qfac -1",
+      {
+        pixdim: [-1, 4.4, 4.4, 4.5],
+        quatern: [-0.95, 0.05, -0.02],
+        qoffset: [100.5, 110.25, -4.5],
+        affine: [
+          [4.37448, -0.363867, -0.309407, 100.5],
+          [-0.472133, -3.54552, -2.620733, 110.25],
+          [0.031869, -2.580095, 3.645, -4.5],
+        ],
+      },
+    ],
+    [
+      "a half turn, where the quaternion has no real part",
+      {
+        pixdim: [1, 2, 3, 4],
+        quatern: [0, 0, 1],
+        qoffset: [10, 20, -30],
+        affine: [
+          [-2, 0, 0, 10],
+          [0, -3, 0, 20],
+          [0, 0, 4, -30],
+        ],
+      },
+    ],
+  ] as const;
+
+  it.each(CASES)("reads the qform of %s as nibabel does", (_, c) => {
+    const got = rows(parseNifti1Header(qformHeader([...c.pixdim], [...c.quatern], [...c.qoffset])).affine);
+    got.flat().forEach((v, i) => expect(v).toBeCloseTo(c.affine.flat()[i], 4));
+  });
+
+  it("takes the sform when the file has both", () => {
+    const srow = [
+      [0, 3.4375, 0, -110.5],
+      [3.4375, 0, 0, -120.25],
+      [0, 0, 111, -5.5],
+    ];
+    const h = parseNifti1Header(qformHeader(OBLIQUE.pixdim, OBLIQUE.quatern, OBLIQUE.qoffset, srow));
+    rows(h.affine)
+      .flat()
+      .forEach((v, i) => expect(v).toBeCloseTo(srow.flat()[i], 3));
+  });
+});
+
 describe("readNiftiMrsHeader", () => {
   async function gzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
     const stream = new Blob([buf]).stream().pipeThrough(new CompressionStream("gzip"));
