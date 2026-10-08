@@ -206,6 +206,9 @@
   let emptyAnatomicals = $state(new Set<string>());
   /** What NiiVue could not display, until the next load succeeds. */
   let displayError = $state<string | null>(null);
+  /** Why the selected base image or map could not be read, while it stays selected. */
+  let baseLoadError = $state<string | null>(null);
+  let mapLoadError = $state<string | null>(null);
   let activeVariant = $state<Variant>("walrus");
   /** Which fitter's Fits / Baselines / windowed series to show, when the
    *  study holds both. Irrelevant, and ignored, when it holds one. */
@@ -883,6 +886,7 @@
   // The pick->cube mapping is unaffected: it always uses the PatrefImage grid.
   $effect(() => {
     const name = selectedAnatomicalName;
+    baseLoadError = null;
     if (!studyGroup) {
       anatomical = null;
       return;
@@ -904,7 +908,8 @@
         if (!cancelled) anatomical = a;
       })
       .catch((e: unknown) => {
-        error = `Failed to load anatomical ${name}: ${e instanceof Error ? e.message : String(e)}`;
+        if (cancelled) return;
+        baseLoadError = `Failed to load anatomical ${name}: ${e instanceof Error ? e.message : String(e)}`;
       });
     return () => {
       cancelled = true;
@@ -913,6 +918,7 @@
 
   // Load the chosen map when the picker changes.
   $effect(() => {
+    mapLoadError = null;
     if (!studyGroup || !selectedMapName) {
       activeMap = null;
       return;
@@ -929,14 +935,19 @@
     // MetaboliteMap.label matches what the picker shows — NiiVue gets the
     // same short name as its layer label.
     const shortLabel = pickerLabels.get(name);
+    let cancelled = false;
     loadMap(cls.map((cf) => cf.file), name, shortLabel)
       .then((m) => {
         mapCache.set(name, m);
         if (selectedMapName === name) activeMap = m;
       })
       .catch((e: unknown) => {
-        error = `Failed to load map ${name}: ${e instanceof Error ? e.message : String(e)}`;
+        if (cancelled) return;
+        mapLoadError = `Failed to load map ${name}: ${e instanceof Error ? e.message : String(e)}`;
       });
+    return () => {
+      cancelled = true;
+    };
   });
 
   function handleVoxelPick(picked: PickedVoxel) {
@@ -1912,6 +1923,8 @@
         {#if loading}<p class="info">Loading…</p>{/if}
         {#if addNote}<p class="info">✓ {addNote}</p>{/if}
         {#if error}<p class="err">⚠ {error}</p>{/if}
+        {#if baseLoadError}<p class="err">⚠ {baseLoadError}</p>{/if}
+        {#if mapLoadError}<p class="err">⚠ {mapLoadError}</p>{/if}
         {#if displayError}<p class="err">⚠ {displayError}</p>{/if}
         {#if gridWarning}<p class="warn" role="alert">⚠ {gridWarning}</p>{/if}
         {#if pendingAdd}
