@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { favouriteColormaps, inferVariant, loadMap, maskValue, resolveColormap, UNCERTAINTY_UNDEFINED } from "./map";
+import {
+  favouriteColormaps,
+  inferVariant,
+  loadMap,
+  maskValue,
+  resolveColormap,
+  selectedMapValue,
+  UNCERTAINTY_UNDEFINED,
+} from "./map";
 import { parseNifti1Header } from "./dmi";
 // libminc output (rawtominc, then mincmath -mult): MINC 2, chunked and deflated, float
 // voxels 2 * (0.25 * (x + 10 y + 100 z) - 5) on a 3 x 2 x 4 grid rotated 20 degrees about x.
@@ -81,6 +89,22 @@ describe("favouriteColormaps", () => {
 
   it("drops favourites the build does not provide", () => {
     expect(favouriteColormaps(["gray", "hot"])).toEqual([]);
+  });
+});
+
+describe("selectedMapValue", () => {
+  it("shows a value only for the map it was read from", () => {
+    const reading = { map: "NAA_walrus", value: 4.2 };
+    expect(selectedMapValue(reading, "NAA_walrus")).toBe(4.2);
+    expect(selectedMapValue(reading, "Glu_walrus")).toBeNull();
+    expect(selectedMapValue({ map: "NAA_sd_walrus", value: NaN }, "NAA_sd_walrus")).toBeNaN();
+  });
+
+  it("shows nothing without a selection or a map on screen", () => {
+    expect(selectedMapValue({ map: "NAA_walrus", value: 4.2 }, null)).toBeNull();
+    expect(selectedMapValue({ map: null, value: 4.2 }, null)).toBeNull();
+    expect(selectedMapValue({ map: null, value: null }, "NAA_walrus")).toBeNull();
+    expect(selectedMapValue(null, "NAA_walrus")).toBeNull();
   });
 });
 

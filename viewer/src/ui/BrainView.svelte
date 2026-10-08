@@ -59,11 +59,12 @@
      *  the window to start from. */
     onOverlayRange?: (min: number, max: number, robustMin: number, robustMax: number) => void;
     /** Reports the overlay's value at the crosshair whenever the crosshair
-     *  moves or a new overlay loads under it; null without an overlay. */
-    onOverlayValue?: (value: number | null) => void;
+     *  moves or a new overlay loads under it, and the name of the map on
+     *  screen it was read from; null without an overlay. */
+    onOverlayValue?: (value: number | null, map: string | null) => void;
     /** Reports a base image or map NiiVue could not load; the scene keeps what it showed before. */
     onLoadError?: (message: string) => void;
-    /** Reports that the base image and map on screen loaded. */
+    /** Reports that the requested base image and map are on screen. */
     onLoaded?: () => void;
   } = $props();
 
@@ -78,6 +79,9 @@
 
   let loadedAnatomicalKey: string | null = null;
   let loadedOverlayKey: string | null = null;
+  /** Loads started so far, and the latest of them known to be on screen. */
+  let loadsStarted = 0;
+  let shownLoad = 0;
   /** Whether the crosshair has been placed, so a newly loaded overlay can
    *  report its value there without inventing a pick. */
   let crosshairPlaced = false;
@@ -103,7 +107,7 @@
       if (!d?.mm || !d?.vox) return;
       crosshairPlaced = true;
       const overlayValue = nv && nv.volumes.length >= 2 ? d.values?.[1]?.value : undefined;
-      onOverlayValue?.(overlayValue ?? null);
+      onOverlayValue?.(overlayValue ?? null, loadedOverlayKey);
       // Re-emitted only to read the new overlay's value: the pick is unchanged.
       if (reportingOverlay) return;
       const bg = ctx?.backgroundVolume;
@@ -174,6 +178,9 @@
       anatomicalKey !== loadedAnatomicalKey ||
       overlayKey !== loadedOverlayKey;
 
+    // What was asked for is on screen, so an earlier failure no longer applies.
+    if (!needsReload) onLoaded?.();
+
     if (needsReload && volume) {
       const layers: { url: File; name: string; colormap?: string; opacity?: number }[] = [
         { url: volume.niftiFile, name: volume.name },
@@ -189,8 +196,13 @@
           opacity: overlayOpacity,
         });
       }
+      const request = ++loadsStarted;
       nv.loadVolumes(layers)
         .then(async () => {
+          // NiiVue can settle a later load first. Its volumes stay on screen,
+          // so an earlier load that settles after it changes nothing.
+          if (request < shownLoad) return;
+          shownLoad = request;
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
           onLoaded?.();
@@ -203,7 +215,7 @@
               reportingOverlay = false;
             }
           } else if (!overlay) {
-            onOverlayValue?.(null);
+            onOverlayValue?.(null, null);
           }
           if (nv!.volumes.length < 2) return;
           // The load takes a header cal_min/cal_max as its "robust" range when
@@ -221,6 +233,9 @@
         })
         .catch((err: unknown) => {
           console.error("loadVolumes failed:", err);
+          // A request that was left or overtaken says nothing about the image asked for now.
+          if (request < shownLoad) return;
+          if (anatomicalKey !== (volume?.name ?? null) || overlayKey !== (overlay?.name ?? null)) return;
           const what = overlay ? `${volume.name} with ${overlay.label}` : volume.name;
           onLoadError?.(`Could not display ${what}: ${err instanceof Error ? err.message : String(err)}`);
         });
