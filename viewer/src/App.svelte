@@ -937,9 +937,12 @@
     // MetaboliteMap.label matches what the picker shows — NiiVue gets the
     // same short name as its layer label.
     const shortLabel = pickerLabels.get(name);
+    const study = studyGroup;
     let cancelled = false;
     loadMap(cls.map((cf) => cf.file), name, shortLabel)
       .then((m) => {
+        // Another study can hold a map of the same name.
+        if (studyGroup !== study) return;
         mapCache.set(name, m);
         if (selectedMapName === name) activeMap = m;
       })
