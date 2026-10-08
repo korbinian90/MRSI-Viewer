@@ -233,6 +233,9 @@
         })
         .catch((err: unknown) => {
           console.error("loadVolumes failed:", err);
+          // A request that was left or overtaken says nothing about the image asked for now.
+          if (request < shownLoad) return;
+          if (anatomicalKey !== (volume?.name ?? null) || overlayKey !== (overlay?.name ?? null)) return;
           const what = overlay ? `${volume.name} with ${overlay.label}` : volume.name;
           onLoadError?.(`Could not display ${what}: ${err instanceof Error ? err.message : String(err)}`);
         });
