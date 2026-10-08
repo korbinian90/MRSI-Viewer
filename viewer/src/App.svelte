@@ -33,6 +33,8 @@
     favouriteColormaps,
     loadMap,
     resolveColormap,
+    selectedMapValue,
+    type MapReading,
     type MetaboliteMap,
   } from "./ingest/map";
   import {
@@ -213,8 +215,8 @@
   /** Which fitter's Fits / Baselines / windowed series to show, when the
    *  study holds both. Irrelevant, and ignored, when it holds one. */
   let activeFitter = $state<Fitter>("phive");
-  /** Value of the selected map under the crosshair; null before a pick. */
-  let mapValue = $state<number | null>(null);
+  /** Value under the crosshair of the map on screen; null before a pick. */
+  let mapValue = $state<MapReading | null>(null);
   /** What produced the active variant's Spectra series; null until known. */
   let provenance = $state<ProvenanceRecord | null>(null);
   /** Model fit window in ppm [hi, lo] — the pipeline's default fit range
@@ -944,6 +946,8 @@
       .catch((e: unknown) => {
         if (cancelled) return;
         mapLoadError = `Failed to load map ${name}: ${e instanceof Error ? e.message : String(e)}`;
+        // The map still on screen is not the selected one.
+        activeMap = null;
       });
     return () => {
       cancelled = true;
@@ -2078,10 +2082,10 @@
         {#if selectedMapName !== null && lastPick}
           <span class="map-value" title="Value of the selected map at the crosshair">
             {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
-            <code>{fmtMapValue(mapValue)}</code>
+            <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
           </span>
         {/if}
-        {#if selectedMapName !== null && mapDataRange}
+        {#if selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
             min={mapDataRange[0]}
@@ -2302,7 +2306,7 @@
         }}
         calMin={mapDataRange ? mapWinLo : null}
         calMax={mapDataRange ? mapWinHi : null}
-        onOverlayValue={(value) => (mapValue = value)}
+        onOverlayValue={(value, map) => (mapValue = { map, value })}
         onOverlayRange={(lo, hi, robustLo, robustHi) => {
           mapDataRange = [lo, hi];
           mapAutoWindow = [robustLo, robustHi];

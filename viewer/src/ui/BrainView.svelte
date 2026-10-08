@@ -59,8 +59,9 @@
      *  the window to start from. */
     onOverlayRange?: (min: number, max: number, robustMin: number, robustMax: number) => void;
     /** Reports the overlay's value at the crosshair whenever the crosshair
-     *  moves or a new overlay loads under it; null without an overlay. */
-    onOverlayValue?: (value: number | null) => void;
+     *  moves or a new overlay loads under it, and the name of the map on
+     *  screen it was read from; null without an overlay. */
+    onOverlayValue?: (value: number | null, map: string | null) => void;
     /** Reports a base image or map NiiVue could not load; the scene keeps what it showed before. */
     onLoadError?: (message: string) => void;
     /** Reports that the base image and map on screen loaded. */
@@ -106,7 +107,7 @@
       if (!d?.mm || !d?.vox) return;
       crosshairPlaced = true;
       const overlayValue = nv && nv.volumes.length >= 2 ? d.values?.[1]?.value : undefined;
-      onOverlayValue?.(overlayValue ?? null);
+      onOverlayValue?.(overlayValue ?? null, loadedOverlayKey);
       // Re-emitted only to read the new overlay's value: the pick is unchanged.
       if (reportingOverlay) return;
       const bg = ctx?.backgroundVolume;
@@ -211,7 +212,7 @@
               reportingOverlay = false;
             }
           } else if (!overlay) {
-            onOverlayValue?.(null);
+            onOverlayValue?.(null, null);
           }
           if (nv!.volumes.length < 2) return;
           // The load takes a header cal_min/cal_max as its "robust" range when
