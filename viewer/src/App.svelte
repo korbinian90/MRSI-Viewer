@@ -33,6 +33,8 @@
     favouriteColormaps,
     loadMap,
     resolveColormap,
+    selectedMapValue,
+    type MapReading,
     type MetaboliteMap,
   } from "./ingest/map";
   import {
@@ -206,12 +208,15 @@
   let emptyAnatomicals = $state(new Set<string>());
   /** What NiiVue could not display, until the next load succeeds. */
   let displayError = $state<string | null>(null);
+  /** Why the selected base image or map could not be read, while it stays selected. */
+  let baseLoadError = $state<string | null>(null);
+  let mapLoadError = $state<string | null>(null);
   let activeVariant = $state<Variant>("walrus");
   /** Which fitter's Fits / Baselines / windowed series to show, when the
    *  study holds both. Irrelevant, and ignored, when it holds one. */
   let activeFitter = $state<Fitter>("phive");
-  /** Value of the selected map under the crosshair; null before a pick. */
-  let mapValue = $state<number | null>(null);
+  /** Value under the crosshair of the map on screen; null before a pick. */
+  let mapValue = $state<MapReading | null>(null);
   /** What produced the active variant's Spectra series; null until known. */
   let provenance = $state<ProvenanceRecord | null>(null);
   /** Model fit window in ppm [hi, lo] — the pipeline's default fit range
@@ -883,6 +888,7 @@
   // The pick->cube mapping is unaffected: it always uses the PatrefImage grid.
   $effect(() => {
     const name = selectedAnatomicalName;
+    baseLoadError = null;
     if (!studyGroup) {
       anatomical = null;
       return;
@@ -904,7 +910,8 @@
         if (!cancelled) anatomical = a;
       })
       .catch((e: unknown) => {
-        error = `Failed to load anatomical ${name}: ${e instanceof Error ? e.message : String(e)}`;
+        if (cancelled) return;
+        baseLoadError = `Failed to load anatomical ${name}: ${e instanceof Error ? e.message : String(e)}`;
       });
     return () => {
       cancelled = true;
@@ -913,6 +920,7 @@
 
   // Load the chosen map when the picker changes.
   $effect(() => {
+    mapLoadError = null;
     if (!studyGroup || !selectedMapName) {
       activeMap = null;
       return;
@@ -929,14 +937,24 @@
     // MetaboliteMap.label matches what the picker shows — NiiVue gets the
     // same short name as its layer label.
     const shortLabel = pickerLabels.get(name);
+    const study = studyGroup;
+    let cancelled = false;
     loadMap(cls.map((cf) => cf.file), name, shortLabel)
       .then((m) => {
+        // Another study can hold a map of the same name.
+        if (studyGroup !== study) return;
         mapCache.set(name, m);
         if (selectedMapName === name) activeMap = m;
       })
       .catch((e: unknown) => {
-        error = `Failed to load map ${name}: ${e instanceof Error ? e.message : String(e)}`;
+        if (cancelled) return;
+        mapLoadError = `Failed to load map ${name}: ${e instanceof Error ? e.message : String(e)}`;
+        // The map still on screen is not the selected one.
+        activeMap = null;
       });
+    return () => {
+      cancelled = true;
+    };
   });
 
   function handleVoxelPick(picked: PickedVoxel) {
@@ -1912,6 +1930,8 @@
         {#if loading}<p class="info">Loading…</p>{/if}
         {#if addNote}<p class="info">✓ {addNote}</p>{/if}
         {#if error}<p class="err">⚠ {error}</p>{/if}
+        {#if baseLoadError}<p class="err">⚠ {baseLoadError}</p>{/if}
+        {#if mapLoadError}<p class="err">⚠ {mapLoadError}</p>{/if}
         {#if displayError}<p class="err">⚠ {displayError}</p>{/if}
         {#if gridWarning}<p class="warn" role="alert">⚠ {gridWarning}</p>{/if}
         {#if pendingAdd}
@@ -2065,10 +2085,10 @@
         {#if selectedMapName !== null && lastPick}
           <span class="map-value" title="Value of the selected map at the crosshair">
             {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
-            <code>{fmtMapValue(mapValue)}</code>
+            <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
           </span>
         {/if}
-        {#if selectedMapName !== null && mapDataRange}
+        {#if selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
             min={mapDataRange[0]}
@@ -2289,7 +2309,7 @@
         }}
         calMin={mapDataRange ? mapWinLo : null}
         calMax={mapDataRange ? mapWinHi : null}
-        onOverlayValue={(value) => (mapValue = value)}
+        onOverlayValue={(value, map) => (mapValue = { map, value })}
         onOverlayRange={(lo, hi, robustLo, robustHi) => {
           mapDataRange = [lo, hi];
           mapAutoWindow = [robustLo, robustHi];

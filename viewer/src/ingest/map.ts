@@ -40,6 +40,21 @@ export interface MetaboliteMap {
   niftiFile: File;
 }
 
+/** A value at the crosshair and the name of the map on screen it was read from. */
+export interface MapReading {
+  map: string | null;
+  value: number | null;
+}
+
+/**
+ * The value to show for the selected map: the reading's when it was read from
+ * that map, else null. While a map loads, or when it cannot be displayed, the
+ * map on screen is another one.
+ */
+export function selectedMapValue(reading: MapReading | null, selected: string | null): number | null {
+  return reading !== null && selected !== null && reading.map === selected ? reading.value : null;
+}
+
 export async function loadMap(
   files: File[],
   name: string,
