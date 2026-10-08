@@ -49,6 +49,12 @@ describe("inferVariant", () => {
     expect(inferVariant("NAA_L2")).toBe("L2");
     expect(inferVariant("GSH")).toBe("raw");
   });
+
+  it("reads a DICOM series listed beside its NIfTI like the NIfTI", () => {
+    expect(inferVariant("NAA_crlb (DICOM)")).toBe("crlb");
+    expect(inferVariant("NAA_sd_walrus_spreg (DICOM)")).toBe("sd");
+    expect(inferVariant("NAA_walrus_phive (DICOM)")).toBe("walrus");
+  });
 });
 
 describe("maskValue", () => {

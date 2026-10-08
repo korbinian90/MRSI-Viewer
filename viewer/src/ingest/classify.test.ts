@@ -346,6 +346,38 @@ describe("group", () => {
     expect(group([meta, other]).metaJson?.file.name).toBe("meta.json");
     expect(group([other, meta]).metaJson?.file.name).toBe("meta.json");
   });
+
+  it("lists a DICOM series beside the NIfTI series of the same name", () => {
+    const cf = (name: string, category: ClassifiedFile["category"], arrayName: string): ClassifiedFile => ({
+      file: makeFile(name),
+      category,
+      arrayName,
+    });
+    const g = group([
+      cf("PrescanImage.nii.gz", "anatomical-nifti", "PrescanImage"),
+      cf("PatrefImage.nii.gz", "anatomical-nifti", "PatrefImage"),
+      cf("NAA.nii.gz", "map-nifti", "NAA"),
+      cf("NAA_crlb.mnc", "map-nifti", "NAA_crlb"),
+      cf("prescan_1.dcm", "anatomical-dicom", "PrescanImage"),
+      cf("prescan_2.dcm", "anatomical-dicom", "PrescanImage"),
+      cf("naa.dcm", "map-dicom", "NAA"),
+      cf("naa_crlb.dcm", "map-dicom", "NAA_crlb"),
+      cf("glc.dcm", "map-dicom", "Glc"),
+    ]);
+    const names = (m: Map<string, ClassifiedFile[]>) => [...m].map(([k, v]) => [k, v.map((f) => f.file.name)]);
+    expect(names(g.anatomicals)).toEqual([
+      ["PrescanImage", ["PrescanImage.nii.gz"]],
+      ["PrescanImage (DICOM)", ["prescan_1.dcm", "prescan_2.dcm"]],
+      ["PatrefImage", ["PatrefImage.nii.gz"]],
+    ]);
+    expect(names(g.maps)).toEqual([
+      ["NAA", ["NAA.nii.gz"]],
+      ["NAA (DICOM)", ["naa.dcm"]],
+      ["NAA_crlb", ["NAA_crlb.mnc"]],
+      ["NAA_crlb (DICOM)", ["naa_crlb.dcm"]],
+      ["Glc", ["glc.dcm"]],
+    ]);
+  });
 });
 
 describe("groupFilesByStudy", () => {

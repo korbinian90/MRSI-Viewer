@@ -70,11 +70,13 @@
     availableFitters,
     availableVariants,
     compareSeriesKey,
+    DICOM_TWIN,
     fitterOf,
     FITTER_INTERNAL,
     fullSpectrumKey,
     pickPreferredVariant,
     seriesKey,
+    stripDicomTwin,
     stripVariant,
     variantIn,
     variantOf,
@@ -1109,7 +1111,10 @@
     const isNifti = (file: File) => file.name.endsWith(".nii") || file.name.endsWith(".nii.gz");
     const specDicom = first && !isNifti(first) ? first : null;
     // Only names of the active variant and fitter describe what is shown.
-    const ours = (n: string) => variantOf(n) === v && (!f || (fitterOf(n) ?? f) === f);
+    const ours = (key: string) => {
+      const n = stripDicomTwin(key);
+      return variantOf(n) === v && (!f || (fitterOf(n) ?? f) === f);
+    };
     // A map keeps ImageComments as the pipeline set it; on a spectra series
     // the scanner reconstruction writes its own string there.
     const mapName = [...g.maps.keys()].find(ours);
@@ -1810,7 +1815,7 @@
     const filtered = all.filter(matchesVariant);
     // Strip variant suffix first so the sequence-run search ignores it.
     const cleaned = filtered.map((n) =>
-      stripVariant(n).replace(/^_+|_+$/g, ""),
+      stripVariant(stripDicomTwin(n)).replace(/^_+|_+$/g, ""),
     );
     const sequenceRun = longestCommonTokenRun(cleaned);
     return filtered
@@ -1824,6 +1829,7 @@
           .replace(/_(phive|spreg)$/, (_, f: Fitter) => ` (${FITTER_LABELS[f]})`)
           .replace(/_lcmodel$/, " (LCModel)");
         if (!label) label = base;          // safety net
+        if (n.endsWith(DICOM_TWIN)) label += DICOM_TWIN;
         return { name: n, label };
       })
       .sort((a, b) => a.label.localeCompare(b.label));

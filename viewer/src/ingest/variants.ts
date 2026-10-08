@@ -89,6 +89,14 @@ export function stripVariant(name: string): string {
   return name.replace(VARIANT_SUFFIX_ALL, "");
 }
 
+/** Marks the DICOM series of an image or map the study also holds as NIfTI. */
+export const DICOM_TWIN = " (DICOM)";
+
+/** The series name without that mark. */
+export function stripDicomTwin(name: string): string {
+  return name.endsWith(DICOM_TWIN) ? name.slice(0, -DICOM_TWIN.length) : name;
+}
+
 /** Variants present among the loaded series, in canonical order. */
 export function availableVariants(names: Iterable<string>): Variant[] {
   const present = new Set<Variant>();

@@ -8,6 +8,7 @@ import {
   fullSpectrumKey,
   pickPreferredVariant,
   seriesKey,
+  stripDicomTwin,
   stripVariant,
   variantIn,
   variantOf,
@@ -88,6 +89,14 @@ describe.each(["walrus", "walinet"])("names with _%s", (w) => {
       expect(availableVariants([`Spectra_${w}`, `Fits_${w}`])).toEqual(["walrus"]);
       expect(availableVariants([])).toEqual([]);
     });
+  });
+});
+
+describe("stripDicomTwin", () => {
+  it("drops the mark of a DICOM series listed beside its NIfTI, and nothing else", () => {
+    expect(stripDicomTwin("NAA_crlb_walrus_phive (DICOM)")).toBe("NAA_crlb_walrus_phive");
+    expect(stripDicomTwin("PrescanImage")).toBe("PrescanImage");
+    expect(stripDicomTwin("NAA (DICOM)_walrus")).toBe("NAA (DICOM)_walrus");
   });
 });
 
