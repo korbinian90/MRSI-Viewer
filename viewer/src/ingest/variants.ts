@@ -89,10 +89,42 @@ export function stripVariant(name: string): string {
   return name.replace(VARIANT_SUFFIX_ALL, "");
 }
 
+/** Marks the DICOM series of an image or map the study also holds as NIfTI. */
+export const DICOM_TWIN = " (DICOM)";
+
+/** The series name without that mark. */
+export function stripDicomTwin(name: string): string {
+  return name.endsWith(DICOM_TWIN) ? name.slice(0, -DICOM_TWIN.length) : name;
+}
+
+/** The entry to keep selected for a remembered label: the one with that label,
+ *  else the one that differs from it only by the DICOM mark. */
+export function entryForLabel<T extends { label: string }>(entries: T[], label: string): T | undefined {
+  return (
+    entries.find((e) => e.label === label) ??
+    entries.find((e) => stripDicomTwin(e.label) === stripDicomTwin(label))
+  );
+}
+
 /** Variants present among the loaded series, in canonical order. */
 export function availableVariants(names: Iterable<string>): Variant[] {
   const present = new Set<Variant>();
   for (const n of names) present.add(variantOf(n));
+  return VARIANT_ORDER.filter((v) => present.has(v));
+}
+
+/** A measured map (B0map_Hz) is the same whichever suppression is shown. */
+export function isMeasuredMap(name: string): boolean {
+  return name.includes("B0map");
+}
+
+/** Variants a study can be switched between, in canonical order: those of its
+ *  loaded spectra, or those its maps name when it has no spectra. */
+export function studyVariants(cubes: Iterable<string>, maps: Iterable<string>): Variant[] {
+  const fromCubes = availableVariants(cubes);
+  if (fromCubes.length > 0) return fromCubes;
+  const present = new Set<Variant>();
+  for (const n of maps) if (!isMeasuredMap(n)) present.add(variantIn(n));
   return VARIANT_ORDER.filter((v) => present.has(v));
 }
 

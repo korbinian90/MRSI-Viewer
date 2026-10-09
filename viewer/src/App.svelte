@@ -4,6 +4,7 @@
   // that voxel.
   import {
     classify,
+    firstDicomFile,
     group,
     groupFilesByStudy,
     crossCheckStudy,
@@ -68,14 +69,18 @@
   import { pickedCubeVoxel, voxelInSeries } from "./ingest/seriesVoxel";
   import {
     availableFitters,
-    availableVariants,
     compareSeriesKey,
+    DICOM_TWIN,
+    entryForLabel,
     fitterOf,
     FITTER_INTERNAL,
     fullSpectrumKey,
+    isMeasuredMap,
     pickPreferredVariant,
     seriesKey,
+    stripDicomTwin,
     stripVariant,
+    studyVariants,
     variantIn,
     variantOf,
     VARIANT_LABELS,
@@ -839,9 +844,7 @@
         gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         // A study of maps only (Part2's LCModel maps) takes the variant its maps name.
-        activeVariant = pickPreferredVariant(
-          loaded.size ? availableVariants(loaded.keys()) : [...studyGroup.maps.keys()].map(variantIn),
-        );
+        activeVariant = pickPreferredVariant(studyVariants(loaded.keys(), studyGroup.maps.keys()));
         activeFitter = availableFitters(loaded.keys())[0] ?? "phive";
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
@@ -1073,7 +1076,7 @@
     traceVis.residual = useWindowedSeries;
   });
 
-  const variants = $derived(availableVariants(spectraCubes.keys()));
+  const variants = $derived(studyVariants(spectraCubes.keys(), studyGroup?.maps.keys() ?? []));
   const fitters = $derived(availableFitters(spectraCubes.keys()));
   const FITTER_LABELS = Object.fromEntries(
     (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
@@ -1109,12 +1112,13 @@
     const isNifti = (file: File) => file.name.endsWith(".nii") || file.name.endsWith(".nii.gz");
     const specDicom = first && !isNifti(first) ? first : null;
     // Only names of the active variant and fitter describe what is shown.
-    const ours = (n: string) => variantOf(n) === v && (!f || (fitterOf(n) ?? f) === f);
+    const ours = (key: string) => {
+      const n = stripDicomTwin(key);
+      return variantOf(n) === v && (!f || (fitterOf(n) ?? f) === f);
+    };
     // A map keeps ImageComments as the pipeline set it; on a spectra series
     // the scanner reconstruction writes its own string there.
-    const mapName = [...g.maps.keys()].find(ours);
-    const mapFirst = (mapName ? g.maps.get(mapName)?.[0]?.file : null) ?? null;
-    const mapDicom = mapFirst && !isNifti(mapFirst) ? mapFirst : null;
+    const mapDicom = firstDicomFile(g.maps, [...g.maps.keys()].filter(ours));
     const mrs = seriesName ? g.niftiMrs.get(seriesName)?.[0]?.file : undefined;
     const shownFile = (name: string) =>
       g.spectra.get(name)?.[0]?.file ?? g.maps.get(name)?.[0]?.file ?? null;
@@ -1805,12 +1809,11 @@
     if (!studyGroup) return [] as { name: string; label: string }[];
     const all = [...studyGroup.maps.keys()];
     const v = activeVariant;
-    // A measured map (B0map_Hz) is the same whichever suppression is shown.
-    const matchesVariant = (s: string) => s.includes("B0map") || variantIn(s) === v;
+    const matchesVariant = (s: string) => isMeasuredMap(s) || variantIn(s) === v;
     const filtered = all.filter(matchesVariant);
     // Strip variant suffix first so the sequence-run search ignores it.
     const cleaned = filtered.map((n) =>
-      stripVariant(n).replace(/^_+|_+$/g, ""),
+      stripVariant(stripDicomTwin(n)).replace(/^_+|_+$/g, ""),
     );
     const sequenceRun = longestCommonTokenRun(cleaned);
     return filtered
@@ -1824,6 +1827,7 @@
           .replace(/_(phive|spreg)$/, (_, f: Fitter) => ` (${FITTER_LABELS[f]})`)
           .replace(/_lcmodel$/, " (LCModel)");
         if (!label) label = base;          // safety net
+        if (n.endsWith(DICOM_TWIN)) label += DICOM_TWIN;
         return { name: n, label };
       })
       .sort((a, b) => a.label.localeCompare(b.label));
@@ -1852,7 +1856,7 @@
       selectedMapName &&
       pickerLabels.get(selectedMapName) === lastChosenLabel
     ) return;
-    const match = entries.find((e) => e.label === lastChosenLabel);
+    const match = entryForLabel(entries, lastChosenLabel);
     selectedMapName = match ? match.name : null;
   });
 </script>

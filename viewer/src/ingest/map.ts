@@ -16,7 +16,7 @@
 import { mnc2nii } from "@niivue/minc-loader";
 import { runDcm2niix } from "./dcm2niix_custom";
 import { parseNifti1Header, readNiftiBuffer } from "./dmi";
-import { stripFitter, variantIn, VARIANT_TOKENS } from "./variants";
+import { stripDicomTwin, stripFitter, variantIn, VARIANT_TOKENS } from "./variants";
 
 export type MapVariant = "raw" | "walrus" | "L2" | "crlb" | "sd" | "tCr";
 
@@ -109,7 +109,7 @@ export async function mincToNifti(file: File): Promise<File> {
 }
 
 export function inferVariant(name: string): MapVariant {
-  const n = stripFitter(name);
+  const n = stripFitter(stripDicomTwin(name));
   if (/_crlb(?:_|$)/.test(n)) return "crlb";
   if (/_sd(?:_|$)/.test(n)) return "sd";
   if (/\/tCr(?:_|$)/.test(n) || n.endsWith("_tCr") || n.includes("_tCr_")) return "tCr";

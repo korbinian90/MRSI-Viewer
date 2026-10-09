@@ -4,6 +4,7 @@ import {
   group,
   groupFilesByStudy,
   crossCheckStudy,
+  firstDicomFile,
   stripProtocol,
   type ClassifiedFile,
 } from "./classify";
@@ -346,6 +347,38 @@ describe("group", () => {
     expect(group([meta, other]).metaJson?.file.name).toBe("meta.json");
     expect(group([other, meta]).metaJson?.file.name).toBe("meta.json");
   });
+
+  it("lists a DICOM series beside the NIfTI series of the same name", () => {
+    const cf = (name: string, category: ClassifiedFile["category"], arrayName: string): ClassifiedFile => ({
+      file: makeFile(name),
+      category,
+      arrayName,
+    });
+    const g = group([
+      cf("PrescanImage.nii.gz", "anatomical-nifti", "PrescanImage"),
+      cf("PatrefImage.nii.gz", "anatomical-nifti", "PatrefImage"),
+      cf("NAA.nii.gz", "map-nifti", "NAA"),
+      cf("NAA_crlb.mnc", "map-nifti", "NAA_crlb"),
+      cf("prescan_1.dcm", "anatomical-dicom", "PrescanImage"),
+      cf("prescan_2.dcm", "anatomical-dicom", "PrescanImage"),
+      cf("naa.dcm", "map-dicom", "NAA"),
+      cf("naa_crlb.dcm", "map-dicom", "NAA_crlb"),
+      cf("glc.dcm", "map-dicom", "Glc"),
+    ]);
+    const names = (m: Map<string, ClassifiedFile[]>) => [...m].map(([k, v]) => [k, v.map((f) => f.file.name)]);
+    expect(names(g.anatomicals)).toEqual([
+      ["PrescanImage", ["PrescanImage.nii.gz"]],
+      ["PrescanImage (DICOM)", ["prescan_1.dcm", "prescan_2.dcm"]],
+      ["PatrefImage", ["PatrefImage.nii.gz"]],
+    ]);
+    expect(names(g.maps)).toEqual([
+      ["NAA", ["NAA.nii.gz"]],
+      ["NAA (DICOM)", ["naa.dcm"]],
+      ["NAA_crlb", ["NAA_crlb.mnc"]],
+      ["NAA_crlb (DICOM)", ["naa_crlb.dcm"]],
+      ["Glc", ["glc.dcm"]],
+    ]);
+  });
 });
 
 describe("groupFilesByStudy", () => {
@@ -679,5 +712,31 @@ describe("complex anatomicals (regression)", () => {
     // list.
     const [r] = await classify([makeFile("PrescanImage.nii.gz")]);
     expect(r.category).toBe("anatomical-nifti");
+  });
+});
+
+describe("firstDicomFile", () => {
+  const cf = (name: string, category: ClassifiedFile["category"]): ClassifiedFile => ({
+    file: makeFile(name),
+    category,
+    arrayName: name,
+  });
+
+  it("takes the DICOM series behind the NIfTI series of the same name", () => {
+    const g = group([
+      { ...cf("NAA_walrus.nii.gz", "map-nifti"), arrayName: "NAA_walrus" },
+      { ...cf("naa_walrus.dcm", "map-dicom"), arrayName: "NAA_walrus" },
+    ]);
+    expect(firstDicomFile(g.maps, g.maps.keys())?.name).toBe("naa_walrus.dcm");
+  });
+
+  it("finds none among NIfTI and MINC series, or among the names it was not given", () => {
+    const maps = new Map([
+      ["NAA", [cf("NAA.nii.gz", "map-nifti")]],
+      ["Glu", [cf("Glu.mnc", "map-nifti")]],
+      ["Cr", [cf("cr.dcm", "map-dicom")]],
+    ]);
+    expect(firstDicomFile(maps, ["NAA", "Glu"])).toBeNull();
+    expect(firstDicomFile(maps, ["NAA", "missing", "Cr"])?.name).toBe("cr.dcm");
   });
 });

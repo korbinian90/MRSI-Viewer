@@ -41,7 +41,7 @@ interface Nifti1Header {
   datatype: number;
   bitpix: number;
   voxOffset: number;
-  /** 4x4 row-major voxel->world (RAS) affine, from srow_* or a scale fallback. */
+  /** 4x4 row-major voxel->world (RAS) affine: the sform, else the qform, else a scale fallback. */
   affine: Float64Array;
   little: boolean;
 }
@@ -146,6 +146,29 @@ export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
   if (sformCode > 0) {
     for (let r = 0; r < 3; r++)
       for (let c = 0; c < 4; c++) affine[r * 4 + c] = f32(280 + r * 16 + c * 4);
+  } else if (i16(252) > 0) {
+    // Without an sform the qform holds it: a rotation as quaternion (b, c, d at
+    // 256), the voxel sizes (pixdim[1..3] at 80) and the offsets (at 268).
+    let [b, c, d] = [f32(256), f32(260), f32(264)];
+    let a = 1 - (b * b + c * c + d * d);
+    if (a < 1e-7) {
+      // A half turn: (b, c, d) is the whole unit quaternion.
+      const norm = Math.hypot(b, c, d);
+      [a, b, c, d] = [0, b / norm, c / norm, d / norm];
+    } else {
+      a = Math.sqrt(a);
+    }
+    const rot = [
+      a * a + b * b - c * c - d * d, 2 * (b * c - a * d), 2 * (b * d + a * c),
+      2 * (b * c + a * d), a * a + c * c - b * b - d * d, 2 * (c * d - a * b),
+      2 * (b * d - a * c), 2 * (c * d + a * b), a * a + d * d - b * b - c * c,
+    ];
+    // pixdim[0] (qfac) of -1 mirrors the third voxel axis.
+    const size = [f32(80), f32(84), f32(88) * (f32(76) < 0 ? -1 : 1)];
+    for (let r = 0; r < 3; r++) {
+      for (let col = 0; col < 3; col++) affine[r * 4 + col] = rot[r * 3 + col] * size[col];
+      affine[r * 4 + 3] = f32(268 + r * 4);
+    }
   } else {
     // Fall back to a pixdim scale (pixdim[1..3] at 80).
     for (let i = 0; i < 3; i++) affine[i * 4 + i] = f32(80 + (i + 1) * 4) || 1;

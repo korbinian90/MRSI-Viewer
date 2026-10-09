@@ -21,7 +21,7 @@ import {
   type Part1Role,
   type Part1Settings,
 } from "./part1Layout";
-import { canonicalSpectraName, VARIANT_SUFFIX_PATTERN, type Fitter } from "./variants";
+import { canonicalSpectraName, DICOM_TWIN, VARIANT_SUFFIX_PATTERN, type Fitter } from "./variants";
 
 export type FileCategory =
   | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
@@ -553,7 +553,35 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         break;
     }
   }
+  study.anatomicals = splitFormats(study.anatomicals);
+  study.maps = splitFormats(study.maps);
   return study;
+}
+
+/** A name held both as DICOM and as NIfTI or MINC becomes two series, the DICOM
+ *  one marked, so that a loader reading one format does not hide the other. */
+function splitFormats(series: Map<string, ClassifiedFile[]>): Map<string, ClassifiedFile[]> {
+  const isDicom = (cf: ClassifiedFile) => cf.category.endsWith("-dicom");
+  const out = new Map<string, ClassifiedFile[]>();
+  for (const [name, files] of series) {
+    const dicom = files.filter(isDicom);
+    if (dicom.length === 0 || dicom.length === files.length) {
+      out.set(name, files);
+    } else {
+      out.set(name, files.filter((cf) => !isDicom(cf)));
+      out.set(name + DICOM_TWIN, dicom);
+    }
+  }
+  return out;
+}
+
+/** The first file of the first of these series that is a DICOM series. */
+export function firstDicomFile(series: Map<string, ClassifiedFile[]>, names: Iterable<string>): File | null {
+  for (const name of names) {
+    const first = series.get(name)?.[0];
+    if (first?.category.endsWith("-dicom")) return first.file;
+  }
+  return null;
 }
 
 function pushTo<K, V>(m: Map<K, V[]>, k: K, v: V): void {
