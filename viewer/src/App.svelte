@@ -27,7 +27,8 @@
     voxelCentreMm,
     type FieldMap,
   } from "./ingest/b0Display";
-  import { loadDmi, readNiftiBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import { loadDmi, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import { resliceToMrsiFrame, type Grid } from "./ingest/mrsiFrame";
   import { loadSpecMap } from "./ingest/part1Layout";
   import {
     DEFAULT_MAP_COLORMAP,
@@ -103,7 +104,7 @@
     type Variant,
   } from "./ingest/variants";
   import { OUTWARD_NAMES } from "./ui/outwardNames";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
@@ -214,6 +215,15 @@
     ["sagittal", "SAG", "Sagittal slice only"],
     ["render", "3D", "3D render only"],
   ];
+  /** Cut the image along the MRSI grid: the base image is resliced onto its axes. */
+  let mrsiFrameOn = $state(true);
+  /** The base image on the MRSI axes, and the base and grid it was made for; null
+   *  volume when the base runs along the MRSI axes already. */
+  let framedBase = $state<{ of: string; volume: AnatomicalVolume | null } | null>(null);
+  let framing = $state(false);
+  let frameError = $state<string | null>(null);
+  /** Grid of the map on screen, for a study without spectra. */
+  let mapGrid = $state<Grid | null>(null);
   /** Toggles the NiiVue keyboard/mouse shortcuts overlay on the brain view. */
   let showShortcuts = $state(false);
   /** The picked voxel expressed in the SPECTRAL grid (cube indices), which is
@@ -1437,6 +1447,76 @@
     );
   });
 
+  /** The MRSI grid the image is cut along: the spectra's, or for a study of
+   *  maps alone the grid of the map on screen. */
+  const mrsiGrid = $derived.by((): Grid | null => {
+    const c = displayedSpectrumCube;
+    if (c && spectralAffine) return { affine: spectralAffine, dims: [c.shape[0], c.shape[1], c.shape[2]] };
+    return spectraCubes.size === 0 ? mapGrid : null;
+  });
+
+  $effect(() => {
+    const m = activeMap;
+    if (spectraCubes.size > 0 || !m) {
+      mapGrid = null;
+      return;
+    }
+    let cancelled = false;
+    readNiftiHeadBuffer(m.niftiFile)
+      .then((buf) => {
+        const h = parseNifti1Header(buf);
+        const dims = [1, 2, 3].map((i) => (h.dims[0] >= i ? Math.max(1, h.dims[i]) : 1)) as [number, number, number];
+        if (!cancelled) mapGrid = { affine: h.affine, dims };
+      })
+      .catch(() => {
+        if (!cancelled) mapGrid = null;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  const frameKey = (base: AnatomicalVolume, grid: Grid) =>
+    `${base.name}|${grid.dims.join("x")}|${Array.from(grid.affine, (v) => v.toFixed(4)).join(",")}`;
+
+  // Reslice the base image onto the MRSI axes when either changes.
+  $effect(() => {
+    const base = anatomical;
+    const grid = mrsiGrid;
+    if (!mrsiFrameOn || !base || !grid) return;
+    const key = frameKey(base, grid);
+    if (untrack(() => framedBase?.of) === key) return;
+    let cancelled = false;
+    framing = true;
+    frameError = null;
+    resliceToMrsiFrame(base.niftiFile, grid, base.name)
+      .then((file) => {
+        if (cancelled) return;
+        framedBase = { of: key, volume: file ? { name: `${base.name} (MRSI frame)`, niftiFile: file } : null };
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        frameError = `${base.name} could not be aligned with the MRSI grid and is shown on its own axes: ${e instanceof Error ? e.message : String(e)}`;
+        framedBase = { of: key, volume: null };
+      })
+      .finally(() => {
+        if (!cancelled) framing = false;
+      });
+    return () => {
+      cancelled = true;
+      framing = false;
+    };
+  });
+
+  /** The base image on screen: resliced onto the MRSI axes once that is ready. */
+  const shownBase = $derived.by((): AnatomicalVolume | null => {
+    const base = anatomical;
+    const grid = mrsiGrid;
+    if (!mrsiFrameOn || !base || !grid) return base;
+    const f = framedBase;
+    return f && f.of === frameKey(base, grid) && f.volume ? f.volume : base;
+  });
+
   /** The overlay button names what it overlays: the raw spectra while a suppressed
    *  variant is shown, the suppressed ones while the raw spectra are. */
   const compareButtonLabel = $derived(
@@ -2131,6 +2211,8 @@
         {#if baseLoadError}<p class="err">⚠ {baseLoadError}</p>{/if}
         {#if mapLoadError}<p class="err">⚠ {mapLoadError}</p>{/if}
         {#if displayError}<p class="err">⚠ {displayError}</p>{/if}
+        {#if frameError}<p class="warn">⚠ {frameError}</p>{/if}
+        {#if mrsiFrameOn && framing}<p class="info">Aligning {anatomical?.name ?? "the base image"} with the MRSI grid...</p>{/if}
         {#if gridWarning}<p class="warn" role="alert">⚠ {gridWarning}</p>{/if}
         {#if pendingAdd}
           <div class="add-warn" role="alert">
@@ -2258,6 +2340,17 @@
           onclick={() => (showShortcuts = !showShortcuts)}
           title="Show / hide the NiiVue mouse + keyboard shortcuts"
         >KEYS</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={mrsiFrameOn}
+          aria-pressed={mrsiFrameOn}
+          disabled={!mrsiGrid}
+          onclick={() => (mrsiFrameOn = !mrsiFrameOn)}
+          title={mrsiGrid
+            ? "Cut the slices along the MRSI grid, so maps and spectra show unrotated: the base image is resampled onto the MRSI axes. Off: along the base image's own axes."
+            : "No MRSI grid with geometry to align the slices with."}
+        >MRSI FRAME</button>
         <div class="mode-group" role="group" aria-label="Brain view layout">
           <span class="lbl">View</span>
           {#each VIEW_MODES as [m, label, title]}
@@ -2565,7 +2658,7 @@
       <BrainView
         onLoadError={(message) => (displayError = message)}
         onLoaded={() => (displayError = null)}
-        volume={anatomical}
+        volume={shownBase}
         overlay={shownOverlay}
         overlayFrame={spectralOn && spectralVolume && spectralFrame !== null ? spectralFrame - spectralVolume.frames[0] : 0}
         {overlayOpacity}

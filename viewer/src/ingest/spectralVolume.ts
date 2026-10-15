@@ -7,6 +7,7 @@
 // frame-major float32 array of one component (magnitude, or the real part at
 // the plot's phase), then handed to NiiVue as a NIfTI with the cube's geometry.
 
+import { NIFTI_FLOAT32, NIFTI_HEADER_BYTES, writeNiftiHeader } from "./niftiWrite";
 import { decodeVoxelSpectrum, ppmAxisParams, type SpectraCube } from "./spectra";
 
 export type SpectralComponent = "abs" | "real" | "imag";
@@ -130,8 +131,6 @@ export function spectralVolumeBytes(cube: SpectraCube, frames: number): number {
   return X * Y * Z * frames * 4;
 }
 
-const HEADER_BYTES = 352;
-
 /**
  * Read the whole cube and return the requested frames of one component as a 4D
  * NIfTI. Real and imaginary parts are Re{s e^(i phase)} with the plot's phase,
@@ -148,9 +147,9 @@ export async function buildSpectralVolume(
   }
   const nF = end - first;
   const nVox = X * Y * Z;
-  const out = new ArrayBuffer(HEADER_BYTES + nVox * nF * 4);
-  writeHeader(new DataView(out), [X, Y, Z, nF], opts.affine);
-  const data = new Float32Array(out, HEADER_BYTES);
+  const out = new ArrayBuffer(NIFTI_HEADER_BYTES + nVox * nF * 4);
+  writeNiftiHeader(new DataView(out), [X, Y, Z, nF], opts.affine, NIFTI_FLOAT32);
+  const data = new Float32Array(out, NIFTI_HEADER_BYTES);
 
   const abs = opts.component === "abs";
   const c = Math.cos(opts.phase);
@@ -183,30 +182,4 @@ export async function buildSpectralVolume(
     component: opts.component,
     phase: abs ? 0 : opts.phase,
   };
-}
-
-/** NIfTI-1 header of a float32 volume with `affine` as its sform. */
-function writeHeader(dv: DataView, dims: number[], affine: Float64Array): void {
-  dv.setInt32(0, 348, true); // sizeof_hdr
-  dv.setInt16(40, dims.length, true); // dim[0]
-  for (let i = 0; i < 7; i++) dv.setInt16(42 + i * 2, dims[i] ?? 1, true);
-  dv.setInt16(70, 16, true); // datatype float32
-  dv.setInt16(72, 32, true); // bitpix
-  dv.setFloat32(76, 1, true); // pixdim[0], qfac
-  for (let c = 0; c < 3; c++) {
-    const mm = Math.hypot(affine[c], affine[4 + c], affine[8 + c]) || 1;
-    dv.setFloat32(80 + c * 4, mm, true); // pixdim[1..3]
-  }
-  dv.setFloat32(92, 1, true); // pixdim[4], one frame per spectral point
-  dv.setFloat32(108, HEADER_BYTES, true); // vox_offset
-  dv.setFloat32(112, 1, true); // scl_slope
-  dv.setUint8(123, 2); // xyzt_units: mm
-  dv.setInt16(254, 1, true); // sform_code, scanner
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 4; c++) dv.setFloat32(280 + r * 16 + c * 4, affine[r * 4 + c], true);
-  }
-  // magic "n+1\0"
-  dv.setUint8(344, 0x6e);
-  dv.setUint8(345, 0x2b);
-  dv.setUint8(346, 0x31);
 }
