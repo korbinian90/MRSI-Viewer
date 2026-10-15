@@ -28,7 +28,7 @@
     type FieldMap,
   } from "./ingest/b0Display";
   import { loadDmi, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
-  import { resliceToMrsiFrame, type Grid } from "./ingest/mrsiFrame";
+  import { ResliceCancelled, resliceToMrsiFrame, type Grid } from "./ingest/mrsiFrame";
   import { loadSpecMap } from "./ingest/part1Layout";
   import {
     DEFAULT_MAP_COLORMAP,
@@ -218,8 +218,9 @@
   /** Cut the image along the MRSI grid: the base image is resliced onto its axes. */
   let mrsiFrameOn = $state(true);
   /** The base image on the MRSI axes, and the base and grid it was made for; null
-   *  volume when the base runs along the MRSI axes already. */
-  let framedBase = $state<{ of: string; volume: AnatomicalVolume | null } | null>(null);
+   *  volume when the base runs along the MRSI axes already, or when it could not
+   *  be resliced (then `error` says why). */
+  let framedBase = $state<{ of: string; volume: AnatomicalVolume | null; error?: string } | null>(null);
   let framing = $state(false);
   let frameError = $state<string | null>(null);
   /** Grid of the map on screen, for a study without spectra. */
@@ -1479,33 +1480,54 @@
   const frameKey = (base: AnatomicalVolume, grid: Grid) =>
     `${base.name}|${grid.dims.join("x")}|${Array.from(grid.affine, (v) => v.toFixed(4)).join(",")}`;
 
-  // Reslice the base image onto the MRSI axes when either changes.
+  /** The frame key whose reslice is wanted, and a count that keeps each framed
+   *  image's name, which BrainView reloads on, its own. */
+  let wantedFrame: string | null = null;
+  let framesMade = 0;
+
+  // Reslice the base image onto the MRSI axes when either changes. A reslice
+  // under way for the same base and grid is left to finish; one for another is
+  // dropped once its file is read.
   $effect(() => {
     const base = anatomical;
     const grid = mrsiGrid;
-    if (!mrsiFrameOn || !base || !grid) return;
+    if (!mrsiFrameOn || !base || !grid) {
+      wantedFrame = null;
+      framing = false;
+      frameError = null;
+      return;
+    }
     const key = frameKey(base, grid);
-    if (untrack(() => framedBase?.of) === key) return;
-    let cancelled = false;
+    const done = untrack(() => framedBase);
+    if (done?.of === key) {
+      // Back to a frame that is made: drop any other reslice under way, which
+      // would replace it when it ends.
+      wantedFrame = null;
+      framing = false;
+      frameError = done.error ?? null;
+      return;
+    }
+    if (wantedFrame === key) return;
+    wantedFrame = key;
     framing = true;
     frameError = null;
-    resliceToMrsiFrame(base.niftiFile, grid, base.name)
+    resliceToMrsiFrame(base.niftiFile, grid, base.name, () => wantedFrame === key)
       .then((file) => {
-        if (cancelled) return;
-        framedBase = { of: key, volume: file ? { name: `${base.name} (MRSI frame)`, niftiFile: file } : null };
+        if (wantedFrame !== key) return;
+        const volume = file ? { name: `${base.name} (MRSI frame ${++framesMade})`, niftiFile: file } : null;
+        framedBase = { of: key, volume };
       })
       .catch((e: unknown) => {
-        if (cancelled) return;
+        if (wantedFrame !== key || e instanceof ResliceCancelled) return;
         frameError = `${base.name} could not be aligned with the MRSI grid and is shown on its own axes: ${e instanceof Error ? e.message : String(e)}`;
-        framedBase = { of: key, volume: null };
+        framedBase = { of: key, volume: null, error: frameError };
       })
       .finally(() => {
-        if (!cancelled) framing = false;
+        if (wantedFrame === key) {
+          wantedFrame = null;
+          framing = false;
+        }
       });
-    return () => {
-      cancelled = true;
-      framing = false;
-    };
   });
 
   /** The base image on screen: resliced onto the MRSI axes once that is ready. */

@@ -35,7 +35,7 @@ function apply(m: Float64Array, p: readonly number[]): Vec3 {
 const norm = (v: Vec3) => Math.hypot(v[0], v[1], v[2]);
 
 /** Whether every voxel axis of `a` runs along one of `b`'s (either direction). */
-export function sameAxes(a: Float64Array, b: Float64Array, tolerance = 1e-4): boolean {
+export function sameAxes(a: Float64Array, b: Float64Array, tolerance = 1e-6): boolean {
   for (let c = 0; c < 3; c++) {
     const u = column(a, c);
     const nu = norm(u);
@@ -193,12 +193,26 @@ export function int16Nifti(data: Float32Array, grid: Grid, name: string): File {
   return new File([out], name);
 }
 
+/** Thrown when the caller no longer wants a reslice. */
+export class ResliceCancelled extends Error {
+  constructor() {
+    super("reslice was cancelled");
+  }
+}
+
 /**
  * The base image `file` resliced onto the axes of `mrsi`, or null when it
  * already runs along them and NiiVue cuts it along the MRSI grid as it is.
+ * `wanted` is checked once the file is read, before the resampling.
  */
-export async function resliceToMrsiFrame(file: File, mrsi: Grid, name: string): Promise<File | null> {
+export async function resliceToMrsiFrame(
+  file: File,
+  mrsi: Grid,
+  name: string,
+  wanted: () => boolean = () => true,
+): Promise<File | null> {
   const { data, grid } = await readScalarNifti(file);
+  if (!wanted()) throw new ResliceCancelled();
   if (sameAxes(grid.affine, mrsi.affine)) return null;
   const frame = frameGrid(mrsi, grid);
   return int16Nifti(resample(data, grid, frame), frame, `${name}_mrsi_frame.nii`);

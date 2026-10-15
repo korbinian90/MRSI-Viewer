@@ -30,6 +30,10 @@ describe("sameAxes", () => {
     expect(sameAxes(MRSI.affine, affine([[0, 2, 0, 0], [5, 0, 0, 0], [0, 0, -1, 0]]))).toBe(true);
     expect(sameAxes(BASE.affine, MRSI.affine)).toBe(false);
   });
+  it("rejects a tilt of half a degree", () => {
+    const r = (0.5 * Math.PI) / 180;
+    expect(sameAxes(affine([[1, 0, 0, 0], [0, Math.cos(r), -Math.sin(r), 0], [0, Math.sin(r), Math.cos(r), 0]]), MRSI.affine)).toBe(false);
+  });
 });
 
 describe("frameGrid", () => {
