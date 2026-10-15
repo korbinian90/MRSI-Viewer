@@ -92,6 +92,11 @@
   /** Loads started so far, and the latest of them known to be on screen. */
   let loadsStarted = 0;
   let shownLoad = 0;
+  /** Bumped to load again when a load settles on images no longer asked for. */
+  let reloadTick = $state(0);
+  /** What the newest load started was for. */
+  let startedAnatomicalKey: string | null = null;
+  let startedOverlayKey: string | null = null;
   /** Whether the crosshair has been placed, so a newly loaded overlay can
    *  report its value there without inventing a pick. */
   let crosshairPlaced = false;
@@ -241,6 +246,7 @@
   });
 
   $effect(() => {
+    void reloadTick;
     if (!nv || !ready) return;
 
     const anatomicalKey = volume?.name ?? null;
@@ -269,6 +275,8 @@
         });
       }
       const request = ++loadsStarted;
+      startedAnatomicalKey = anatomicalKey;
+      startedOverlayKey = overlayKey;
       nv.loadVolumes(layers)
         .then(async () => {
           // NiiVue can settle a later load first. Its volumes stay on screen,
@@ -277,6 +285,14 @@
           shownLoad = request;
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
+          // Not what is asked for now. Unless a newer load for it is under way,
+          // the request was taken as on screen already while this load ran.
+          const nowAnatomical = volume?.name ?? null;
+          const nowOverlay = overlay?.name ?? null;
+          if (anatomicalKey !== nowAnatomical || overlayKey !== nowOverlay) {
+            if (startedAnatomicalKey !== nowAnatomical || startedOverlayKey !== nowOverlay) reloadTick++;
+            return;
+          }
           onLoaded?.();
           scaleCrosshairToFov();
           // Shown by the range recalculation below, which updates the GPU.
