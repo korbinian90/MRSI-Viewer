@@ -11,7 +11,7 @@
 import { parseNifti1Header } from "./dmi";
 import { NIFTI_READERS } from "./map";
 import { parseProcessingHistory } from "./processingHistory";
-import { invertAffine4, type GridGeometry, type SpectraCube } from "./spectra";
+import { cubeToWorldAffine, invertAffine4, type GridGeometry, type SpectraCube } from "./spectra";
 import { canonicalSpectraName, stripFitter, variantOf } from "./variants";
 
 type Vec3 = [number, number, number];
@@ -70,12 +70,8 @@ export function voxelCentreMm(
   grid: GridGeometry | null,
   index: Vec3,
 ): Vec3 | null {
-  const [X, Y, Z] = cube.shape;
-  if (grid && grid.dims[0] === X && grid.dims[1] === Y && grid.dims[2] === Z) {
-    const fwd = invertAffine4(grid.inv);
-    if (fwd) return apply(fwd, index);
-  }
-  return cube.voxelToRasMm ? apply(cube.voxelToRasMm, index) : null;
+  const fwd = cubeToWorldAffine(cube, grid);
+  return fwd ? apply(fwd, index) : null;
 }
 
 // A voxel centre of the same grid lands on an integer index up to rounding.

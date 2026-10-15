@@ -625,15 +625,32 @@ export async function voxelSpectrum(
   }
   const end = start + T * 8;
   const ab = await fileToRead.slice(start, end).arrayBuffer();
-  const dv = new DataView(ab);
   const re = new Float32Array(T);
   const im = new Float32Array(T);
+  decodeVoxelSpectrum(cube, new DataView(ab), 0, re, im);
+  return { real: re, imag: im };
+}
+
+/**
+ * Unpack one voxel's `T` interleaved complex float32 samples, stored at
+ * `byteOffset` of `dv`, into `re` / `im` as {@link voxelSpectrum} returns them:
+ * the cube's `imagSign` applied, a time-domain cube transformed with its DC
+ * centred at T/2.
+ */
+export function decodeVoxelSpectrum(
+  cube: SpectraCube,
+  dv: DataView,
+  byteOffset: number,
+  re: Float32Array,
+  im: Float32Array,
+): void {
+  const T = re.length;
   const s = cube.imagSign;
   for (let i = 0; i < T; i++) {
-    re[i] = dv.getFloat32(i * 8, true);
+    re[i] = dv.getFloat32(byteOffset + i * 8, true);
     // Conjugate convention is format-specific (see SpectraCube.imagSign):
     // XA = -1 (complex = real - 1j*imag), classic CSA/VE = +1.
-    im[i] = s * dv.getFloat32(i * 8 + 4, true);
+    im[i] = s * dv.getFloat32(byteOffset + i * 8 + 4, true);
   }
   if (cube.isTimeDomain) {
     fft1dInPlace(re, im);
@@ -643,7 +660,6 @@ export async function voxelSpectrum(
     fftshiftInPlace(re);
     fftshiftInPlace(im);
   }
-  return { real: re, imag: im };
 }
 
 // --- 1D FFT (radix-2 Cooley-Tukey, in-place) -----------------------------
@@ -1124,6 +1140,19 @@ export async function loadGridGeometry(files: File[]): Promise<GridGeometry | nu
   const inv = invertAffine4(fwd);
   if (!inv) return null;
   return { inv, dims: [slices[0].cols, slices[0].rows, Z] };
+}
+
+/**
+ * The cube's voxel -> world (RAS mm) affine as picks use it: the companion
+ * grid's when that grid is the cube's, else the cube's own; null without either.
+ */
+export function cubeToWorldAffine(cube: SpectraCube, grid: GridGeometry | null): Float64Array | null {
+  const [X, Y, Z] = cube.shape;
+  if (grid && grid.dims[0] === X && grid.dims[1] === Y && grid.dims[2] === Z) {
+    const fwd = invertAffine4(grid.inv);
+    if (fwd) return fwd;
+  }
+  return cube.voxelToRasMm;
 }
 
 /**
