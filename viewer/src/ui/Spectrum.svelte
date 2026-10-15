@@ -24,6 +24,8 @@
     compareLabel = "compare",
     pngScale = 2,
     onPpmSelect = undefined,
+    markerPpm = null,
+    onPpmClick = undefined,
   }: {
     ppm: Float32Array | null;
     traces: { spectrum?: Float32Array; compare?: Float32Array; fit?: Float32Array; baseline?: Float32Array; residual?: Float32Array };
@@ -59,6 +61,10 @@
     /** Called when the user drag-selects a ppm section (with its [hi, lo]
      *  range) or double-clicks the plot (with null = clear the section). */
     onPpmSelect?: (range: [number, number] | null) => void;
+    /** ppm marked by a vertical line on screen (not in exports), or null. */
+    markerPpm?: number | null;
+    /** Called with the ppm under the pointer on a click (not a drag). */
+    onPpmClick?: (ppm: number) => void;
   } = $props();
 
   /** Reference shifts for the metabolites the pipeline actually
@@ -183,10 +189,47 @@
       legend: { show: false },
       padding: [12, 8, 8, 8],
       hooks: {
-        draw: [(u: uPlot) => drawAnnotations(u, t)],
+        draw: [(u: uPlot) => drawAnnotations(u, t), (u: uPlot) => placeMarker(u)],
         setSelect: [(u: uPlot) => emitPpmSelection(u)],
       },
     };
+  }
+
+  /** Position the marker line of `markerPpm` in the live plot. A DOM element
+   *  over the canvas, so PNG, SVG and PDF exports never carry it. */
+  function placeMarker(u: uPlot): void {
+    if (u !== plot) return;
+    let el = u.over.querySelector<HTMLDivElement>(".ppm-marker");
+    if (markerPpm == null || !Number.isFinite(markerPpm)) {
+      el?.remove();
+      return;
+    }
+    const x = u.valToPos(markerPpm, "x");
+    if (!(x >= 0 && x <= u.over.clientWidth)) {
+      el?.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "ppm-marker";
+      u.over.appendChild(el);
+    }
+    el.style.left = `${x}px`;
+    el.dataset.ppm = markerPpm.toFixed(3);
+  }
+
+  /** Pointer x where the last press began, to tell a click from a drag. */
+  let pressX: number | null = null;
+
+  function onPlotClick(e: MouseEvent): void {
+    const startedAt = pressX;
+    pressX = null;
+    if (!onPpmClick || !plot || startedAt === null || Math.abs(e.clientX - startedAt) > 3) return;
+    const r = plot.over.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    if (x < 0 || x > r.width || e.clientY < r.top || e.clientY > r.bottom) return;
+    const v = plot.posToVal(x, "x");
+    if (Number.isFinite(v)) onPpmClick(v);
   }
 
   /** Drag-to-select a ppm section: report the selected [hi, lo] range and
@@ -295,7 +338,14 @@
       data,
       container,
     );
+    // The first draw ran inside the constructor, before `plot` was set.
+    placeMarker(plot);
   }
+
+  $effect(() => {
+    void markerPpm;
+    if (plot) placeMarker(plot);
+  });
 
   const legendSeries = $derived.by(() => {
     const list: { key: keyof typeof traceVis; label: string; color: string }[] = [];
@@ -583,12 +633,18 @@
       {/each}
     </div>
   {/if}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <!-- The point slider beside the image is the keyboard path to a click's ppm. -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
     bind:this={container}
     class="plot"
+    class:picking={!!onPpmClick}
     ondblclick={() => onPpmSelect?.(null)}
-    title="Drag to zoom to a ppm section — double-click to reset"
+    onpointerdown={(e) => (pressX = e.clientX)}
+    onclick={onPlotClick}
+    title={onPpmClick
+      ? "Click to show the image at that ppm - drag to zoom to a ppm section, double-click to reset"
+      : "Drag to zoom to a ppm section — double-click to reset"}
   ></div>
 </div>
 
@@ -717,6 +773,26 @@
     width: 100%;
     overflow: hidden;
     position: relative;
+  }
+  .plot.picking :global(.u-over) {
+    cursor: crosshair;
+  }
+  .plot :global(.ppm-marker) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 1px solid #ff4fd8;
+    pointer-events: none;
+  }
+  .plot :global(.ppm-marker)::after {
+    content: attr(data-ppm) " ppm";
+    position: absolute;
+    top: 2px;
+    left: 4px;
+    font-size: 0.7rem;
+    color: #ff4fd8;
+    white-space: nowrap;
   }
   .custom-legend {
     display: flex;

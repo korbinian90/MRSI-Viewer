@@ -45,9 +45,24 @@
     voxelSpectrum,
     loadGridGeometry,
     checkSpectralGrids,
+    cubeToWorldAffine,
     type GridGeometry,
     type SpectraCube,
   } from "./ingest/spectra";
+  import {
+    buildSpectralVolume,
+    defaultSpectralPpm,
+    framesInPpmRange,
+    frameToPpm,
+    frameToSlider,
+    frameWindow,
+    ppmToFrame,
+    sliderToFrame,
+    spectralVolumeBytes,
+    SpectralVolumeCancelled,
+    type SpectralComponent,
+    type SpectralVolume,
+  } from "./ingest/spectralVolume";
   import {
     activePpmRange as computeActivePpmRange,
     ppmWindowMagIntegral,
@@ -251,6 +266,25 @@
   // Last pick is kept so that toggling activeVariant re-extracts the spectrum
   // at the same voxel from the new cubes.
   let lastPick = $state<PickedVoxel | null>(null);
+
+  /** Spectral-point view: the canvas shows the spectra at one ppm in place of the map. */
+  let spectralOn = $state(false);
+  /** The ppm the view shows, on a point of the cube's axis; kept across series. */
+  let spectralPpm = $state<number | null>(null);
+  /** The cube read as frames, and the overlay NiiVue loads from it. */
+  let spectralVolume = $state<SpectralVolume | null>(null);
+  let spectralOverlay = $state<{ name: string; label: string; niftiFile: File } | null>(null);
+  /** Fraction of the cube read so far, while it is read. */
+  let spectralProgress = $state<number | null>(null);
+  let spectralError = $state<string | null>(null);
+  /** Intensity window of the spectral overlay, kept apart from the map's. */
+  let spectralDataRange = $state<[number, number] | null>(null);
+  let spectralAutoWindow: [number, number] | null = null;
+  let spectralWinLo = $state(0);
+  let spectralWinHi = $state(1);
+  /** The map whose window is left as it was when the map view returns. */
+  let keepWindowOfMap: string | null = null;
+  let spectralSlider = $state<HTMLInputElement | null>(null);
 
 
   // Spectrum-panel data.
@@ -809,6 +843,8 @@
     fieldMap = null;
     fieldMapError = null;
     b0Status = null;
+    spectralOn = false;
+    spectralPpm = null;
     gridGeom = null;
     displayError = null;
     emptyAnatomicals = new Set();
@@ -1241,6 +1277,151 @@
     return () => {
       alive = false;
     };
+  });
+
+  /** Largest frame volume the spectral-point view holds. NiiVue keeps its own
+   *  copy of the file's data, so the page holds about twice this. */
+  const SPECTRAL_VOLUME_BUDGET = 512 * 1024 ** 2;
+
+  /** Voxel -> world geometry the spectral overlay is placed with: the one picks map through. */
+  const spectralAffine = $derived(
+    displayedSpectrumCube ? cubeToWorldAffine(displayedSpectrumCube, gridGeom) : null,
+  );
+
+  /** Why the spectral-point view cannot be shown, or null. */
+  const spectralUnavailable = $derived(
+    !displayedSpectrumCube
+      ? "No spectra loaded."
+      : !spectralAffine
+        ? `${displayedSpectrumCube.name} carries no geometry to place it on the image.`
+        : displayedSpectrumCube.shape[3] < 2
+          ? `${displayedSpectrumCube.name} has a single spectral point.`
+          : null,
+  );
+
+  /** The spectral index the view shows, within the frames read. */
+  const spectralFrame = $derived.by(() => {
+    const v = spectralVolume;
+    if (!v || spectralPpm === null) return null;
+    return Math.min(v.frames[1] - 1, Math.max(v.frames[0], ppmToFrame(v.cube, spectralPpm)));
+  });
+  const spectralShownPpm = $derived(
+    spectralVolume && spectralFrame !== null ? frameToPpm(spectralVolume.cube, spectralFrame) : null,
+  );
+
+  /** The image on top of the base image: the spectral frames while that view is on. */
+  const shownOverlay = $derived(spectralOn ? spectralOverlay : activeMap);
+
+  function setDisplayMode(m: SpectralComponent): void {
+    displayMode = m;
+    if (m === "real") {
+      phaseRad = 0;
+    } else if (m === "imag") {
+      phaseRad = Math.PI / 2;
+    } else if (m === "abs") {
+      stableAxis = false;
+    }
+  }
+
+  function toggleSpectralView(): void {
+    if (spectralOn) {
+      spectralOn = false;
+      return;
+    }
+    keepWindowOfMap = activeMap && mapDataRange ? activeMap.name : null;
+    spectralError = null;
+    // The image starts as magnitude; the plot shows the same, and REAL / IMAG switch both.
+    setDisplayMode("abs");
+    spectralOn = true;
+  }
+
+  /** Show the frame nearest to `ppm` and keep the keyboard on the slider. */
+  function pickSpectralPpm(at: number): void {
+    const cube = spectralVolume?.cube ?? displayedSpectrumCube;
+    if (!cube) return;
+    spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
+    spectralSlider?.focus({ preventScroll: true });
+  }
+
+  let spectralRead = 0;
+
+  // Read the cube when the view is switched on, and again when the series or the
+  // component it shows changes. Shortly delayed, so turning the phase dial reads
+  // once it rests. Switching off drops the volume; NiiVue frees its copy when the
+  // map replaces it.
+  $effect(() => {
+    const cube = displayedSpectrumCube;
+    const affine = spectralAffine;
+    const component = displayMode;
+    const phase = component === "abs" ? 0 : phaseRad;
+    const read = ++spectralRead;
+    if (!spectralOn || !cube || !affine) {
+      spectralVolume = null;
+      spectralOverlay = null;
+      spectralProgress = null;
+      spectralDataRange = null;
+      return;
+    }
+    const timer = setTimeout(() => void readSpectralVolume(read, cube, affine, component, phase), 150);
+    return () => clearTimeout(timer);
+  });
+
+  async function readSpectralVolume(
+    read: number,
+    cube: SpectraCube,
+    affine: Float64Array,
+    component: SpectralComponent,
+    phase: number,
+  ): Promise<void> {
+    const T = cube.shape[3];
+    let at = spectralPpm;
+    if (at === null) {
+      const mag = rotatedProjection(spectrumRe, spectrumIm, "abs", 0);
+      at = defaultSpectralPpm(cube, ppm, mag, effectivePpmRange);
+      spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
+    }
+    const maxFrames = Math.floor(SPECTRAL_VOLUME_BUDGET / spectralVolumeBytes(cube, 1));
+    const shown = effectivePpmRange ? framesInPpmRange(cube, effectivePpmRange) : null;
+    const frames = frameWindow(T, maxFrames, shown, ppmToFrame(cube, at));
+    spectralError = null;
+    spectralProgress = 0;
+    try {
+      const vol = await buildSpectralVolume(cube, {
+        affine,
+        frames,
+        component,
+        phase,
+        onProgress: (f) => {
+          if (read === spectralRead) spectralProgress = f;
+        },
+        cancelled: () => read !== spectralRead,
+      });
+      if (read !== spectralRead) return;
+      spectralVolume = vol;
+      const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
+      spectralOverlay = { name: `spectral:${read}`, label: `${cube.name} (${what})`, niftiFile: vol.file };
+    } catch (e: unknown) {
+      if (e instanceof SpectralVolumeCancelled || read !== spectralRead) return;
+      spectralError = `Reading ${cube.name} for the spectral-point view failed: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      if (read === spectralRead) spectralProgress = null;
+    }
+  }
+
+  /** Which part of the spectral axis the view holds, when not all of it. */
+  const spectralCropNote = $derived.by(() => {
+    const v = spectralVolume;
+    if (!v) return null;
+    const T = v.cube.shape[3];
+    if (v.frames[0] === 0 && v.frames[1] === T) return null;
+    const a = frameToPpm(v.cube, v.frames[0]);
+    const b = frameToPpm(v.cube, v.frames[1] - 1);
+    const mb = Math.round(spectralVolumeBytes(v.cube, T) / 1024 ** 2);
+    return (
+      `Holds ${Math.max(a, b).toFixed(2)} to ${Math.min(a, b).toFixed(2)} ppm ` +
+      `(${v.frames[1] - v.frames[0]} of ${T} points): all of them would take ${mb} MB. ` +
+      `Switch the view off and on to hold the range the plot shows then.`
+    );
   });
 
   /** The overlay button names what it overlays: the raw spectra while a suppressed
@@ -2064,18 +2245,29 @@
           onclick={() => (showShortcuts = !showShortcuts)}
           title="Show / hide the NiiVue mouse + keyboard shortcuts"
         >KEYS</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={spectralOn}
+          aria-pressed={spectralOn}
+          disabled={!spectralOn && spectralUnavailable !== null}
+          onclick={toggleSpectralView}
+          title={spectralUnavailable ??
+            "Show the spectra at one ppm on the image, in place of the map: click the spectrum, or use the slider and its arrow keys, to choose the point. Reads the whole cube when switched on."}
+        >SPECTRAL POINT</button>
         <MapPicker
           names={pickerNames}
           displayNames={pickerLabels}
           bind:selected={selectedMapName}
           bind:opacity={overlayOpacity}
+          overlayShown={shownOverlay !== null}
         />
         <ProvenancePanel record={provenance} />
         <label class="cmap-picker">
           Colormap
           <select
             value={mapColormap}
-            disabled={selectedMapName === null}
+            disabled={shownOverlay === null}
             onchange={(e) => chooseColormap(e.currentTarget.value)}
           >
             {#each colormapChoices as cm}
@@ -2086,13 +2278,33 @@
             {/if}
           </select>
         </label>
-        {#if selectedMapName !== null && lastPick}
+        {#if spectralOn}
+          {#if spectralOverlay && spectralShownPpm !== null && lastPick}
+            <span class="map-value" title="Value of the spectral-point image at the crosshair">
+              {spectralShownPpm.toFixed(3)} ppm at crosshair:
+              <code>{fmtMapValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
+            </span>
+          {/if}
+        {:else if selectedMapName !== null && lastPick}
           <span class="map-value" title="Value of the selected map at the crosshair">
             {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
             <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
           </span>
         {/if}
-        {#if selectedMapName !== null && activeMap && mapDataRange}
+        {#if spectralOn && spectralOverlay && spectralDataRange}
+          <RangeSlider
+            label="Window"
+            min={spectralDataRange[0]}
+            max={spectralDataRange[1]}
+            step={(spectralDataRange[1] - spectralDataRange[0]) / 200}
+            bind:lo={spectralWinLo}
+            bind:hi={spectralWinHi}
+            resetTitle="Reset to the automatic window of this point (robust 2-98 % range); each point starts from its own"
+            onreset={() => {
+              [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
+            }}
+          />
+        {:else if !spectralOn && selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
             min={mapDataRange[0]}
@@ -2105,6 +2317,38 @@
               [mapWinLo, mapWinHi] = mapAutoWindow ?? mapDataRange!;
             }}
           />
+        {/if}
+        {#if spectralOn}
+          <div class="spectral-row">
+            {#if spectralVolume && spectralFrame !== null && spectralShownPpm !== null}
+              {@const cube = spectralVolume.cube}
+              {@const frames = spectralVolume.frames}
+              <label class="spectral-slider" title="Spectral point shown on the image; arrow keys step one point">
+                Point
+                <input
+                  type="range"
+                  min="0"
+                  max={frames[1] - frames[0] - 1}
+                  step="1"
+                  bind:this={spectralSlider}
+                  value={frameToSlider(cube, frames, spectralFrame)}
+                  oninput={(e) => (spectralPpm = frameToPpm(cube, sliderToFrame(cube, frames, Number(e.currentTarget.value))))}
+                />
+                <span class="value">{spectralShownPpm.toFixed(3)} ppm</span>
+                <span class="muted">({cube.name}, point {spectralFrame + 1} of {cube.shape[3]})</span>
+              </label>
+            {/if}
+            {#if spectralProgress !== null}
+              <span class="info">Reading {displayedSpectrumCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %</span>
+            {:else if !spectralVolume && !spectralError}
+              <span class="info">{spectralUnavailable ?? "Reading the spectra..."}</span>
+            {/if}
+            {#if spectralError}<span class="err">⚠ {spectralError}</span>{/if}
+            {#if spectralCropNote}<span class="muted">{spectralCropNote}</span>{/if}
+            {#if b0DisplayOn}
+              <span class="muted">The image shows the spectra as stored, without the B0 correction (display).</span>
+            {/if}
+          </div>
         {/if}
       </div>
 
@@ -2125,16 +2369,7 @@
               type="button"
               class="toggle-btn"
               class:active={displayMode === m}
-              onclick={() => {
-                displayMode = m;
-                if (m === "real") {
-                  phaseRad = 0;
-                } else if (m === "imag") {
-                  phaseRad = Math.PI / 2;
-                } else if (m === "abs") {
-                  stableAxis = false;
-                }
-              }}
+              onclick={() => setDisplayMode(m)}
               title={m === "abs" ? "Absolute value |·| (magnitude)" : m === "real" ? "Re{· · e^iθ}" : "Im{·} (= Re at θ + π/2)"}
             >{m.toUpperCase()}</button>
           {/each}
@@ -2302,7 +2537,8 @@
         onLoadError={(message) => (displayError = message)}
         onLoaded={() => (displayError = null)}
         volume={anatomical}
-        overlay={activeMap}
+        overlay={shownOverlay}
+        overlayFrame={spectralOn && spectralVolume && spectralFrame !== null ? spectralFrame - spectralVolume.frames[0] : 0}
         {overlayOpacity}
         colormap={mapColormap}
         {smooth}
@@ -2311,10 +2547,23 @@
           availableColormaps = [...names].sort();
           mapColormap = resolveColormap(mapColormap, names);
         }}
-        calMin={mapDataRange ? mapWinLo : null}
-        calMax={mapDataRange ? mapWinHi : null}
+        calMin={spectralOn ? (spectralDataRange ? spectralWinLo : null) : mapDataRange ? mapWinLo : null}
+        calMax={spectralOn ? (spectralDataRange ? spectralWinHi : null) : mapDataRange ? mapWinHi : null}
         onOverlayValue={(value, map) => (mapValue = { map, value })}
-        onOverlayRange={(lo, hi, robustLo, robustHi) => {
+        onOverlayRange={(lo, hi, robustLo, robustHi, name) => {
+          if (name !== null && name === spectralOverlay?.name) {
+            // Each spectral point starts from its own window: their ranges differ by orders of magnitude.
+            spectralDataRange = [lo, hi];
+            spectralAutoWindow = [robustLo, robustHi];
+            spectralWinLo = robustLo;
+            spectralWinHi = robustHi;
+            return;
+          }
+          // An overlay on its way out says nothing about the map's window.
+          if (name === null || name !== activeMap?.name) return;
+          const keep = name === keepWindowOfMap;
+          keepWindowOfMap = null;
+          if (keep) return;
           mapDataRange = [lo, hi];
           mapAutoWindow = [robustLo, robustHi];
           mapWinLo = robustLo;
@@ -2368,6 +2617,8 @@
           voxel={cubeVoxel}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}
+          markerPpm={spectralOn ? spectralShownPpm : null}
+          onPpmClick={spectralOn && spectralVolume ? pickSpectralPpm : undefined}
           yRange={stableYRange}
           theme={lightTheme ? "light" : "dark"}
           title={plotTitle}
@@ -2619,6 +2870,39 @@
   .cmap-picker select:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+  /* Spectral-point view: the point slider and what the view holds, on a row of their own. */
+  .spectral-row {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    align-items: center;
+    font-size: 0.85rem;
+    color: #aaa;
+  }
+  .spectral-row .info,
+  .spectral-row .err {
+    margin: 0;
+  }
+  .spectral-row .muted {
+    color: #777;
+    font-size: 0.78rem;
+  }
+  .spectral-slider {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1 1 20rem;
+  }
+  .spectral-slider input[type="range"] {
+    flex: 1 1 12rem;
+    min-width: 8rem;
+  }
+  .spectral-slider .value {
+    color: #ff4fd8;
+    font-variant-numeric: tabular-nums;
+    min-width: 5.5rem;
   }
 
   /* Unified pill-button styling — matches VariantPicker's segmented look. */
