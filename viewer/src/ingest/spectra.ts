@@ -305,6 +305,12 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
           ? parseCsaHeader(buf.subarray(sliceCsaEl.dataOffset, sliceCsaEl.dataOffset + sliceCsaEl.length))
           : new Map<string, CsaElement>();
 
+        // Some exports carry the slice position and orientation only there.
+        const fromCsa = (name: string, n: number) =>
+          (sliceCsa.get(name)?.items ?? []).slice(0, n).map((x) => parseFloat(x)).filter((v) => Number.isFinite(v));
+        if (ipp.length < 3) ipp = fromCsa("ImagePositionPatient", 3);
+        if (iop.length < 6) iop = fromCsa("ImageOrientationPatient", 6);
+
         const dataOffset = findCsaDataOffset(buf);
         if (dataOffset < 0) {
           throw new Error(`Could not find (7FE1, 1010) in slice file: ${file.name}`);
