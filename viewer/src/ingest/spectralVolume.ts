@@ -171,7 +171,7 @@ export async function buildSpectralVolume(
       decodeVoxelSpectrum(cube, dv, v * T * 8, re, im);
       const at = z * X * Y + v;
       for (let k = first; k < end; k++) {
-        data[(k - first) * nVox + at] = abs ? Math.hypot(re[k], im[k]) : re[k] * c - im[k] * s;
+        data[(k - first) * nVox + at] = abs ? Math.sqrt(re[k] * re[k] + im[k] * im[k]) : re[k] * c - im[k] * s;
       }
     }
     opts.onProgress?.((z + 1) / Z);

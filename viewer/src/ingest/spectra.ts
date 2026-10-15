@@ -637,6 +637,9 @@ export async function voxelSpectrum(
   return { real: re, imag: im };
 }
 
+/** Whether typed arrays read the stored little-endian floats as they are. */
+const LITTLE_ENDIAN_HOST = new Uint8Array(new Float32Array([1]).buffer)[3] === 0x3f;
+
 /**
  * Unpack one voxel's `T` interleaved complex float32 samples, stored at
  * `byteOffset` of `dv`, into `re` / `im` as {@link voxelSpectrum} returns them:
@@ -652,11 +655,20 @@ export function decodeVoxelSpectrum(
 ): void {
   const T = re.length;
   const s = cube.imagSign;
-  for (let i = 0; i < T; i++) {
-    re[i] = dv.getFloat32(byteOffset + i * 8, true);
-    // Conjugate convention is format-specific (see SpectraCube.imagSign):
-    // XA = -1 (complex = real - 1j*imag), classic CSA/VE = +1.
-    im[i] = s * dv.getFloat32(byteOffset + i * 8 + 4, true);
+  // Conjugate convention is format-specific (see SpectraCube.imagSign):
+  // XA = -1 (complex = real - 1j*imag), classic CSA/VE = +1.
+  const at = dv.byteOffset + byteOffset;
+  if (LITTLE_ENDIAN_HOST && at % 4 === 0) {
+    const f = new Float32Array(dv.buffer, at, 2 * T);
+    for (let i = 0; i < T; i++) {
+      re[i] = f[2 * i];
+      im[i] = s * f[2 * i + 1];
+    }
+  } else {
+    for (let i = 0; i < T; i++) {
+      re[i] = dv.getFloat32(byteOffset + i * 8, true);
+      im[i] = s * dv.getFloat32(byteOffset + i * 8 + 4, true);
+    }
   }
   if (cube.isTimeDomain) {
     fft1dInPlace(re, im);
@@ -669,6 +681,29 @@ export function decodeVoxelSpectrum(
 }
 
 // --- 1D FFT (radix-2 Cooley-Tukey, in-place) -----------------------------
+
+const twiddleCache = new Map<number, [Float64Array, Float64Array]>();
+
+/** cos / sin of the butterfly angles of an n-point FFT, stage by stage: the
+ *  stage of half-size h holds angle -2 pi k / 2h at index h - 1 + k. */
+function twiddles(n: number): [Float64Array, Float64Array] {
+  let t = twiddleCache.get(n);
+  if (!t) {
+    const cos = new Float64Array(Math.max(1, n - 1));
+    const sin = new Float64Array(Math.max(1, n - 1));
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1;
+      const angleStep = -2 * Math.PI / size;
+      for (let k = 0; k < half; k++) {
+        cos[half - 1 + k] = Math.cos(angleStep * k);
+        sin[half - 1 + k] = Math.sin(angleStep * k);
+      }
+    }
+    t = [cos, sin];
+    twiddleCache.set(n, t);
+  }
+  return t;
+}
 
 /** Forward FFT of one complex vector, in-place. Length must be a power of 2. */
 function fft1dInPlace(re: Float32Array, im: Float32Array): void {
@@ -689,14 +724,13 @@ function fft1dInPlace(re: Float32Array, im: Float32Array): void {
   }
 
   // Butterflies.
+  const [cos, sin] = twiddles(n);
   for (let size = 2; size <= n; size <<= 1) {
     const half = size >> 1;
-    const angleStep = -2 * Math.PI / size;
     for (let start = 0; start < n; start += size) {
       for (let k = 0; k < half; k++) {
-        const angle = angleStep * k;
-        const wr = Math.cos(angle);
-        const wi = Math.sin(angle);
+        const wr = cos[half - 1 + k];
+        const wi = sin[half - 1 + k];
         const li = start + k;
         const ti = start + k + half;
         const tr = wr * re[ti] - wi * im[ti];
