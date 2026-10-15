@@ -86,6 +86,8 @@
    *  report its value there without inventing a pick. */
   let crosshairPlaced = false;
   let reportingOverlay = false;
+  /** Where the crosshair was last picked, in world mm. */
+  let lastPickMm: number[] | null = null;
 
   onMount(() => {
     nv = new NiiVueGPU({
@@ -110,6 +112,7 @@
       onOverlayValue?.(overlayValue ?? null, loadedOverlayKey);
       // Re-emitted only to read the new overlay's value: the pick is unchanged.
       if (reportingOverlay) return;
+      lastPickMm = [d.mm[0], d.mm[1], d.mm[2]];
       const bg = ctx?.backgroundVolume;
       const dims: [number, number, number] = bg
         ? [bg.dims.dimX, bg.dims.dimY, bg.dims.dimZ]
@@ -210,7 +213,11 @@
           if (crosshairPlaced) {
             reportingOverlay = true;
             try {
-              nv!.createOnLocationChange();
+              // NiiVue keeps the crosshair's fraction of the scene, which is
+              // another place when the new volumes span another box.
+              const at = lastPickMm ? nv!.model.mm2scene(lastPickMm) : null;
+              if (at && Array.from(at).every((f) => f >= 0 && f <= 1)) nv!.crosshairPos = at;
+              else nv!.createOnLocationChange();
             } finally {
               reportingOverlay = false;
             }
