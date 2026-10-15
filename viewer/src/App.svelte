@@ -354,6 +354,8 @@
    *  axis. When false, the axis autoscales with 10% padding. Defaults on
    *  because that's what you want for figure-quality output. */
   let stableAxis = $state(true);
+  /** Signal range [lo, hi] dragged on the plot; overrides STABLE-AXIS and the autoscale. */
+  let yZoom = $state<[number, number] | null>(null);
   /** Light theme — white background, dark text, palette tuned for paper
    *  figures. Defaults off (dark theme matches the viewer's overall UI). */
   let lightTheme = $state(false);
@@ -854,6 +856,7 @@
     b0Status = null;
     spectralOn = false;
     spectralPpm = null;
+    yZoom = null;
     gridGeom = null;
     displayError = null;
     emptyAnatomicals = new Set();
@@ -1323,6 +1326,7 @@
 
   function setDisplayMode(m: SpectralComponent): void {
     displayMode = m;
+    yZoom = null;
     if (m === "real") {
       phaseRad = 0;
     } else if (m === "imag") {
@@ -2402,7 +2406,10 @@
           class="toggle-btn"
           class:active={stableAxis}
           aria-pressed={stableAxis}
-          onclick={() => (stableAxis = !stableAxis)}
+          onclick={() => {
+            stableAxis = !stableAxis;
+            yZoom = null;
+          }}
           title="Fix y-axis to [-max(|·|), +max(|·|)] — phase-invariant, so the axis doesn't jump while rotating phase or hopping voxels."
         >STABLE-AXIS</button>
         <button
@@ -2640,9 +2647,10 @@
           voxel={cubeVoxel}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}
+          onYSelect={(r) => (yZoom = r)}
           markerPpm={spectralOn ? spectralShownPpm : null}
           onPpmClick={spectralOn && spectralVolume ? pickSpectralPpm : undefined}
-          yRange={stableYRange}
+          yRange={yZoom ?? stableYRange}
           theme={lightTheme ? "light" : "dark"}
           title={plotTitle}
           {showLegend}

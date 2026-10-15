@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dataArrays } from "./plotData";
+  import { dataArrays, dragRanges } from "./plotData";
   // uPlot-backed spectrum panel. Renders raw / fit / baseline / residual
   // traces against a ppm axis. Inverted x-axis per MRS convention (high to low).
   import { onMount } from "svelte";
@@ -24,6 +24,7 @@
     compareLabel = "compare",
     pngScale = 2,
     onPpmSelect = undefined,
+    onYSelect = undefined,
     markerPpm = null,
     onPpmClick = undefined,
   }: {
@@ -61,6 +62,9 @@
     /** Called when the user drag-selects a ppm section (with its [hi, lo]
      *  range) or double-clicks the plot (with null = clear the section). */
     onPpmSelect?: (range: [number, number] | null) => void;
+    /** Called when the user drags up or down across the plot (with its
+     *  [lo, hi] signal range) or double-clicks it (with null). */
+    onYSelect?: (range: [number, number] | null) => void;
     /** ppm marked by a vertical line on screen (not in exports), or null. */
     markerPpm?: number | null;
     /** Called with the ppm under the pointer on a click (not a drag). */
@@ -122,7 +126,9 @@
     return {
       width,
       height,
-      cursor: { drag: { x: true, y: false } },
+      // A drag mostly sideways selects ppm, mostly up or down selects signal,
+      // diagonal beyond 30 px both. The caller sets the scales.
+      cursor: { drag: { x: true, y: true, uni: 30, setScale: false } },
       // ppm data is reversed to ascending in dataArrays() (uPlot requirement).
       // To get the standard MRS orientation (high ppm on the LEFT), we flip
       // the visual direction with scales.x.dir = -1. The displayed range is
@@ -190,7 +196,7 @@
       padding: [12, 8, 8, 8],
       hooks: {
         draw: [(u: uPlot) => drawAnnotations(u, t), (u: uPlot) => placeMarker(u)],
-        setSelect: [(u: uPlot) => emitPpmSelection(u)],
+        setSelect: [(u: uPlot) => emitSelection(u)],
       },
     };
   }
@@ -218,13 +224,14 @@
     el.dataset.ppm = markerPpm.toFixed(3);
   }
 
-  /** Pointer x where the last press began, to tell a click from a drag. */
-  let pressX: number | null = null;
+  /** Pointer position where the last press began, to tell a click from a drag. */
+  let pressAt: [number, number] | null = null;
 
   function onPlotClick(e: MouseEvent): void {
-    const startedAt = pressX;
-    pressX = null;
-    if (!onPpmClick || !plot || startedAt === null || Math.abs(e.clientX - startedAt) > 3) return;
+    const startedAt = pressAt;
+    pressAt = null;
+    if (!onPpmClick || !plot || startedAt === null) return;
+    if (Math.abs(e.clientX - startedAt[0]) > 3 || Math.abs(e.clientY - startedAt[1]) > 3) return;
     const r = plot.over.getBoundingClientRect();
     const x = e.clientX - r.left;
     if (x < 0 || x > r.width || e.clientY < r.top || e.clientY > r.bottom) return;
@@ -232,16 +239,21 @@
     if (Number.isFinite(v)) onPpmClick(v);
   }
 
-  /** Drag-to-select a ppm section: report the selected [hi, lo] range and
-   *  clear the visual selection (the caller re-renders with the new window).
-   *  Tiny drags are ignored as accidental clicks. */
-  function emitPpmSelection(u: uPlot): void {
-    if (!onPpmSelect || u.select.width < 8) return;
-    const a = u.posToVal(u.select.left, "x");
-    const b = u.posToVal(u.select.left + u.select.width, "x");
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return;
+  /** Drag-to-select: report the ppm section and the signal range the drag
+   *  spanned, and clear the visual selection (the caller re-renders with the
+   *  new window). */
+  function emitSelection(u: uPlot): void {
+    const { ppm: x, signal } = dragRanges(
+      u.select,
+      u.over.clientWidth,
+      u.over.clientHeight,
+      (px) => u.posToVal(px, "x"),
+      (px) => u.posToVal(px, "y"),
+    );
+    if (!x && !signal) return;
     u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
-    onPpmSelect([Math.max(a, b), Math.min(a, b)]);
+    if (x) onPpmSelect?.(x);
+    if (signal) onYSelect?.(signal);
   }
 
   /** Canvas-side draw hook: optional zero-line and metabolite reference
@@ -639,12 +651,14 @@
     bind:this={container}
     class="plot"
     class:picking={!!onPpmClick}
-    ondblclick={() => onPpmSelect?.(null)}
-    onpointerdown={(e) => (pressX = e.clientX)}
+    ondblclick={() => {
+      onPpmSelect?.(null);
+      onYSelect?.(null);
+    }}
+    onpointerdown={(e) => (pressAt = [e.clientX, e.clientY])}
     onclick={onPlotClick}
-    title={onPpmClick
-      ? "Click to show the image at that ppm - drag to zoom to a ppm section, double-click to reset"
-      : "Drag to zoom to a ppm section — double-click to reset"}
+    title={(onPpmClick ? "Click to show the image at that ppm. " : "") +
+      "Drag sideways to zoom the ppm range, up or down to zoom the signal axis; double-click to reset both."}
   ></div>
 </div>
 

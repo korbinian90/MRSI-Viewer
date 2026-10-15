@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dataArrays } from "./plotData";
+import { dataArrays, dragRanges } from "./plotData";
 
 const ascending = (a: number[]) => a.every((v, i) => i === 0 || v >= a[i - 1]);
 
@@ -48,5 +48,26 @@ describe("dataArrays", () => {
     expect(cols[1]).toEqual([null, null, null, null]); // compare
     expect(cols[2]).toEqual([null, null, null, null]); // spectrum
     expect(cols[3]).toEqual([10, 20, 30, 40]); // fit
+  });
+});
+
+describe("dragRanges", () => {
+  // 100 x 50 px plot: x shows ppm 5 at the left to 0 at the right, y shows 10 at the top to -10 at the bottom.
+  const xAt = (px: number) => 5 - px / 20;
+  const yAt = (px: number) => 10 - (px * 20) / 50;
+  const W = 100;
+  const H = 50;
+
+  it("takes a sideways drag as a ppm section only", () => {
+    expect(dragRanges({ left: 20, top: 0, width: 40, height: H }, W, H, xAt, yAt)).toEqual({ ppm: [4, 2], signal: null });
+  });
+  it("takes an up-or-down drag as a signal range only", () => {
+    expect(dragRanges({ left: 0, top: 10, width: W, height: 20 }, W, H, xAt, yAt)).toEqual({ ppm: null, signal: [-2, 6] });
+  });
+  it("takes a diagonal box as both", () => {
+    expect(dragRanges({ left: 20, top: 10, width: 40, height: 20 }, W, H, xAt, yAt)).toEqual({ ppm: [4, 2], signal: [-2, 6] });
+  });
+  it("ignores a click", () => {
+    expect(dragRanges({ left: 20, top: 0, width: 3, height: H }, W, H, xAt, yAt)).toEqual({ ppm: null, signal: null });
   });
 });
