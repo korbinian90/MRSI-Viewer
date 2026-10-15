@@ -104,7 +104,7 @@
   } from "./ingest/variants";
   import { OUTWARD_NAMES } from "./ui/outwardNames";
   import { onMount } from "svelte";
-  import BrainView, { type PickedVoxel } from "./ui/BrainView.svelte";
+  import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
@@ -205,6 +205,15 @@
    *  (the default — closer to the underlying-voxel ground truth), it uses
    *  nearest-neighbour, which is usually what you want for low-res MRSI grids. */
   let smooth = $state(false);
+  /** What the canvas shows: the three planes and the 3D render, or one of them. */
+  let viewMode = $state<ViewMode>("multi");
+  const VIEW_MODES: [ViewMode, string, string][] = [
+    ["multi", "MULTI", "Axial, coronal and sagittal slices and the 3D render"],
+    ["axial", "AX", "Axial slice only"],
+    ["coronal", "COR", "Coronal slice only"],
+    ["sagittal", "SAG", "Sagittal slice only"],
+    ["render", "3D", "3D render only"],
+  ];
   /** Toggles the NiiVue keyboard/mouse shortcuts overlay on the brain view. */
   let showShortcuts = $state(false);
   /** The picked voxel expressed in the SPECTRAL grid (cube indices), which is
@@ -2245,6 +2254,19 @@
           onclick={() => (showShortcuts = !showShortcuts)}
           title="Show / hide the NiiVue mouse + keyboard shortcuts"
         >KEYS</button>
+        <div class="mode-group" role="group" aria-label="Brain view layout">
+          <span class="lbl">View</span>
+          {#each VIEW_MODES as [m, label, title]}
+            <button
+              type="button"
+              class="toggle-btn"
+              class:active={viewMode === m}
+              aria-pressed={viewMode === m}
+              onclick={() => (viewMode = m)}
+              {title}
+            >{label}</button>
+          {/each}
+        </div>
         <button
           type="button"
           class="toggle-btn"
@@ -2542,6 +2564,7 @@
         {overlayOpacity}
         colormap={mapColormap}
         {smooth}
+        {viewMode}
         onVoxelPick={handleVoxelPick}
         onColormaps={(names) => {
           availableColormaps = [...names].sort();

@@ -9,11 +9,13 @@
   // WebGL2 backend chosen explicitly for compatibility with
   // browsers without WebGPU.
   import { onMount } from "svelte";
-  import NiiVueGPU from "@niivue/niivue/webgl2";
+  import NiiVueGPU, { SLICE_TYPE } from "@niivue/niivue/webgl2";
   import type { NVExtensionContext } from "@niivue/niivue";
   import type { AnatomicalVolume } from "../ingest/anatomical";
   import type { MetaboliteMap } from "../ingest/map";
   import { DEFAULT_MAP_COLORMAP } from "../ingest/map";
+
+  export type ViewMode = "multi" | "axial" | "coronal" | "sagittal" | "render";
 
   export interface PickedVoxel {
     /** RAS voxel indices in the anatomical's grid (integer, nearest neighbour). */
@@ -35,6 +37,8 @@
      *  default for MRSI grids), it uses nearest-neighbour — crisp per-voxel
      *  blocks that match the underlying spectroscopy grid 1:1. */
     smooth = false,
+    /** Which views the canvas shows: the three planes and the 3D render, or one of them. */
+    viewMode = "multi",
     /** Intensity window for the overlay. Null keeps NiiVue's own full range. */
     calMin = null,
     calMax = null,
@@ -52,6 +56,7 @@
     overlayOpacity: number;
     colormap?: string;
     smooth?: boolean;
+    viewMode?: ViewMode;
     calMin?: number | null;
     calMax?: number | null;
     onVoxelPick?: (v: PickedVoxel) => void;
@@ -316,6 +321,20 @@
         (err: unknown) => console.error("setVolume(opacity) failed:", err),
       );
     }
+  });
+
+  const SLICE_TYPES: Record<ViewMode, number> = {
+    multi: SLICE_TYPE.MULTIPLANAR,
+    axial: SLICE_TYPE.AXIAL,
+    coronal: SLICE_TYPE.CORONAL,
+    sagittal: SLICE_TYPE.SAGITTAL,
+    render: SLICE_TYPE.RENDER,
+  };
+
+  $effect(() => {
+    const type = SLICE_TYPES[viewMode];
+    if (!nv || !ready) return;
+    nv.sliceType = type;
   });
 
   // Toggle trilinear (smooth) / nearest interpolation when the prop changes.
