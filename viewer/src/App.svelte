@@ -2344,7 +2344,7 @@
         {#if sourceChoices.length > 1}
           <label
             class="cmap-picker"
-            title="What the image overlay shows: a fitter's maps, or a spectrum series at one ppm (From spectra: click the spectrum, or use the Point slider and its arrow keys, to choose the point; masked: only the voxels a fitted map covers). The plotted spectra are chosen beside the plot."
+            title="What the image overlay shows: a fitter's maps, or a spectrum series at one ppm (From spectra: click the spectrum to choose the point, and with the plot focused the arrow keys step one point; masked: only the voxels a fitted map covers). The plotted spectra are chosen beside the plot."
           >
             Source
             <select value={shownMapSource} onchange={(e) => chooseMapSource(e.currentTarget.value)}>
@@ -2955,7 +2955,7 @@
     opacity: 0.5;
     cursor: not-allowed;
   }
-  /* Spectral-point view: the point slider and what the view holds, on a row of their own. */
+  /* Spectral-point view: what the view holds, on a row of its own. */
   .spectral-row {
     flex-basis: 100%;
     display: flex;
