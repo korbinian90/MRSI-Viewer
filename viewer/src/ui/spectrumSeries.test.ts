@@ -35,6 +35,8 @@ describe("spectrumCatalog", () => {
   });
 
   it("names each series by its suppression and fitter", () => {
+    expect([by("Spectra_walrus").group, by("Spectra_walrus").short]).toEqual(["Spectra", "WALRUS"]);
+    expect([by("Baselines_walrus_spreg").group, by("Baselines_walrus_spreg").short]).toEqual(["SpatialRegu", "Baseline"]);
     expect(by("Spectra_walrus").label).toBe("Spectrum (WALRUS)");
     expect(by("Spectra").label).toBe("Spectrum (no suppression)");
     expect(by("Fits_walrus_spreg").label).toBe("Fit (SpatialRegu)");

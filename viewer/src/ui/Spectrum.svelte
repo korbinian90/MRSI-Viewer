@@ -25,6 +25,7 @@
     onYSelect = undefined,
     markerPpm = null,
     onPpmClick = undefined,
+    onPpmStep = undefined,
   }: {
     ppm: Float32Array | null;
     /** The lines to draw, in legend order, each on the `ppm` axis. */
@@ -62,6 +63,8 @@
     markerPpm?: number | null;
     /** Called with the ppm under the pointer on a click (not a drag). */
     onPpmClick?: (ppm: number) => void;
+    /** Arrow keys on the focused plot: step the point one sample left or right. */
+    onPpmStep?: (side: "left" | "right") => void;
   } = $props();
 
   /** Reference shifts for the metabolites the pipeline actually
@@ -584,19 +587,25 @@
       {/each}
     </div>
   {/if}
-  <!-- The point slider beside the image is the keyboard path to a click's ppm. -->
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <!-- With a point to pick, the plot takes focus on a click and steps it with the arrow keys. -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
   <div
     bind:this={container}
     class="plot"
     class:picking={!!onPpmClick}
+    tabindex={onPpmStep ? 0 : undefined}
+    onkeydown={(e) => {
+      if (!onPpmStep || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      e.preventDefault();
+      onPpmStep(e.key === "ArrowLeft" ? "left" : "right");
+    }}
     ondblclick={() => {
       onPpmSelect?.(null);
       onYSelect?.(null);
     }}
     onpointerdown={(e) => (pressAt = [e.clientX, e.clientY])}
     onclick={onPlotClick}
-    title={(onPpmClick ? "Click to show the image at that ppm. " : "") +
+    title={(onPpmClick ? "Click to show the image at that ppm; the arrow keys then step one point. " : "") +
       "Drag sideways to zoom the ppm range, up or down to zoom the signal axis; double-click to reset both."}
   ></div>
 </div>

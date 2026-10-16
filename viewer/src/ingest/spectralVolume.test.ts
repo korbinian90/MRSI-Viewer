@@ -6,11 +6,10 @@ import {
   buildSpectralVolume,
   defaultSpectralPpm,
   frameToPpm,
-  frameToSlider,
   frameWindow,
   framesInPpmRange,
   ppmToFrame,
-  sliderToFrame,
+  stepFrame,
   spectralVolumeBytes,
   SpectralVolumeCancelled,
 } from "./spectralVolume";
@@ -134,20 +133,18 @@ describe("frameWindow", () => {
   });
 });
 
-describe("slider positions", () => {
-  it("run high to low ppm, as the plot does, on both axis directions", () => {
+describe("stepFrame", () => {
+  it("steps left to higher ppm and right to lower ppm, as the plot runs, on both axis directions", () => {
     for (const rising of [false, true]) {
       const c = axisCube({ ppmIncreasesWithIndex: rising });
-      const frames: [number, number] = [2, 6];
-      const ppms = [0, 1, 2, 3].map((p) => frameToPpm(c, sliderToFrame(c, frames, p)));
-      expect(ppms[0]).toBeGreaterThan(ppms[3]);
-      for (let p = 0; p < 4; p++) expect(frameToSlider(c, frames, sliderToFrame(c, frames, p))).toBe(p);
+      expect(frameToPpm(c, stepFrame(c, [0, 8], 4, "left"))).toBeGreaterThan(frameToPpm(c, 4));
+      expect(frameToPpm(c, stepFrame(c, [0, 8], 4, "right"))).toBeLessThan(frameToPpm(c, 4));
     }
   });
-  it("clamp to the frames held", () => {
+  it("stays within the frames held", () => {
     const c = axisCube();
-    expect(sliderToFrame(c, [2, 6], 99)).toBe(5);
-    expect(frameToSlider(c, [2, 6], 0)).toBe(0);
+    expect(stepFrame(c, [2, 6], 5, "right")).toBe(5);
+    expect(stepFrame(c, [2, 6], 2, "left")).toBe(2);
   });
 });
 

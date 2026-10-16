@@ -59,15 +59,10 @@ function indexFollowsPlot(cube: SpectraCube): boolean {
   return ppmAxisParams(cube).dir === -1;
 }
 
-/** Frame for a slider position, the slider running high to low ppm as the plot does. */
-export function sliderToFrame(cube: SpectraCube, [first, end]: FrameRange, pos: number): number {
-  const p = Math.min(end - first - 1, Math.max(0, Math.round(pos)));
-  return indexFollowsPlot(cube) ? first + p : end - 1 - p;
-}
-
-export function frameToSlider(cube: SpectraCube, [first, end]: FrameRange, k: number): number {
-  const c = Math.min(end - 1, Math.max(first, k));
-  return indexFollowsPlot(cube) ? c - first : end - 1 - c;
+/** The frame one step left (higher ppm) or right of `k` on the plot, within the frames held. */
+export function stepFrame(cube: SpectraCube, [first, end]: FrameRange, k: number, side: "left" | "right"): number {
+  const next = k + ((side === "right") === indexFollowsPlot(cube) ? 1 : -1);
+  return Math.min(end - 1, Math.max(first, next));
 }
 
 /**

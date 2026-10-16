@@ -56,12 +56,11 @@
     defaultSpectralPpm,
     framesInPpmRange,
     frameToPpm,
-    frameToSlider,
     frameWindow,
     ppmToFrame,
-    sliderToFrame,
     spectralVolumeBytes,
     SpectralVolumeCancelled,
+    stepFrame,
     type SpectralComponent,
     type SpectralVolume,
   } from "./ingest/spectralVolume";
@@ -99,6 +98,7 @@
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
   import {
+    defaultSelection,
     referenceSeries,
     selectionFor,
     spectrumCatalog,
@@ -110,6 +110,7 @@
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import PhaseDial from "./ui/PhaseDial.svelte";
+  import SeriesMenu from "./ui/SeriesMenu.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
   import VersionBadge from "./ui/VersionBadge.svelte";
 
@@ -319,7 +320,6 @@
   let spectralWinHi = $state(1);
   /** The map whose window is left as it was when the map view returns. */
   let keepWindowOfMap: string | null = null;
-  let spectralSlider = $state<HTMLInputElement | null>(null);
 
 
   // Spectrum-panel data.
@@ -456,12 +456,15 @@
     rememberedSeries = next;
   }
 
-  /** A checklist swatch: the series' colour and line style on the dark UI. */
-  function seriesSwatch(s: SeriesItem): string {
-    const c = s.colour[0];
-    if (!s.dash) return `background:${c}`;
-    const [on, off] = s.dash;
-    return `background:repeating-linear-gradient(90deg, ${c} 0 ${on}px, transparent ${on}px ${on + off}px)`;
+  /** The study's starting selection; the main spectrum alone when its windowed series are mis-scaled. */
+  function startingSeries(offered: SeriesItem[], remembered: Set<string> | null): Set<string> {
+    const main = offered.find((s) => s.kind === "spectrum");
+    return gridWarning && main ? new Set([main.key]) : remembered ? selectionFor(offered, remembered) : defaultSelection(offered);
+  }
+
+  function resetSeries(): void {
+    checkedSeries = startingSeries(catalog, null);
+    rememberedSeries = null;
   }
 
   /** MATCH PEAKS needs two spectra or fitted windows to match. */
@@ -892,9 +895,7 @@
         gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         // Mis-scaled windowed series start hidden: the full spectrum alone.
-        const offered = spectrumCatalog(loaded.keys(), FITTER_LABELS);
-        const main = offered.find((s) => s.kind === "spectrum");
-        checkedSeries = gridWarning && main ? new Set([main.key]) : selectionFor(offered, rememberedSeries);
+        checkedSeries = startingSeries(spectrumCatalog(loaded.keys(), FITTER_LABELS), rememberedSeries);
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
@@ -1388,12 +1389,16 @@
     spectralWasOn = on;
   });
 
-  /** Show the frame nearest to `ppm` and keep the keyboard on the slider. */
+  /** Show the frame nearest to `ppm`. */
   function pickSpectralPpm(at: number): void {
     const cube = spectralVolume?.cube ?? spectralCube;
     if (!cube) return;
     spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
-    spectralSlider?.focus({ preventScroll: true });
+  }
+
+  function stepSpectralPpm(side: "left" | "right"): void {
+    const v = spectralVolume;
+    if (v && spectralFrame !== null) spectralPpm = frameToPpm(v.cube, stepFrame(v.cube, v.frames, spectralFrame, side));
   }
 
   let spectralRead = 0;
@@ -2425,24 +2430,6 @@
         {/if}
         {#if spectralOn}
           <div class="spectral-row">
-            {#if spectralVolume && spectralFrame !== null && spectralShownPpm !== null}
-              {@const cube = spectralVolume.cube}
-              {@const frames = spectralVolume.frames}
-              <label class="spectral-slider" title="Spectral point shown on the image; arrow keys step one point">
-                Point
-                <input
-                  type="range"
-                  min="0"
-                  max={frames[1] - frames[0] - 1}
-                  step="1"
-                  bind:this={spectralSlider}
-                  value={frameToSlider(cube, frames, spectralFrame)}
-                  oninput={(e) => (spectralPpm = frameToPpm(cube, sliderToFrame(cube, frames, Number(e.currentTarget.value))))}
-                />
-                <span class="value">{spectralShownPpm.toFixed(3)} ppm</span>
-                <span class="muted">({cube.name}, point {spectralFrame + 1} of {cube.shape[3]})</span>
-              </label>
-            {/if}
             {#if spectralProgress !== null}
               <span class="info">Reading {spectralCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %</span>
             {:else if !spectralVolume && !spectralError}
@@ -2460,20 +2447,11 @@
         {/if}
       </div>
 
-      {#if catalog.length > 1}
-        <div class="series-row" role="group" aria-label="Spectrum series">
-          <span class="lbl">Series</span>
-          {#each catalog as s (s.key)}
-            <label class="series-chip" class:on={checkedSeries.has(s.key)} title={s.kind === "residual" ? `${s.input} minus ${s.cube}` : s.cube}>
-              <input type="checkbox" checked={checkedSeries.has(s.key)} onchange={() => toggleSeries(s.key)} />
-              <span class="series-swatch" style={seriesSwatch(s)}></span>
-              {s.label}
-            </label>
-          {/each}
-        </div>
-      {/if}
-
+      <div class="spectrum-side">
       <div class="spectrum-controls">
+        {#if catalog.length > 1}
+          <SeriesMenu {catalog} checked={checkedSeries} ontoggle={toggleSeries} onreset={resetSeries} />
+        {/if}
         <div class="mode-group" role="group" aria-label="Spectrum display mode">
           <span class="lbl">Display</span>
           {#each (["abs", "real", "imag"] as const) as m}
@@ -2633,6 +2611,7 @@
         >LIGHT</button>
       {/if}
       </div>
+      </div>
     </div>
   {/if}
 
@@ -2724,6 +2703,7 @@
           onYSelect={(r) => (yZoom = r)}
           markerPpm={spectralOn ? spectralShownPpm : null}
           onPpmClick={spectralOn && spectralVolume ? pickSpectralPpm : undefined}
+          onPpmStep={spectralOn && spectralVolume ? stepSpectralPpm : undefined}
           yRange={yZoom ?? stableYRange}
           theme={lightTheme ? "light" : "dark"}
           title={plotTitle}
@@ -2993,21 +2973,6 @@
     color: #777;
     font-size: 0.78rem;
   }
-  .spectral-slider {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex: 1 1 20rem;
-  }
-  .spectral-slider input[type="range"] {
-    flex: 1 1 12rem;
-    min-width: 8rem;
-  }
-  .spectral-slider .value {
-    color: #ff4fd8;
-    font-variant-numeric: tabular-nums;
-    min-width: 5.5rem;
-  }
 
   /* Unified pill-button styling. */
   .toggle-btn {
@@ -3048,49 +3013,17 @@
     font-size: 0.85rem;
   }
   .mode-group .lbl { margin-right: 0.25rem; }
-  .series-row {
+  .spectrum-side {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
-    margin-bottom: 0.5rem;
-    color: #aaa;
-    font-size: 0.85rem;
-  }
-  .series-row .lbl { margin-right: 0.25rem; }
-  .series-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.15rem 0.5rem;
-    border: 1px solid #333;
-    border-radius: 4px;
-    background: #1a1a1a;
-    color: #888;
-    cursor: pointer;
-    user-select: none;
-  }
-  .series-chip.on {
-    color: #eee;
-    border-color: #555;
-  }
-  .series-chip input {
-    margin: 0;
-  }
-  .series-swatch {
-    width: 22px;
-    height: 3px;
-    flex: none;
-  }
-  .series-chip:not(.on) .series-swatch {
-    opacity: 0.45;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
   }
 
   /* Second row of spectrum controls — figure-export-specific options
      (title, ppm window, line/font sliders, trace visibility). Sits flush
      under .spectrum-controls so the brain-controls column doesn't stretch. */
   .figure-row {
-    grid-column: 2;
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem 0.9rem;
@@ -3098,13 +3031,8 @@
     background: #1a1a1a;
     border-radius: 6px;
     padding: 0.4rem 0.75rem;
-    margin-top: -0.25rem;
-    margin-bottom: 0.5rem;
     color: #aaa;
     font-size: 0.78rem;
-  }
-  @media (max-width: 1100px) {
-    .figure-row { grid-column: 1; }
   }
   .figure-row input[type="text"],
   .figure-row input[type="number"] {

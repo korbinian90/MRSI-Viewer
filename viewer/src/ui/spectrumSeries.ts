@@ -33,6 +33,9 @@ export interface SeriesItem {
   variant: Variant;
   fitter: Fitter | null;
   label: string;
+  /** The group the series menu lists it under, and its name within that group. */
+  group: string;
+  short: string;
   /** The cube read for it; for a residual, the fit. */
   cube: string;
   /** Residual: the series the fit is subtracted from. */
@@ -123,14 +126,20 @@ export function spectrumCatalog(names: Iterable<string>, fitterLabels: Record<Fi
   const items: SeriesItem[] = spectra.map((name, i) => {
     const variant = variantOf(name);
     let label = name;
-    if (name === DENOISED_SPECTRA) label = "Spectrum (denoised)";
-    else if (isPlainSpectra(name)) label = spectra.length > 1 ? `Spectrum (${VARIANT_LABELS[variant]})` : "Spectrum";
+    let short = name;
+    if (name === DENOISED_SPECTRA) [label, short] = ["Spectrum (denoised)", "denoised"];
+    else if (isPlainSpectra(name)) {
+      short = VARIANT_LABELS[variant];
+      label = spectra.length > 1 ? `Spectrum (${short})` : "Spectrum";
+    }
     return {
       key: name,
       kind: "spectrum",
       variant,
       fitter: fitterOf(name),
       label,
+      group: "Spectra",
+      short,
       cube: name,
       colour: i === 0 ? INK : (SPECTRUM_SLOTS[i - 1] ?? NEUTRAL),
       dash: DASH.spectrum,
@@ -162,11 +171,22 @@ export function spectrumCatalog(names: Iterable<string>, fitterLabels: Record<Fi
     const label = (k: SeriesKind) => (parts.length > 0 ? `${KIND_LABEL[k]} (${parts.join(", ")})` : KIND_LABEL[k]);
     const slots = GROUP_SLOTS[gi];
     const full = fullOf(variant);
-    const base = { variant, fitter, full, width: 1 };
+    const group = parts.length > 0 ? parts.join(", ") : "Fit";
+    const base = { variant, fitter, full, group, width: 1 };
     for (const kind of ["window", "fit", "baseline"] as const) {
       const cube = find(kind);
       if (!cube) continue;
-      items.push({ ...base, key: cube, kind, label: label(kind), cube, colour: slots?.[kind] ?? NEUTRAL, dash: DASH[kind], width: WIDTH[kind] });
+      items.push({
+        ...base,
+        key: cube,
+        kind,
+        label: label(kind),
+        short: KIND_LABEL[kind],
+        cube,
+        colour: slots?.[kind] ?? NEUTRAL,
+        dash: DASH[kind],
+        width: WIDTH[kind],
+      });
     }
     const fit = find("fit");
     const input = find("window") ?? full;
@@ -176,6 +196,7 @@ export function spectrumCatalog(names: Iterable<string>, fitterLabels: Record<Fi
         key: `residual:${fit}`,
         kind: "residual",
         label: label("residual"),
+        short: KIND_LABEL.residual,
         cube: fit,
         input,
         colour: RESIDUAL[gi] ?? NEUTRAL,
