@@ -413,15 +413,15 @@
   });
 
   /** The MATCH PEAKS gain of a drawn series: its own as a spectrum or fitted
-   *  window, else that of its suppression's full spectrum, else of its fitted
-   *  window. A fit is never matched to the data it fits. */
+   *  window, else that of its fitted window, else of its suppression's full
+   *  spectrum. A fit is never matched to the data it fits. */
   function matchGainOf(t: (typeof voxelTraces)[number]): number {
     const g = matchGains;
     if (g.size === 0) return 1;
     if (g.has(t.item.key)) return g.get(t.item.key)!;
-    if (t.item.full && g.has(t.item.full)) return g.get(t.item.full)!;
     const win = catalog.find((s) => s.kind === "window" && s.variant === t.item.variant && s.fitter === t.item.fitter);
-    return (win && g.get(win.key)) || 1;
+    if (win && g.has(win.key)) return g.get(win.key)!;
+    return (t.item.full && g.get(t.item.full)) || 1;
   }
 
   function toggleSeries(key: string): void {
@@ -817,6 +817,7 @@
 
     // Reset study-specific display states
     selectedMapName = null;
+    activeMapSource = null;
     activeMap = null;
     lastPick = null;
     mapValue = null;
@@ -869,7 +870,6 @@
         const offered = spectrumCatalog(loaded.keys(), FITTER_LABELS);
         const main = offered.find((s) => s.kind === "spectrum");
         checkedSeries = gridWarning && main ? new Set([main.key]) : selectionFor(offered, rememberedSeries);
-        activeMapSource = null;
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
@@ -1060,13 +1060,14 @@
           "Display only; series the pipeline already corrected are left as they are.",
   );
 
-  /** Whether the study holds a fitter's output, whose window FIT-WINDOW shows. */
-  const hasFits = $derived(catalog.some((s) => s.kind !== "spectrum"));
+  /** Whether the study holds a fitted window, whose ppm range FIT-WINDOW shows. */
+  const hasFittedWindow = $derived(catalog.some((s) => s.kind === "window"));
 
-  // FIT-WINDOW starts on for a study with fits, unless checkSpectralGrids found
-  // its windowed series mis-scaled; a manual toggle sticks until the next study.
+  // FIT-WINDOW starts on for a study with a fitted window, unless
+  // checkSpectralGrids found it mis-scaled; a manual toggle sticks until the
+  // next study.
   $effect(() => {
-    fitWindowOn = hasFits && !gridWarning;
+    fitWindowOn = hasFittedWindow && !gridWarning;
   });
 
   // A spectra DICOM header read costs a few MB, and the panel asks again
@@ -1938,15 +1939,17 @@
     mapSourceInfo.sources.find((s) => s.key === activeMapSource)?.key ?? mapSourceInfo.sources[0]?.key ?? null,
   );
 
-  /** Maps of the shown source and the measured maps, with short labels. */
+  /** Maps of the shown source and the measured maps, with short labels; the
+   *  protocol prefix is the one the study's fitted maps share, so a map keeps
+   *  its label across sources, else the one the source's maps share. */
   const pickerEntries = $derived.by(() => {
     if (!studyGroup) return [] as { name: string; label: string }[];
     const names = [...studyGroup.maps.keys()];
     const of = mapSourceInfo.sourceOf;
-    return [
-      ...mapLabels(names.filter((n) => of.get(n) === shownMapSource)),
-      ...mapLabels(names.filter((n) => of.get(n) === EVERY_SOURCE)),
-    ].sort((a, b) => a.label.localeCompare(b.label));
+    return mapLabels(names.filter((n) => of.get(n) === shownMapSource || of.get(n) === EVERY_SOURCE), [
+      names.filter((n) => of.get(n) !== EVERY_SOURCE),
+      names.filter((n) => of.get(n) === shownMapSource),
+    ]);
   });
 
   const pickerNames = $derived(pickerEntries.map((e) => e.name));

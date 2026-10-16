@@ -4,7 +4,9 @@
 // A Part1 / Part2 run keeps each fitter's maps in a folder of its own, so the
 // folder is the source. Scanner and offline outputs keep every map in one
 // folder and say in the name which suppression and fitter made it, so those
-// tokens are the source. A measured map (the B0 map) belongs to every source.
+// tokens are the source. A measured map (the B0 map) belongs to every source;
+// in a by-folder run, a map from elsewhere whose name names no suppression and
+// no fitter is one of the other maps.
 
 import { CLIPPED_MAP_FOLDER } from "../ingest/part1Layout";
 import {
@@ -70,6 +72,7 @@ export function mapSources(
 ): { sources: MapSource[]; sourceOf: Map<string, string> } {
   const sourceOf = new Map<string, string>();
   const found = new Map<string, { source: MapSource; rank: number[] }>();
+  const byFolder = maps.some((m) => m.folder);
   for (const m of maps) {
     if (isMeasuredMap(m.name)) {
       sourceOf.set(m.name, EVERY_SOURCE);
@@ -80,6 +83,10 @@ export function mapSources(
     if (m.folder) {
       source = { key: `folder:${m.folder}`, label: folderLabel(m.folder) };
       rank = [0, folderRank(m.folder)];
+    } else if (byFolder && variantIn(stripDicomTwin(m.name)) === "raw" && makerOf(m.name) === null) {
+      // Not a map of no suppression: a run that keeps its maps by folder was suppressed.
+      source = { key: "other", label: "Other maps" };
+      rank = [2];
     } else {
       const v: Variant = variantIn(stripDicomTwin(m.name));
       const maker = makerOf(m.name);
@@ -150,19 +157,25 @@ export function stripSequenceRun(name: string, run: string[]): string {
   return name;
 }
 
+const cleanName = (n: string) =>
+  stripVariant(stripDicomTwin(n))
+    .replace(/_(phive|spreg)$/, "")
+    .replace(LCMODEL_TOKEN, "")
+    .replace(/^_+|_+$/g, "");
+
 /**
- * Short labels for the maps of one source, sorted: the protocol prefix they
- * share, the suppression and the fitter dropped (the source names them), the
- * uncertainty markers upper-cased, the DICOM mark kept.
+ * Short labels for maps, sorted: the protocol prefix dropped (the first one
+ * shared within a list of `prefixFrom`), the suppression and the fitter
+ * dropped (the source names them), the uncertainty markers upper-cased, the
+ * DICOM mark kept.
  */
-export function mapLabels(names: string[]): { name: string; label: string }[] {
-  const cleaned = names.map((n) =>
-    stripVariant(stripDicomTwin(n))
-      .replace(/_(phive|spreg)$/, "")
-      .replace(LCMODEL_TOKEN, "")
-      .replace(/^_+|_+$/g, ""),
-  );
-  const run = longestCommonTokenRun(cleaned);
+export function mapLabels(names: string[], prefixFrom: string[][] = [names]): { name: string; label: string }[] {
+  const cleaned = names.map(cleanName);
+  let run: string[] = [];
+  for (const list of prefixFrom) {
+    run = longestCommonTokenRun([...new Set(list.map(cleanName))]);
+    if (run.length > 0) break;
+  }
   return names
     .map((n, i) => {
       let label = stripSequenceRun(cleaned[i], run)

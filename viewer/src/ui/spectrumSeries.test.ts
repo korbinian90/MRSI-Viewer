@@ -51,7 +51,7 @@ describe("spectrumCatalog", () => {
     expect(by("residual:Fits_walrus_phive").dash).toEqual([2, 3]);
   });
 
-  it("keeps a series' colour whatever else the study holds", () => {
+  it("keeps a fitter's colours when the study holds fewer of the other series", () => {
     const fewer = spectrumCatalog(["Spectra_walrus", "Fits_walrus_phive", "Baselines_walrus_phive", "Fits_walrus_spreg"], FITTERS);
     expect(fewer.find((s) => s.key === "Fits_walrus_phive")!.colour).toEqual(by("Fits_walrus_phive").colour);
   });

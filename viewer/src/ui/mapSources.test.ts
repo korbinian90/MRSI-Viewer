@@ -20,6 +20,28 @@ describe("mapSources", () => {
     expect(sourceOf.get("B0map_Hz")).toBe(EVERY_SOURCE);
   });
 
+  it("puts a map from outside a run's map folders under other maps, unless its name says whose it is", () => {
+    const { sources, sourceOf } = mapSources(
+      [
+        { name: "NAA_walrus_phive", folder: "Orig_PHIVE" },
+        { name: "NAA_walrus_spreg", folder: "Orig_SpatialRegu" },
+        { name: "NAA_walrus_phive (DICOM)" },
+        { name: "NAA_walrus_spreg (DICOM)" },
+        { name: "NAA_Cr_ratio" },
+      ],
+      FITTERS,
+    );
+    expect(sources.map((s) => s.label)).toEqual([
+      "PHIVE",
+      "SpatialRegu",
+      "WALRUS, PHIVE",
+      "WALRUS, SpatialRegu",
+      "Other maps",
+    ]);
+    expect(sourceOf.get("NAA_Cr_ratio")).toBe("other");
+    expect(sourceOf.get("NAA_walrus_phive (DICOM)")).not.toBe(sourceOf.get("NAA_walrus_spreg (DICOM)"));
+  });
+
   it("takes the suppression and fitter in the names as the sources of one-folder outputs", () => {
     const { sources, sourceOf } = mapSources(
       [
@@ -45,6 +67,21 @@ describe("mapLabels", () => {
       "csi_fid_proto_Glu_tCr_walrus_phive",
     ]).map((e) => e.label);
     expect(labels).toEqual(["Glu_tCr", "NAA", "NAA_CRLB", "NAA_SD (DICOM)"]);
+  });
+
+  it("drops the prefix the whole study shares, also from a source with one map", () => {
+    const study = ["proto_NAA_walrus_phive", "proto_Cr_walrus_phive", "proto_NAA_L2", "B0map_Hz", "B0map_Hz (DICOM)"];
+    const fitted = study.filter((n) => !n.startsWith("B0map"));
+    expect(mapLabels(["proto_NAA_L2", "B0map_Hz", "B0map_Hz (DICOM)"], [fitted]).map((e) => e.label)).toEqual([
+      "B0map_Hz",
+      "B0map_Hz (DICOM)",
+      "NAA",
+    ]);
+  });
+
+  it("falls back to the source's own prefix when the study's maps share none", () => {
+    const source = ["proto_NAA_walrus_phive", "proto_Cr_walrus_phive"];
+    expect(mapLabels(source, [[...source, "NAA_tCr"], source]).map((e) => e.label)).toEqual(["Cr", "NAA"]);
   });
 
   it("names Part2's LCModel maps by metabolite alone", () => {
