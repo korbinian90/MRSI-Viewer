@@ -116,6 +116,8 @@ export interface SpectralVolumeOptions {
   onProgress?: (fraction: number) => void;
   /** Checked between slabs; true abandons the read. */
   cancelled?: () => boolean;
+  /** Voxels to show, x fastest (see maskFromMap); the others read NaN. */
+  mask?: Uint8Array;
 }
 
 /** Thrown when `cancelled` stopped a read. */
@@ -167,8 +169,12 @@ export async function buildSpectralVolume(
       throw new Error(`${cube.name}: slice ${z} holds ${dv.byteLength} of ${slabBytes} bytes`);
     }
     for (let v = 0; v < X * Y; v++) {
-      decodeVoxelSpectrum(cube, dv, v * T * 8, re, im);
       const at = z * X * Y + v;
+      if (opts.mask && !opts.mask[at]) {
+        for (let k = first; k < end; k++) data[(k - first) * nVox + at] = NaN;
+        continue;
+      }
+      decodeVoxelSpectrum(cube, dv, v * T * 8, re, im);
       for (let k = first; k < end; k++) {
         data[(k - first) * nVox + at] = abs ? Math.sqrt(re[k] * re[k] + im[k] * im[k]) : re[k] * c - im[k] * s;
       }

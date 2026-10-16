@@ -239,6 +239,20 @@ describe("buildSpectralVolume", () => {
     ).rejects.toBeInstanceOf(SpectralVolumeCancelled);
   });
 
+  it("reads NaN outside the mask and the cube's values inside it", async () => {
+    const cube = storedCube(shape, value);
+    const mask = new Uint8Array(12);
+    mask[(1 * 2 + 1) * 3 + 2] = 1; // voxel (2, 1, 1)
+    const vol = await buildSpectralVolume(cube, { affine: AFFINE, frames: [0, 8], component: "real", phase: 0, mask });
+    const { data } = await volumeData(vol.file);
+    const s = await voxelSpectrum(cube, 2, 1, 1);
+    for (let k = 0; k < 8; k++) {
+      expect(data[k * 12 + 11]).toBeCloseTo(s.real[k], 2);
+      expect(Number.isNaN(data[k * 12])).toBe(true);
+    }
+    expect(data.filter((v) => !Number.isNaN(v)).length).toBe(8);
+  });
+
   it("refuses frames outside the axis", async () => {
     const cube = storedCube(shape, value);
     await expect(

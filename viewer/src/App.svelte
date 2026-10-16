@@ -29,7 +29,8 @@
   } from "./ingest/b0Display";
   import { loadDmi, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
   import { ResliceCancelled, resliceToMrsiFrame, type Grid } from "./ingest/mrsiFrame";
-  import { loadSpecMap } from "./ingest/part1Layout";
+  import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
+  import { maskFromMap, maskMapName } from "./ingest/spectralMask";
   import {
     DEFAULT_MAP_COLORMAP,
     favouriteColormaps,
@@ -294,8 +295,13 @@
   // spectra at the same voxel.
   let lastPick = $state<PickedVoxel | null>(null);
 
-  /** The map side's source that shows a spectrum series at one ppm. */
+  /** The map side's sources that show a spectrum series at one ppm, as it is
+   *  and within the fit mask. */
   const SPECTRA_SOURCE = "spectra";
+  const SPECTRA_MASKED_SOURCE = "spectra-masked";
+  const isSpectraSource = (key: string | null) => key === SPECTRA_SOURCE || key === SPECTRA_MASKED_SOURCE;
+  /** The fit mask of the masked spectral image, for one mask map and cube. */
+  let spectralMask = $state<{ of: string; mask: Uint8Array; inside: number } | null>(null);
   /** The series the map side shows at one ppm when its source is the spectra. */
   let spectralCubeName = $state<string | null>(null);
   /** The ppm the view shows, on a point of the cube's axis; kept across series. */
@@ -848,6 +854,7 @@
     fieldMapError = null;
     b0Status = null;
     spectralCubeName = null;
+    spectralMask = null;
     spectralPpm = null;
     yZoom = null;
     gridGeom = null;
@@ -1262,7 +1269,7 @@
 
   /** The series the spectral-point image shows, while the map side's source is the spectra. */
   const spectralCube = $derived.by((): SpectraCube | null => {
-    if (shownMapSource !== SPECTRA_SOURCE || !spectralCubeName) return null;
+    if (!isSpectraSource(shownMapSource) || !spectralCubeName) return null;
     return spectralChoices.some((s) => s.cube === spectralCubeName) ? (spectraCubes.get(spectralCubeName) ?? null) : null;
   });
 
@@ -1271,6 +1278,63 @@
 
   /** Voxel -> world geometry the spectral overlay is placed with: the one picks map through. */
   const spectralAffine = $derived(spectralCube ? cubeToWorldAffine(spectralCube, gridGeom) : null);
+
+  /** The fitted map the masked spectral image takes its mask from: an amplitude
+   *  map of the first source that has one, outside the clipped LCModel maps,
+   *  whose zeros mark outliers rather than the voxels left unfitted. */
+  const spectralMaskMap = $derived.by((): { name: string; label: string } | null => {
+    if (!studyGroup) return null;
+    const names = [...studyGroup.maps.keys()];
+    const of = mapSourceInfo.sourceOf;
+    const fitted = names.filter((n) => of.get(n) !== EVERY_SOURCE);
+    const labels = new Map(mapLabels(fitted, [fitted]).map((e) => [e.name, e.label]));
+    const sources = mapSourceInfo.sources
+      .filter((src) => src.key !== `folder:${CLIPPED_MAP_FOLDER}` && !src.key.endsWith("lcmodel_clip") && src.key !== "other")
+      .map((src) => ({ key: src.key, names: names.filter((n) => of.get(n) === src.key) }));
+    const name = maskMapName(sources, (n) => labels.get(n) ?? n);
+    if (!name) return null;
+    const source = mapSourceInfo.sources.find((src) => src.key === of.get(name));
+    return { name, label: `${labels.get(name) ?? name}${source ? ` (${source.label})` : ""}` };
+  });
+
+  const spectralMaskKey = $derived(
+    spectralCube && spectralMaskMap ? `${spectralMaskMap.name}|${spectralCube.name}` : null,
+  );
+
+  // Read the mask when the masked image is asked for, once per mask map and cube.
+  $effect(() => {
+    const key = spectralMaskKey;
+    const cube = spectralCube;
+    const affine = spectralAffine;
+    const m = spectralMaskMap;
+    const g = studyGroup;
+    if (shownMapSource !== SPECTRA_MASKED_SOURCE || !key || !cube || !affine || !m || !g) return;
+    if (untrack(() => spectralMask?.of) === key) return;
+    const files = g.maps.get(m.name);
+    if (!files) return;
+    let cancelled = false;
+    const cached = mapCache.get(m.name);
+    (cached ? Promise.resolve(cached) : loadMap(files.map((cf) => cf.file), m.name))
+      .then(async (map) => {
+        const scalar = fieldMapFromNifti(await readNiftiBuffer(map.niftiFile), m.name);
+        return maskFromMap(scalar, affine, [cube.shape[0], cube.shape[1], cube.shape[2]]);
+      })
+      .then((r) => {
+        if (cancelled) return;
+        if (r.inside === 0) {
+          spectralError = `${m.label} covers none of the voxels of ${cube.name}, so it gives no mask.`;
+          return;
+        }
+        spectralMask = { of: key, ...r };
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        spectralError = `The mask could not be read from ${m.label}: ${e instanceof Error ? e.message : String(e)}`;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
 
   /** The spectral index the view shows, within the frames read. */
   const spectralFrame = $derived.by(() => {
@@ -1283,7 +1347,7 @@
   );
 
   /** The image on top of the base image: the spectral frames while the source is the spectra. */
-  const shownOverlay = $derived.by(() => (shownMapSource === SPECTRA_SOURCE ? spectralOverlay : activeMap));
+  const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : activeMap));
 
   function setDisplayMode(m: SpectralComponent): void {
     displayMode = m;
@@ -1300,7 +1364,7 @@
   function chooseMapSource(key: string): void {
     activeMapSource = key;
     // The plotted spectrum first, else the first series offered.
-    if (key === SPECTRA_SOURCE && !spectralChoices.some((s) => s.cube === spectralCubeName)) {
+    if (isSpectraSource(key) && !spectralChoices.some((s) => s.cube === spectralCubeName)) {
       const ref = referenceCube?.name;
       spectralCubeName = spectralChoices.find((s) => s.cube === ref)?.cube ?? spectralChoices[0]?.cube ?? null;
     }
@@ -1341,15 +1405,22 @@
     const affine = spectralAffine;
     const component = displayMode;
     const phase = component === "abs" ? 0 : phaseRad;
+    // Null while the mask of the masked image is still read.
+    const mask =
+      shownMapSource !== SPECTRA_MASKED_SOURCE
+        ? undefined
+        : spectralMask && spectralMask.of === spectralMaskKey
+          ? spectralMask.mask
+          : null;
     const read = ++spectralRead;
-    if (!spectralOn || !cube || !affine) {
+    if (!spectralOn || !cube || !affine || mask === null) {
       spectralVolume = null;
       spectralOverlay = null;
       spectralProgress = null;
       spectralDataRange = null;
       return;
     }
-    const timer = setTimeout(() => void readSpectralVolume(read, cube, affine, component, phase), 150);
+    const timer = setTimeout(() => void readSpectralVolume(read, cube, affine, component, phase, mask), 150);
     return () => clearTimeout(timer);
   });
 
@@ -1359,6 +1430,7 @@
     affine: Float64Array,
     component: SpectralComponent,
     phase: number,
+    mask: Uint8Array | undefined,
   ): Promise<void> {
     const T = cube.shape[3];
     let at = spectralPpm;
@@ -1383,11 +1455,12 @@
           if (read === spectralRead) spectralProgress = f;
         },
         cancelled: () => read !== spectralRead,
+        mask,
       });
       if (read !== spectralRead) return;
       spectralVolume = vol;
       const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
-      spectralOverlay = { name: `spectral:${read}`, label: `${cube.name} (${what})`, niftiFile: vol.file };
+      spectralOverlay = { name: `spectral:${read}`, label: `${cube.name} (${what}${mask ? ", masked" : ""})`, niftiFile: vol.file };
     } catch (e: unknown) {
       if (e instanceof SpectralVolumeCancelled || read !== spectralRead) return;
       spectralError = `Reading ${cube.name} for the spectral-point view failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -1854,6 +1927,11 @@
 
   /** A map value for the crosshair readout. NaN is a voxel the pipeline marked
    *  undefined, e.g. an uncertainty it could not estimate. */
+  /** A voxel the masked spectral image leaves out reads NaN. */
+  function fmtSpectralValue(v: number | null): string {
+    return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v) ? "outside the mask" : fmtMapValue(v);
+  }
+
   function fmtMapValue(v: number | null): string {
     if (v === null) return "-";
     if (Number.isNaN(v)) return "undefined";
@@ -1979,7 +2057,12 @@
       : [...mapSourceInfo.sourceOf.values()].includes(EVERY_SOURCE)
         ? [{ key: "measured", label: "Measured maps" }]
         : []),
-    ...(spectralChoices.length > 0 ? [{ key: SPECTRA_SOURCE, label: "From spectra" }] : []),
+    ...(spectralChoices.length > 0
+      ? [
+          ...(spectralMaskMap ? [{ key: SPECTRA_MASKED_SOURCE, label: "From spectra (masked)" }] : []),
+          { key: SPECTRA_SOURCE, label: "From spectra" },
+        ]
+      : []),
   ]);
 
   /** The source the map picker offers: the chosen one, else the first. */
@@ -2017,9 +2100,9 @@
   $effect(() => {
     // When the available entries change (source switch, or first load),
     // re-bind to the same label if possible; otherwise clear. The spectra
-    // source leaves the map chosen for the return.
+    // sources leave the map chosen for the return.
     const entries = pickerEntries;
-    if (!lastChosenLabel || shownMapSource === SPECTRA_SOURCE) return;
+    if (!lastChosenLabel || isSpectraSource(shownMapSource)) return;
     if (
       selectedMapName &&
       pickerLabels.get(selectedMapName) === lastChosenLabel
@@ -2254,7 +2337,7 @@
         {#if sourceChoices.length > 1}
           <label
             class="cmap-picker"
-            title="What the image overlay shows: a fitter's maps, or a spectrum series at one ppm (From spectra: click the spectrum, or use the Point slider and its arrow keys, to choose the point). The plotted spectra are chosen beside the plot."
+            title="What the image overlay shows: a fitter's maps, or a spectrum series at one ppm (From spectra: click the spectrum, or use the Point slider and its arrow keys, to choose the point; masked: only the voxels a fitted map covers). The plotted spectra are chosen beside the plot."
           >
             Source
             <select value={shownMapSource} onchange={(e) => chooseMapSource(e.currentTarget.value)}>
@@ -2264,7 +2347,7 @@
             </select>
           </label>
         {/if}
-        {#if shownMapSource === SPECTRA_SOURCE}
+        {#if isSpectraSource(shownMapSource)}
           <MapPicker
             label="Series"
             names={spectralChoices.map((s) => s.cube)}
@@ -2302,10 +2385,10 @@
           {#if spectralOverlay && spectralShownPpm !== null && lastPick}
             <span class="map-value" title="Value of the spectral-point image at the crosshair">
               {spectralShownPpm.toFixed(3)} ppm at crosshair:
-              <code>{fmtMapValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
+              <code>{fmtSpectralValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
             </span>
           {/if}
-        {:else if shownMapSource !== SPECTRA_SOURCE && selectedMapName !== null && lastPick}
+        {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && lastPick}
           <span class="map-value" title="Value of the selected map at the crosshair">
             {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
             <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
@@ -2324,7 +2407,7 @@
               [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
             }}
           />
-        {:else if shownMapSource !== SPECTRA_SOURCE && selectedMapName !== null && activeMap && mapDataRange}
+        {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
             min={mapDataRange[0]}
@@ -2365,6 +2448,9 @@
             {/if}
             {#if spectralError}<span class="err">⚠ {spectralError}</span>{/if}
             {#if spectralCropNote}<span class="muted">{spectralCropNote}</span>{/if}
+            {#if shownMapSource === SPECTRA_MASKED_SOURCE && spectralMaskMap && spectralMask?.of === spectralMaskKey}
+              <span class="muted">Masked by {spectralMaskMap.label}: the {spectralMask.inside} voxels where it is non-zero.</span>
+            {/if}
             {#if b0DisplayOn}
               <span class="muted">The image shows the spectra as stored, without the B0 correction (display).</span>
             {/if}
