@@ -5,6 +5,8 @@
 //   <run>/maps/Orig_<Fitter>/<met>_amp_map.nii.gz   the deep fitters (SpatialRegu, PHIVE)
 //   <run>/maps/Orig/<met>_amp_map.{nii,nii.gz,mnc}  Part2's LCModel maps, the DeepLearning route
 //        with <met>_tCr_amp_map, <met>_sd_map, <met>_crlb_map beside each amplitude
+//   <run>/maps/QualityAndOutlier_Clip/<met>_amp_map.nii  Part2's LCModel maps, quality and outlier
+//        clipped, with <met>_sd_clip_map
 //   <run>/maps/SpecMap_<X>_{real,imag}.nii.gz       spectra, ppm = toffset + index * pixdim[4]
 //   <run>/maps/{csi_template,mask}*.nii.gz          grid templates, not maps
 //   <run>/maps/Orig/registered_<met>_*_map.*        Part2's copies on the anatomical grid, not read
@@ -35,7 +37,9 @@ export interface Part1Settings {
 
 const FITTER_OF_FOLDER: Record<string, Fitter> = { SpatialRegu: "spreg", PHIVE: "phive" };
 
-const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd|crlb)_map\.(nii|nii\.gz|mnc)$/;
+const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd_clip|sd|crlb)_map\.(nii|nii\.gz|mnc)$/;
+/** Part2's quality- and outlier-clipped LCModel maps. */
+export const CLIPPED_MAP_FOLDER = "QualityAndOutlier_Clip";
 const SPECMAP_FILE = /^SpecMap_(.+)_(real|imag)\.nii(\.gz)?$/;
 const TEMPLATE_FILE = /^(csi_template|mask)[^/]*\.(nii|nii\.gz|mnc|raw)$/;
 
@@ -47,11 +51,11 @@ export function part1Role(relPath: string): Part1Role | null {
   const run = parts.slice(0, at).join("/");
   const rest = parts.slice(at + 1);
   const name = rest[rest.length - 1];
-  if (rest.length === 2 && /^Orig(_[A-Za-z0-9]+)?$/.test(rest[0])) {
+  if (rest.length === 2 && (/^Orig(_[A-Za-z0-9]+)?$/.test(rest[0]) || rest[0] === CLIPPED_MAP_FOLDER)) {
     const m = name.match(MAP_FILE);
     if (!m) return null;
     if (m[1].startsWith("registered_")) return { kind: "unused", run };
-    const quantity: Part1Quantity = m[2] === "tCr_amp" ? "tCr" : (m[2] as Part1Quantity);
+    const quantity: Part1Quantity = m[2] === "tCr_amp" ? "tCr" : m[2] === "sd_clip" ? "sd" : (m[2] as Part1Quantity);
     return { kind: "map", run, folder: rest[0], met: m[1], quantity };
   }
   if (rest.length === 1) {
@@ -80,7 +84,7 @@ function fitterOfLabel(label: string): Fitter | null {
  * for maps, `Spectra`, `Spectra_window`, `Fits`, `Baselines` for spectra, null for a file the viewer
  * does not show. `fitters` is the set of deep fitters the run holds; their token only appears when
  * there is more than one, as online. LCModel's maps (`maps/Orig/`) carry `_lcmodel` when the run
- * holds a deep fitter's maps as well.
+ * holds a deep fitter's maps as well; its clipped maps always carry `_lcmodel_clip`.
  */
 export function part1SeriesName(
   role: Part1Role,
@@ -92,7 +96,14 @@ export function part1SeriesName(
   const token = (fitter: Fitter | null) => (fitter && fitters.size > 1 ? `_${fitter}` : "");
   if (role.kind === "map") {
     const quantity = role.quantity === "amp" ? "" : `_${role.quantity}`;
-    const fitter = role.folder === "Orig" ? (layout.deepMaps ? "_lcmodel" : "") : token(fitterOfLabel(role.folder));
+    const fitter =
+      role.folder === CLIPPED_MAP_FOLDER
+        ? "_lcmodel_clip"
+        : role.folder === "Orig"
+          ? layout.deepMaps
+            ? "_lcmodel"
+            : ""
+          : token(fitterOfLabel(role.folder));
     return `${role.met}${quantity}${v}${fitter}`;
   }
   if (role.kind === "specmap") {
