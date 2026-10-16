@@ -113,6 +113,8 @@
       crosshairColor: [1, 0, 0, 1],
       is3DCrosshairVisible: true,
       volumeIsNearestInterpolation: !smooth,
+      // The page binds V and 1 to 5 to its View choice.
+      isViewModeHotKeyEnabled: false,
     });
     // The spectrum always follows the CROSSHAIR. NiiVue emits `locationChange`
     // whenever the crosshair moves — left-click, left-drag, wheel scroll, and

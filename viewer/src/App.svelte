@@ -206,13 +206,27 @@
   let smooth = $state(false);
   /** What the canvas shows: the three planes and the 3D render, or one of them. */
   let viewMode = $state<ViewMode>("multi");
+  /** The View choices with their keys, as niivue-vscode offers them. */
   const VIEW_MODES: [ViewMode, string, string][] = [
-    ["multi", "MULTI", "Axial, coronal and sagittal slices and the 3D render"],
-    ["axial", "AX", "Axial slice only"],
-    ["coronal", "COR", "Coronal slice only"],
-    ["sagittal", "SAG", "Sagittal slice only"],
-    ["render", "3D", "3D render only"],
+    ["axial", "Axial", "1"],
+    ["sagittal", "Sagittal", "2"],
+    ["coronal", "Coronal", "3"],
+    ["render", "Render", "4"],
+    ["multi", "Multiplanar + Render", "5"],
   ];
+  /** The order V steps through, NiiVue's own. */
+  const VIEW_CYCLE: ViewMode[] = ["axial", "coronal", "sagittal", "multi", "render"];
+
+  function onViewKey(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+    const chosen = VIEW_MODES.find(([, , key]) => key === e.key);
+    if (chosen) viewMode = chosen[0];
+    else if (e.key.toUpperCase() === "V" && !e.repeat && !e.shiftKey) {
+      viewMode = VIEW_CYCLE[(VIEW_CYCLE.indexOf(viewMode) + 1) % VIEW_CYCLE.length];
+    }
+  }
   /** Cut the image along the MRSI grid: the base image is resliced onto its axes. */
   let mrsiFrameOn = $state(true);
   /** The base image on the MRSI axes, and the base and grid it was made for; null
@@ -278,8 +292,10 @@
   // spectra at the same voxel.
   let lastPick = $state<PickedVoxel | null>(null);
 
-  /** Spectral-point view: the canvas shows the spectra at one ppm in place of the map. */
-  let spectralOn = $state(false);
+  /** The map side's source that shows a spectrum series at one ppm. */
+  const SPECTRA_SOURCE = "spectra";
+  /** The series the map side shows at one ppm when its source is the spectra. */
+  let spectralCubeName = $state<string | null>(null);
   /** The ppm the view shows, on a point of the cube's axis; kept across series. */
   let spectralPpm = $state<number | null>(null);
   /** The cube read as frames, and the overlay NiiVue loads from it. */
@@ -829,7 +845,7 @@
     fieldMap = null;
     fieldMapError = null;
     b0Status = null;
-    spectralOn = false;
+    spectralCubeName = null;
     spectralPpm = null;
     yZoom = null;
     gridGeom = null;
@@ -1233,21 +1249,26 @@
    *  copy of the file's data, so the page holds about twice this. */
   const SPECTRAL_VOLUME_BUDGET = 512 * 1024 ** 2;
 
-  /** Voxel -> world geometry the spectral overlay is placed with: the one picks map through. */
-  const spectralAffine = $derived(
-    referenceCube ? cubeToWorldAffine(referenceCube, gridGeom) : null,
+  /** The series the map side can show at one ppm: those with geometry to
+   *  place them on the image and more than one spectral point. */
+  const spectralChoices = $derived(
+    catalog.filter((s) => {
+      const c = spectraCubes.get(s.cube);
+      return s.kind !== "residual" && !!c && c.shape[3] > 1 && cubeToWorldAffine(c, gridGeom) !== null;
+    }),
   );
 
-  /** Why the spectral-point view cannot be shown, or null. */
-  const spectralUnavailable = $derived(
-    !referenceCube
-      ? "No spectra loaded."
-      : !spectralAffine
-        ? `${referenceCube.name} carries no geometry to place it on the image.`
-        : referenceCube.shape[3] < 2
-          ? `${referenceCube.name} has a single spectral point.`
-          : null,
-  );
+  /** The series the spectral-point image shows, while the map side's source is the spectra. */
+  const spectralCube = $derived.by((): SpectraCube | null => {
+    if (shownMapSource !== SPECTRA_SOURCE || !spectralCubeName) return null;
+    return spectralChoices.some((s) => s.cube === spectralCubeName) ? (spectraCubes.get(spectralCubeName) ?? null) : null;
+  });
+
+  /** Spectral-point view: the canvas shows a series at one ppm in place of the map. */
+  const spectralOn = $derived(spectralCube !== null);
+
+  /** Voxel -> world geometry the spectral overlay is placed with: the one picks map through. */
+  const spectralAffine = $derived(spectralCube ? cubeToWorldAffine(spectralCube, gridGeom) : null);
 
   /** The spectral index the view shows, within the frames read. */
   const spectralFrame = $derived.by(() => {
@@ -1259,8 +1280,8 @@
     spectralVolume && spectralFrame !== null ? frameToPpm(spectralVolume.cube, spectralFrame) : null,
   );
 
-  /** The image on top of the base image: the spectral frames while that view is on. */
-  const shownOverlay = $derived(spectralOn ? spectralOverlay : activeMap);
+  /** The image on top of the base image: the spectral frames while the source is the spectra. */
+  const shownOverlay = $derived.by(() => (shownMapSource === SPECTRA_SOURCE ? spectralOverlay : activeMap));
 
   function setDisplayMode(m: SpectralComponent): void {
     displayMode = m;
@@ -1274,21 +1295,24 @@
     }
   }
 
-  function toggleSpectralView(): void {
-    if (spectralOn) {
-      spectralOn = false;
-      return;
-    }
+  function chooseMapSource(key: string): void {
+    const entering = key === SPECTRA_SOURCE && shownMapSource !== SPECTRA_SOURCE;
+    activeMapSource = key;
+    if (!entering) return;
     keepWindowOfMap = activeMap && mapDataRange ? activeMap.name : null;
     spectralError = null;
+    // The plotted spectrum first, else the first series offered.
+    const ref = referenceCube?.name;
+    if (!spectralChoices.some((s) => s.cube === spectralCubeName)) {
+      spectralCubeName = spectralChoices.find((s) => s.cube === ref)?.cube ?? spectralChoices[0]?.cube ?? null;
+    }
     // The image starts as magnitude; the plot shows the same, and REAL / IMAG switch both.
     setDisplayMode("abs");
-    spectralOn = true;
   }
 
   /** Show the frame nearest to `ppm` and keep the keyboard on the slider. */
   function pickSpectralPpm(at: number): void {
-    const cube = spectralVolume?.cube ?? referenceCube;
+    const cube = spectralVolume?.cube ?? spectralCube;
     if (!cube) return;
     spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
     spectralSlider?.focus({ preventScroll: true });
@@ -1301,7 +1325,7 @@
   // once it rests. Switching off drops the volume; NiiVue frees its copy when the
   // map replaces it.
   $effect(() => {
-    const cube = referenceCube;
+    const cube = spectralCube;
     const affine = spectralAffine;
     const component = displayMode;
     const phase = component === "abs" ? 0 : phaseRad;
@@ -1379,8 +1403,9 @@
   /** The MRSI grid the image is cut along: the spectra's, or for a study of
    *  maps alone the grid of the map on screen. */
   const mrsiGrid = $derived.by((): Grid | null => {
-    const c = referenceCube;
-    if (c && spectralAffine) return { affine: spectralAffine, dims: [c.shape[0], c.shape[1], c.shape[2]] };
+    const c = referenceCube ?? spectraCubes.get(catalog[0]?.cube ?? "");
+    const affine = c ? cubeToWorldAffine(c, gridGeom) : null;
+    if (c && affine) return { affine, dims: [c.shape[0], c.shape[1], c.shape[2]] };
     return spectraCubes.size === 0 ? mapGrid : null;
   });
 
@@ -1934,9 +1959,15 @@
     return mapSources(entries, FITTER_LABELS);
   });
 
+  /** The Source choices: the maps' sources, then the spectra. */
+  const sourceChoices = $derived([
+    ...mapSourceInfo.sources,
+    ...(spectralChoices.length > 0 ? [{ key: SPECTRA_SOURCE, label: "From spectra" }] : []),
+  ]);
+
   /** The source the map picker offers: the chosen one, else the first. */
   const shownMapSource = $derived(
-    mapSourceInfo.sources.find((s) => s.key === activeMapSource)?.key ?? mapSourceInfo.sources[0]?.key ?? null,
+    sourceChoices.find((s) => s.key === activeMapSource)?.key ?? sourceChoices[0]?.key ?? null,
   );
 
   /** Maps of the shown source and the measured maps, with short labels; the
@@ -1968,9 +1999,10 @@
 
   $effect(() => {
     // When the available entries change (source switch, or first load),
-    // re-bind to the same label if possible; otherwise clear.
+    // re-bind to the same label if possible; otherwise clear. The spectra
+    // source leaves the map chosen for the return.
     const entries = pickerEntries;
-    if (!lastChosenLabel) return;
+    if (!lastChosenLabel || shownMapSource === SPECTRA_SOURCE) return;
     if (
       selectedMapName &&
       pickerLabels.get(selectedMapName) === lastChosenLabel
@@ -1979,6 +2011,8 @@
     selectedMapName = match ? match.name : null;
   });
 </script>
+
+<svelte:window onkeydown={onViewKey} />
 
 <VersionBadge />
 
@@ -2192,49 +2226,45 @@
             ? "Cut the slices along the MRSI grid, so maps and spectra show unrotated: the base image is resampled onto the MRSI axes. Off: along the base image's own axes."
             : "No MRSI grid with geometry to align the slices with."}
         >MRSI FRAME</button>
-        <div class="mode-group" role="group" aria-label="Brain view layout">
-          <span class="lbl">View</span>
-          {#each VIEW_MODES as [m, label, title]}
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={viewMode === m}
-              aria-pressed={viewMode === m}
-              onclick={() => (viewMode = m)}
-              {title}
-            >{label}</button>
-          {/each}
-        </div>
-        <button
-          type="button"
-          class="toggle-btn"
-          class:active={spectralOn}
-          aria-pressed={spectralOn}
-          disabled={!spectralOn && spectralUnavailable !== null}
-          onclick={toggleSpectralView}
-          title={spectralUnavailable ??
-            "Show the spectra at one ppm on the image, in place of the map: click the spectrum, or use the slider and its arrow keys, to choose the point. Reads the whole cube when switched on."}
-        >SPECTRAL POINT</button>
-        {#if mapSourceInfo.sources.length > 1}
-          <label class="cmap-picker" title="Which fitter's maps the map picker offers; the spectra are chosen beside the plot.">
+        <label class="cmap-picker" title="Keys 1 to 5 choose a view, V steps to the next">
+          View
+          <select bind:value={viewMode}>
+            {#each VIEW_MODES as [m, label, key]}
+              <option value={m}>{label} ({key})</option>
+            {/each}
+          </select>
+        </label>
+        {#if sourceChoices.length > 1}
+          <label
+            class="cmap-picker"
+            title="What the image overlay shows: a fitter's maps, or a spectrum series at one ppm (From spectra: click the spectrum, or use the Point slider and its arrow keys, to choose the point). The plotted spectra are chosen beside the plot."
+          >
             Source
-            <select
-              value={shownMapSource}
-              onchange={(e) => (activeMapSource = e.currentTarget.value)}
-            >
-              {#each mapSourceInfo.sources as src}
+            <select value={shownMapSource} onchange={(e) => chooseMapSource(e.currentTarget.value)}>
+              {#each sourceChoices as src}
                 <option value={src.key}>{src.label}</option>
               {/each}
             </select>
           </label>
         {/if}
-        <MapPicker
-          names={pickerNames}
-          displayNames={pickerLabels}
-          bind:selected={selectedMapName}
-          bind:opacity={overlayOpacity}
-          overlayShown={shownOverlay !== null}
-        />
+        {#if shownMapSource === SPECTRA_SOURCE}
+          <MapPicker
+            label="Series"
+            names={spectralChoices.map((s) => s.cube)}
+            displayNames={new Map(spectralChoices.map((s) => [s.cube, s.label]))}
+            bind:selected={spectralCubeName}
+            bind:opacity={overlayOpacity}
+            overlayShown={shownOverlay !== null}
+          />
+        {:else}
+          <MapPicker
+            names={pickerNames}
+            displayNames={pickerLabels}
+            bind:selected={selectedMapName}
+            bind:opacity={overlayOpacity}
+            overlayShown={shownOverlay !== null}
+          />
+        {/if}
         <ProvenancePanel record={provenance} />
         <label class="cmap-picker">
           Colormap
@@ -2258,7 +2288,7 @@
               <code>{fmtMapValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
             </span>
           {/if}
-        {:else if selectedMapName !== null && lastPick}
+        {:else if shownMapSource !== SPECTRA_SOURCE && selectedMapName !== null && lastPick}
           <span class="map-value" title="Value of the selected map at the crosshair">
             {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
             <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
@@ -2277,7 +2307,7 @@
               [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
             }}
           />
-        {:else if !spectralOn && selectedMapName !== null && activeMap && mapDataRange}
+        {:else if shownMapSource !== SPECTRA_SOURCE && selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
             min={mapDataRange[0]}
@@ -2312,9 +2342,9 @@
               </label>
             {/if}
             {#if spectralProgress !== null}
-              <span class="info">Reading {referenceCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %</span>
+              <span class="info">Reading {spectralCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %</span>
             {:else if !spectralVolume && !spectralError}
-              <span class="info">{spectralUnavailable ?? "Reading the spectra..."}</span>
+              <span class="info">Reading the spectra...</span>
             {/if}
             {#if spectralError}<span class="err">⚠ {spectralError}</span>{/if}
             {#if spectralCropNote}<span class="muted">{spectralCropNote}</span>{/if}
@@ -2557,6 +2587,11 @@
               <tr><th colspan="2">Keyboard (hover the image first)</th></tr>
               <tr><td><kbd>H</kbd> / <kbd>L</kbd></td><td>crosshair left / right</td></tr>
               <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>crosshair down / up</td></tr>
+              <tr><th colspan="2">Keyboard (anywhere)</th></tr>
+              <tr><td><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></td><td>axial / sagittal / coronal view</td></tr>
+              <tr><td><kbd>4</kbd></td><td>render view</td></tr>
+              <tr><td><kbd>5</kbd></td><td>multiplanar + render view</td></tr>
+              <tr><td><kbd>V</kbd></td><td>next view</td></tr>
             </tbody>
           </table>
         </div>

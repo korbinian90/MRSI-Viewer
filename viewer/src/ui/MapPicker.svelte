@@ -10,6 +10,7 @@
     selected = $bindable(null),
     opacity = $bindable(0.5),
     overlayShown = undefined,
+    label = "Map",
   }: {
     names: string[];
     /** Optional mapping from canonical name -> short display label. */
@@ -18,6 +19,7 @@
     opacity: number;
     /** Whether an overlay is on screen; defaults to whether a map is selected. */
     overlayShown?: boolean;
+    label?: string;
   } = $props();
 
   const NONE = "(none)";
@@ -34,7 +36,7 @@
 
 <div class="map-picker">
   <label class="map">
-    Map
+    {label}
     <select onchange={onChange} value={selected ?? NONE}>
       <option value={NONE}>{NONE}</option>
       {#each names as name}
