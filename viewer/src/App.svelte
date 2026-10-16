@@ -219,8 +219,10 @@
 
   function onViewKey(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Keys typed into a field are its own; a slider or checkbox takes neither digits nor V.
     const t = e.target;
-    if (t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+    if (t instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(t.type)) return;
+    if (t instanceof HTMLElement && (t.isContentEditable || ["TEXTAREA", "SELECT"].includes(t.tagName))) return;
     const chosen = VIEW_MODES.find(([, , key]) => key === e.key);
     if (chosen) viewMode = chosen[0];
     else if (e.key.toUpperCase() === "V" && !e.repeat && !e.shiftKey) {
@@ -1296,19 +1298,29 @@
   }
 
   function chooseMapSource(key: string): void {
-    const entering = key === SPECTRA_SOURCE && shownMapSource !== SPECTRA_SOURCE;
     activeMapSource = key;
-    if (!entering) return;
-    keepWindowOfMap = activeMap && mapDataRange ? activeMap.name : null;
-    spectralError = null;
     // The plotted spectrum first, else the first series offered.
-    const ref = referenceCube?.name;
-    if (!spectralChoices.some((s) => s.cube === spectralCubeName)) {
+    if (key === SPECTRA_SOURCE && !spectralChoices.some((s) => s.cube === spectralCubeName)) {
+      const ref = referenceCube?.name;
       spectralCubeName = spectralChoices.find((s) => s.cube === ref)?.cube ?? spectralChoices[0]?.cube ?? null;
     }
-    // The image starts as magnitude; the plot shows the same, and REAL / IMAG switch both.
-    setDisplayMode("abs");
   }
+
+  // When the spectral-point view starts, the map's window is kept for its
+  // return, and the image starts as magnitude; the plot shows the same, and
+  // REAL / IMAG switch both.
+  let spectralWasOn = false;
+  $effect(() => {
+    const on = spectralOn;
+    if (on && !spectralWasOn) {
+      untrack(() => {
+        keepWindowOfMap = activeMap && mapDataRange ? activeMap.name : null;
+        spectralError = null;
+        setDisplayMode("abs");
+      });
+    }
+    spectralWasOn = on;
+  });
 
   /** Show the frame nearest to `ppm` and keep the keyboard on the slider. */
   function pickSpectralPpm(at: number): void {
@@ -1396,7 +1408,7 @@
     return (
       `Holds ${Math.max(a, b).toFixed(2)} to ${Math.min(a, b).toFixed(2)} ppm ` +
       `(${v.frames[1] - v.frames[0]} of ${T} points): all of them would take ${mb} MB. ` +
-      `Switch the view off and on to hold the range the plot shows then.`
+      `Choose (none) and the series again to hold the range the plot shows then.`
     );
   });
 
@@ -1959,9 +1971,14 @@
     return mapSources(entries, FITTER_LABELS);
   });
 
-  /** The Source choices: the maps' sources, then the spectra. */
+  /** The Source choices: the maps' sources (the measured maps alone when no
+   *  fitter made any), then the spectra. */
   const sourceChoices = $derived([
-    ...mapSourceInfo.sources,
+    ...(mapSourceInfo.sources.length > 0
+      ? mapSourceInfo.sources
+      : [...mapSourceInfo.sourceOf.values()].includes(EVERY_SOURCE)
+        ? [{ key: "measured", label: "Measured maps" }]
+        : []),
     ...(spectralChoices.length > 0 ? [{ key: SPECTRA_SOURCE, label: "From spectra" }] : []),
   ]);
 
