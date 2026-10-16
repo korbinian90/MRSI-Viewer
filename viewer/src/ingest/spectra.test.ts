@@ -352,9 +352,10 @@ describe("classic CSA spectroscopy geometry", () => {
     // Given out of order: the slice at z = 35 first.
     const cube = await loadSpectraCube([csaSliceFile(1, [-10, -20, 35]), csaSliceFile(0, [-10, -20, 30])], "Spectra");
     expect(cube.shape).toEqual([2, 2, 2, 4]);
-    // LPS steps (2, 0, 0), (0, 3, 0), (0, 0, 5) from (-10, -20, 30); RAS negates x and y.
-    expect(Array.from(cube.voxelToRasMm!, (v) => v + 0)).toEqual([-2, 0, 0, 10, 0, -3, 0, 20, 0, 0, 5, 30, 0, 0, 0, 1]);
-    expect(mmToCube(cube, [8, 17, 35])).toEqual([1, 1, 1]);
+    // LPS steps (2, 0, 0), (0, 3, 0), (0, 0, 5); the stored (-10, -20, 30) is the in-plane edge, so the
+    // first voxel's centre is half a voxel further, (-9, -18.5, 30). RAS negates x and y.
+    expect(Array.from(cube.voxelToRasMm!, (v) => v + 0)).toEqual([-2, 0, 0, 9, 0, -3, 0, 18.5, 0, 0, 5, 30, 0, 0, 0, 1]);
+    expect(mmToCube(cube, [7, 15.5, 35])).toEqual([1, 1, 1]);
     const s = await voxelSpectrum(cube, 1, 1, 1);
     expect(Array.from(s.real)).toEqual([130, 131, 132, 133]);
   });
