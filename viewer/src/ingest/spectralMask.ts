@@ -6,26 +6,27 @@ import { isMeasuredMap, stripDicomTwin } from "./variants";
 
 type Vec3 = [number, number, number];
 
-/** A map name that marks an uncertainty or ratio rather than an amplitude. */
-const NOT_AMPLITUDE = /_(sd|crlb|tCr)(?=_|$)/i;
+/** A map label that marks an uncertainty or ratio rather than an amplitude. */
+const NOT_AMPLITUDE = /_(SD|CRLB|tCr)$/i;
 /** The metabolites whose maps cover the fitted voxels most reliably, in order. */
 const PREFERRED = [/^NAA\+NAAG$/i, /^t?NAA$/i, /^(Cr\+PCr|t?Cr)$/i];
 
 /**
  * The map to take the mask from: an amplitude map of the first source in
  * `sources` that has one, NAA (or total NAA, else total creatine) when it is
- * there. `labelOf` gives a map's label within its source, the metabolite.
- * Measured maps never qualify. Null when no map does.
+ * there. `labelOf` gives a map's label as the map picker shows it (see
+ * mapLabels). Measured maps never qualify. Null when no map does.
  */
 export function maskMapName(
   sources: { key: string; names: string[] }[],
   labelOf: (name: string) => string,
 ): string | null {
+  const label = (n: string) => stripDicomTwin(labelOf(n));
   for (const { names } of sources) {
-    const amp = names.filter((n) => !isMeasuredMap(n) && !NOT_AMPLITUDE.test(stripDicomTwin(n))).sort();
+    const amp = names.filter((n) => !isMeasuredMap(n) && !NOT_AMPLITUDE.test(label(n))).sort();
     if (amp.length === 0) continue;
     for (const re of PREFERRED) {
-      const hit = amp.find((n) => re.test(labelOf(n).replace(/ \(DICOM\)$/, "")));
+      const hit = amp.find((n) => re.test(label(n)));
       if (hit) return hit;
     }
     return amp[0];

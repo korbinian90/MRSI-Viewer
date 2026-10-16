@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { FieldMap } from "./b0Display";
 import { invertAffine4 } from "./spectra";
 import { maskFromMap, maskMapName } from "./spectralMask";
+import { mapLabels } from "../ui/mapSources";
 
 const IDENTITY = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -29,19 +30,29 @@ describe("maskFromMap", () => {
 });
 
 describe("maskMapName", () => {
-  const label = (n: string) => n.split("_")[0];
+  /** Labels as the map picker gives them, from all the names in play. */
+  const pick = (sources: { key: string; names: string[] }[]) => {
+    const all = sources.flatMap((s) => s.names);
+    const labels = new Map(mapLabels(all, [all]).map((e) => [e.name, e.label]));
+    return maskMapName(sources, (n) => labels.get(n) ?? n);
+  };
 
   it("takes NAA from the first source with an amplitude map", () => {
-    const sources = [
-      { key: "a", names: ["NAA_sd_walrus_phive", "NAA_crlb_walrus_phive", "NAA_tCr_walrus_phive"] },
-      { key: "b", names: ["Cr_walrus_spreg", "NAA_walrus_spreg", "B0map_Hz"] },
-    ];
-    expect(maskMapName(sources, label)).toBe("NAA_walrus_spreg");
+    expect(
+      pick([
+        { key: "a", names: ["NAA_sd_walrus_phive", "NAA_crlb_walrus_phive", "NAA_tCr_walrus_phive"] },
+        { key: "b", names: ["Cr_walrus_spreg", "NAA_walrus_spreg", "B0map_Hz"] },
+      ]),
+    ).toBe("NAA_walrus_spreg");
+    expect(pick([{ key: "a", names: ["proto_Cr_walrus_phive", "proto_NAA_walrus_phive", "proto_NAA_crlb_walrus_phive (DICOM)"] }])).toBe(
+      "proto_NAA_walrus_phive",
+    );
   });
 
   it("falls back to total creatine, then to the first amplitude map", () => {
-    expect(maskMapName([{ key: "a", names: ["Glu_walrus", "Cr+PCr_walrus"] }], label)).toBe("Cr+PCr_walrus");
-    expect(maskMapName([{ key: "a", names: ["Glu_walrus", "Asp_walrus"] }], label)).toBe("Asp_walrus");
-    expect(maskMapName([{ key: "a", names: ["B0map_Hz"] }], label)).toBeNull();
+    expect(pick([{ key: "a", names: ["Glu_walrus", "Cr+PCr_walrus"] }])).toBe("Cr+PCr_walrus");
+    expect(pick([{ key: "a", names: ["proto_Glu_walrus_phive", "proto_tCr_walrus_phive"] }])).toBe("proto_tCr_walrus_phive");
+    expect(pick([{ key: "a", names: ["Glu_walrus", "Asp_walrus"] }])).toBe("Asp_walrus");
+    expect(pick([{ key: "a", names: ["B0map_Hz"] }])).toBeNull();
   });
 });

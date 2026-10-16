@@ -300,8 +300,8 @@
   const SPECTRA_SOURCE = "spectra";
   const SPECTRA_MASKED_SOURCE = "spectra-masked";
   const isSpectraSource = (key: string | null) => key === SPECTRA_SOURCE || key === SPECTRA_MASKED_SOURCE;
-  /** The fit mask of the masked spectral image, for one mask map and cube. */
-  let spectralMask = $state<{ of: string; mask: Uint8Array; inside: number } | null>(null);
+  /** The fit mask of the masked spectral image, for one mask map, cube and cube geometry. */
+  let spectralMask = $state.raw<{ of: string; affine: Float64Array; mask: Uint8Array; inside: number } | null>(null);
   /** The series the map side shows at one ppm when its source is the spectra. */
   let spectralCubeName = $state<string | null>(null);
   /** The ppm the view shows, on a point of the cube's axis; kept across series. */
@@ -1287,10 +1287,11 @@
     const names = [...studyGroup.maps.keys()];
     const of = mapSourceInfo.sourceOf;
     const fitted = names.filter((n) => of.get(n) !== EVERY_SOURCE);
-    const labels = new Map(mapLabels(fitted, [fitted]).map((e) => [e.name, e.label]));
     const sources = mapSourceInfo.sources
       .filter((src) => src.key !== `folder:${CLIPPED_MAP_FOLDER}` && !src.key.endsWith("lcmodel_clip") && src.key !== "other")
       .map((src) => ({ key: src.key, names: names.filter((n) => of.get(n) === src.key) }));
+    // Labelled as the map picker labels each source.
+    const labels = new Map(sources.flatMap((src) => mapLabels(src.names, [fitted, src.names]).map((e) => [e.name, e.label])));
     const name = maskMapName(sources, (n) => labels.get(n) ?? n);
     if (!name) return null;
     const source = mapSourceInfo.sources.find((src) => src.key === of.get(name));
@@ -1309,7 +1310,8 @@
     const m = spectralMaskMap;
     const g = studyGroup;
     if (shownMapSource !== SPECTRA_MASKED_SOURCE || !key || !cube || !affine || !m || !g) return;
-    if (untrack(() => spectralMask?.of) === key) return;
+    const done = untrack(() => spectralMask);
+    if (done?.of === key && done.affine === affine) return;
     const files = g.maps.get(m.name);
     if (!files) return;
     let cancelled = false;
@@ -1325,7 +1327,7 @@
           spectralError = `${m.label} covers none of the voxels of ${cube.name}, so it gives no mask.`;
           return;
         }
-        spectralMask = { of: key, ...r };
+        spectralMask = { of: key, affine, ...r };
       })
       .catch((e: unknown) => {
         if (cancelled) return;
@@ -1409,7 +1411,7 @@
     const mask =
       shownMapSource !== SPECTRA_MASKED_SOURCE
         ? undefined
-        : spectralMask && spectralMask.of === spectralMaskKey
+        : spectralMask && spectralMask.of === spectralMaskKey && spectralMask.affine === affine
           ? spectralMask.mask
           : null;
     const read = ++spectralRead;
@@ -1927,15 +1929,15 @@
 
   /** A map value for the crosshair readout. NaN is a voxel the pipeline marked
    *  undefined, e.g. an uncertainty it could not estimate. */
-  /** A voxel the masked spectral image leaves out reads NaN. */
-  function fmtSpectralValue(v: number | null): string {
-    return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v) ? "outside the mask" : fmtMapValue(v);
-  }
-
   function fmtMapValue(v: number | null): string {
     if (v === null) return "-";
     if (Number.isNaN(v)) return "undefined";
     return Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : String(Number(v.toPrecision(5)));
+  }
+
+  /** A voxel the masked spectral image leaves out reads NaN. */
+  function fmtSpectralValue(v: number | null): string {
+    return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v) ? "outside the mask" : fmtMapValue(v);
   }
 
   function pickPreferredAnatomical(
