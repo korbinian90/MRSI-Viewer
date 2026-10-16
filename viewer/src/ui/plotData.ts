@@ -46,3 +46,36 @@ export function dataArrays(ppm: Float32Array, t: Traces): PlotColumns {
 
   return [x, col(t.compare), col(t.spectrum), col(t.fit), col(t.baseline), col(t.residual)];
 }
+
+/** A drag selection in CSS px of the plotting area, as uPlot reports it. */
+export interface DragBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * What a drag selected: the ppm section as [hi, lo] when it spanned part of
+ * the x axis, the signal range as [lo, hi] when it spanned part of the y axis.
+ * A sideways drag spans the full height and an up-or-down drag the full width,
+ * so that axis is left alone. Drags under `minPx` are clicks.
+ */
+export function dragRanges(
+  box: DragBox,
+  plotWidth: number,
+  plotHeight: number,
+  xAt: (px: number) => number,
+  yAt: (px: number) => number,
+  minPx = 8,
+): { ppm: [number, number] | null; signal: [number, number] | null } {
+  const alongX = box.width >= minPx && !(box.left <= 0.5 && box.width >= plotWidth - 1);
+  const alongY = box.height >= minPx && !(box.top <= 0.5 && box.height >= plotHeight - 1);
+  const span = (a: number, b: number): [number, number] | null =>
+    Number.isFinite(a) && Number.isFinite(b) && a !== b ? [Math.min(a, b), Math.max(a, b)] : null;
+  const x = alongX ? span(xAt(box.left), xAt(box.left + box.width)) : null;
+  return {
+    ppm: x ? [x[1], x[0]] : null,
+    signal: alongY ? span(yAt(box.top), yAt(box.top + box.height)) : null,
+  };
+}

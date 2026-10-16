@@ -305,6 +305,12 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
           ? parseCsaHeader(buf.subarray(sliceCsaEl.dataOffset, sliceCsaEl.dataOffset + sliceCsaEl.length))
           : new Map<string, CsaElement>();
 
+        // Some exports carry the slice position and orientation only there.
+        const fromCsa = (name: string, n: number) =>
+          (sliceCsa.get(name)?.items ?? []).slice(0, n).map((x) => parseFloat(x)).filter((v) => Number.isFinite(v));
+        if (ipp.length < 3) ipp = fromCsa("ImagePositionPatient", 3);
+        if (iop.length < 6) iop = fromCsa("ImageOrientationPatient", 6);
+
         const dataOffset = findCsaDataOffset(buf);
         if (dataOffset < 0) {
           throw new Error(`Could not find (7FE1, 1010) in slice file: ${file.name}`);
@@ -625,15 +631,44 @@ export async function voxelSpectrum(
   }
   const end = start + T * 8;
   const ab = await fileToRead.slice(start, end).arrayBuffer();
-  const dv = new DataView(ab);
   const re = new Float32Array(T);
   const im = new Float32Array(T);
+  decodeVoxelSpectrum(cube, new DataView(ab), 0, re, im);
+  return { real: re, imag: im };
+}
+
+/** Whether typed arrays read the stored little-endian floats as they are. */
+const LITTLE_ENDIAN_HOST = new Uint8Array(new Float32Array([1]).buffer)[3] === 0x3f;
+
+/**
+ * Unpack one voxel's `T` interleaved complex float32 samples, stored at
+ * `byteOffset` of `dv`, into `re` / `im` as {@link voxelSpectrum} returns them:
+ * the cube's `imagSign` applied, a time-domain cube transformed with its DC
+ * centred at T/2.
+ */
+export function decodeVoxelSpectrum(
+  cube: SpectraCube,
+  dv: DataView,
+  byteOffset: number,
+  re: Float32Array,
+  im: Float32Array,
+): void {
+  const T = re.length;
   const s = cube.imagSign;
-  for (let i = 0; i < T; i++) {
-    re[i] = dv.getFloat32(i * 8, true);
-    // Conjugate convention is format-specific (see SpectraCube.imagSign):
-    // XA = -1 (complex = real - 1j*imag), classic CSA/VE = +1.
-    im[i] = s * dv.getFloat32(i * 8 + 4, true);
+  // Conjugate convention is format-specific (see SpectraCube.imagSign):
+  // XA = -1 (complex = real - 1j*imag), classic CSA/VE = +1.
+  const at = dv.byteOffset + byteOffset;
+  if (LITTLE_ENDIAN_HOST && at % 4 === 0) {
+    const f = new Float32Array(dv.buffer, at, 2 * T);
+    for (let i = 0; i < T; i++) {
+      re[i] = f[2 * i];
+      im[i] = s * f[2 * i + 1];
+    }
+  } else {
+    for (let i = 0; i < T; i++) {
+      re[i] = dv.getFloat32(byteOffset + i * 8, true);
+      im[i] = s * dv.getFloat32(byteOffset + i * 8 + 4, true);
+    }
   }
   if (cube.isTimeDomain) {
     fft1dInPlace(re, im);
@@ -643,10 +678,32 @@ export async function voxelSpectrum(
     fftshiftInPlace(re);
     fftshiftInPlace(im);
   }
-  return { real: re, imag: im };
 }
 
 // --- 1D FFT (radix-2 Cooley-Tukey, in-place) -----------------------------
+
+const twiddleCache = new Map<number, [Float64Array, Float64Array]>();
+
+/** cos / sin of the butterfly angles of an n-point FFT, stage by stage: the
+ *  stage of half-size h holds angle -2 pi k / 2h at index h - 1 + k. */
+function twiddles(n: number): [Float64Array, Float64Array] {
+  let t = twiddleCache.get(n);
+  if (!t) {
+    const cos = new Float64Array(Math.max(1, n - 1));
+    const sin = new Float64Array(Math.max(1, n - 1));
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1;
+      const angleStep = -2 * Math.PI / size;
+      for (let k = 0; k < half; k++) {
+        cos[half - 1 + k] = Math.cos(angleStep * k);
+        sin[half - 1 + k] = Math.sin(angleStep * k);
+      }
+    }
+    t = [cos, sin];
+    twiddleCache.set(n, t);
+  }
+  return t;
+}
 
 /** Forward FFT of one complex vector, in-place. Length must be a power of 2. */
 function fft1dInPlace(re: Float32Array, im: Float32Array): void {
@@ -667,14 +724,13 @@ function fft1dInPlace(re: Float32Array, im: Float32Array): void {
   }
 
   // Butterflies.
+  const [cos, sin] = twiddles(n);
   for (let size = 2; size <= n; size <<= 1) {
     const half = size >> 1;
-    const angleStep = -2 * Math.PI / size;
     for (let start = 0; start < n; start += size) {
       for (let k = 0; k < half; k++) {
-        const angle = angleStep * k;
-        const wr = Math.cos(angle);
-        const wi = Math.sin(angle);
+        const wr = cos[half - 1 + k];
+        const wi = sin[half - 1 + k];
         const li = start + k;
         const ti = start + k + half;
         const tr = wr * re[ti] - wi * im[ti];
@@ -1124,6 +1180,19 @@ export async function loadGridGeometry(files: File[]): Promise<GridGeometry | nu
   const inv = invertAffine4(fwd);
   if (!inv) return null;
   return { inv, dims: [slices[0].cols, slices[0].rows, Z] };
+}
+
+/**
+ * The cube's voxel -> world (RAS mm) affine as picks use it: the companion
+ * grid's when that grid is the cube's, else the cube's own; null without either.
+ */
+export function cubeToWorldAffine(cube: SpectraCube, grid: GridGeometry | null): Float64Array | null {
+  const [X, Y, Z] = cube.shape;
+  if (grid && grid.dims[0] === X && grid.dims[1] === Y && grid.dims[2] === Z) {
+    const fwd = invertAffine4(grid.inv);
+    if (fwd) return fwd;
+  }
+  return cube.voxelToRasMm;
 }
 
 /**

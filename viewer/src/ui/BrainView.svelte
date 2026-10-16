@@ -1,18 +1,21 @@
 <script lang="ts">
   // NiiVue WebGL2 canvas. Loads / replaces the anatomical volume when the
   // `volume` prop changes; layers an optional metabolite-map `overlay` on
-  // top with the given opacity + colormap. Reports voxel coordinates (in
+  // top with the given opacity + colormap. A 4D overlay shows its frame
+  // `overlayFrame`. Reports voxel coordinates (in
   // *anatomical* RAS-voxel space and in *world* mm) back to the parent via
   // an `onVoxelPick` callback whenever the user clicks on a slice.
   //
   // WebGL2 backend chosen explicitly for compatibility with
   // browsers without WebGPU.
   import { onMount } from "svelte";
-  import NiiVueGPU from "@niivue/niivue/webgl2";
+  import NiiVueGPU, { SLICE_TYPE } from "@niivue/niivue/webgl2";
   import type { NVExtensionContext } from "@niivue/niivue";
   import type { AnatomicalVolume } from "../ingest/anatomical";
   import type { MetaboliteMap } from "../ingest/map";
   import { DEFAULT_MAP_COLORMAP } from "../ingest/map";
+
+  export type ViewMode = "multi" | "axial" | "coronal" | "sagittal" | "render";
 
   export interface PickedVoxel {
     /** RAS voxel indices in the anatomical's grid (integer, nearest neighbour). */
@@ -26,6 +29,7 @@
   let {
     volume = null,
     overlay = null,
+    overlayFrame = 0,
     overlayOpacity = 0.5,
     /** NiiVue colormap for the overlay. Empty string = the default map colormap. */
     colormap = "",
@@ -33,6 +37,8 @@
      *  default for MRSI grids), it uses nearest-neighbour — crisp per-voxel
      *  blocks that match the underlying spectroscopy grid 1:1. */
     smooth = false,
+    /** Which views the canvas shows: the three planes and the 3D render, or one of them. */
+    viewMode = "multi",
     /** Intensity window for the overlay. Null keeps NiiVue's own full range. */
     calMin = null,
     calMax = null,
@@ -44,20 +50,24 @@
     onLoaded = undefined,
   }: {
     volume: AnatomicalVolume | null;
-    overlay: MetaboliteMap | null;
+    overlay: Pick<MetaboliteMap, "name" | "label" | "niftiFile"> | null;
+    /** Frame of a 4D overlay to show (0-based); ignored for a 3D one. */
+    overlayFrame?: number;
     overlayOpacity: number;
     colormap?: string;
     smooth?: boolean;
+    viewMode?: ViewMode;
     calMin?: number | null;
     calMax?: number | null;
     onVoxelPick?: (v: PickedVoxel) => void;
     /** Reports the full list of NiiVue colormap names once the canvas is
      *  initialised, so the parent can populate a colormap dropdown. */
     onColormaps?: (names: string[]) => void;
-    /** Reports the overlay's value range once loaded: the full range, which
-     *  bounds the window control, and NiiVue's robust 2-98 % range, which is
-     *  the window to start from. */
-    onOverlayRange?: (min: number, max: number, robustMin: number, robustMax: number) => void;
+    /** Reports the overlay's value range once loaded, and of each frame of a
+     *  4D overlay shown: the full range, which bounds the window control, and
+     *  NiiVue's robust 2-98 % range, which is the window to start from; with
+     *  the name of the overlay. */
+    onOverlayRange?: (min: number, max: number, robustMin: number, robustMax: number, overlay: string | null) => void;
     /** Reports the overlay's value at the crosshair whenever the crosshair
      *  moves or a new overlay loads under it, and the name of the map on
      *  screen it was read from; null without an overlay. */
@@ -82,10 +92,20 @@
   /** Loads started so far, and the latest of them known to be on screen. */
   let loadsStarted = 0;
   let shownLoad = 0;
+  /** Bumped to load again when a load settles on images no longer asked for. */
+  let reloadTick = $state(0);
+  /** What the newest load started was for. */
+  let startedAnatomicalKey: string | null = null;
+  let startedOverlayKey: string | null = null;
   /** Whether the crosshair has been placed, so a newly loaded overlay can
    *  report its value there without inventing a pick. */
   let crosshairPlaced = false;
   let reportingOverlay = false;
+  /** Where the crosshair was last picked, in world mm. */
+  let lastPickMm: number[] | null = null;
+  /** While NiiVue changes a 4D overlay's frame, which re-reports the crosshair. */
+  let changingFrame = false;
+  let frameLoopRunning = false;
 
   onMount(() => {
     nv = new NiiVueGPU({
@@ -110,6 +130,8 @@
       onOverlayValue?.(overlayValue ?? null, loadedOverlayKey);
       // Re-emitted only to read the new overlay's value: the pick is unchanged.
       if (reportingOverlay) return;
+      if (changingFrame && lastPickMm && d.mm.every((v, i) => v === lastPickMm![i])) return;
+      lastPickMm = [d.mm[0], d.mm[1], d.mm[2]];
       const bg = ctx?.backgroundVolume;
       const dims: [number, number, number] = bg
         ? [bg.dims.dimX, bg.dims.dimY, bg.dims.dimZ]
@@ -168,7 +190,63 @@
     }
   }
 
+  function clampFrame(frame: number, nFrames: number): number {
+    return Math.min(nFrames - 1, Math.max(0, Math.round(frame)));
+  }
+
+  /** Recompute the overlay's range for the frame on screen and report it. */
+  async function reportOverlayRange(): Promise<void> {
+    if (!nv || nv.volumes.length < 2) return;
+    // The load takes a header cal_min/cal_max as its "robust" range when
+    // the file has one (dcm2niix can carry the DICOM window, which FIRE
+    // writes in stored units); recomputing always uses the percentiles.
+    await nv.recalculateCalMinMax(1);
+    const v = nv.volumes[1];
+    const lo = Number(v?.globalMin);
+    const hi = Number(v?.globalMax);
+    if (!(Number.isFinite(lo) && Number.isFinite(hi) && hi > lo)) return;
+    const rlo = Number(v.robustMin);
+    const rhi = Number(v.robustMax);
+    const robust = Number.isFinite(rlo) && Number.isFinite(rhi) && rhi > rlo;
+    onOverlayRange?.(lo, hi, robust ? rlo : lo, robust ? rhi : hi, loadedOverlayKey);
+  }
+
+  /** Bring the 4D overlay on screen to `overlayFrame`, one frame change at a
+   *  time: NiiVue's GPU update returns early while another runs. */
+  async function followFrame(): Promise<void> {
+    if (frameLoopRunning) return;
+    frameLoopRunning = true;
+    try {
+      for (;;) {
+        const layer = nv?.volumes[1];
+        if (!nv || !layer?.id || (layer.nFrame4D ?? 1) < 2) return;
+        // An overlay being replaced keeps the frame it has.
+        if (loadedOverlayKey !== (overlay?.name ?? null)) return;
+        const want = clampFrame(overlayFrame, layer.nFrame4D ?? 1);
+        if ((layer.frame4D ?? 0) === want) return;
+        changingFrame = true;
+        try {
+          await nv.setFrame4D(layer.id, want);
+        } finally {
+          changingFrame = false;
+        }
+        await reportOverlayRange();
+      }
+    } catch (err: unknown) {
+      console.error("setFrame4D failed:", err);
+    } finally {
+      frameLoopRunning = false;
+    }
+  }
+
   $effect(() => {
+    void overlayFrame;
+    if (!nv || !ready) return;
+    void followFrame();
+  });
+
+  $effect(() => {
+    void reloadTick;
     if (!nv || !ready) return;
 
     const anatomicalKey = volume?.name ?? null;
@@ -197,6 +275,8 @@
         });
       }
       const request = ++loadsStarted;
+      startedAnatomicalKey = anatomicalKey;
+      startedOverlayKey = overlayKey;
       nv.loadVolumes(layers)
         .then(async () => {
           // NiiVue can settle a later load first. Its volumes stay on screen,
@@ -205,12 +285,27 @@
           shownLoad = request;
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
+          // Not what is asked for now. Unless a newer load for it is under way,
+          // the request was taken as on screen already while this load ran.
+          const nowAnatomical = volume?.name ?? null;
+          const nowOverlay = overlay?.name ?? null;
+          if (anatomicalKey !== nowAnatomical || overlayKey !== nowOverlay) {
+            if (startedAnatomicalKey !== nowAnatomical || startedOverlayKey !== nowOverlay) reloadTick++;
+            return;
+          }
           onLoaded?.();
           scaleCrosshairToFov();
+          // Shown by the range recalculation below, which updates the GPU.
+          const layer = nv!.volumes[1];
+          if (layer && (layer.nFrame4D ?? 1) > 1) layer.frame4D = clampFrame(overlayFrame, layer.nFrame4D ?? 1);
           if (crosshairPlaced) {
             reportingOverlay = true;
             try {
-              nv!.createOnLocationChange();
+              // NiiVue keeps the crosshair's fraction of the scene, which is
+              // another place when the new volumes span another box.
+              const at = lastPickMm ? nv!.model.mm2scene(lastPickMm) : null;
+              if (at && Array.from(at).every((f) => f >= 0 && f <= 1)) nv!.crosshairPos = at;
+              else nv!.createOnLocationChange();
             } finally {
               reportingOverlay = false;
             }
@@ -218,18 +313,15 @@
             onOverlayValue?.(null, null);
           }
           if (nv!.volumes.length < 2) return;
-          // The load takes a header cal_min/cal_max as its "robust" range when
-          // the file has one (dcm2niix can carry the DICOM window, which FIRE
-          // writes in stored units); recomputing always uses the percentiles.
-          await nv!.recalculateCalMinMax(1);
-          const v = nv!.volumes[1];
-          const lo = Number(v?.globalMin);
-          const hi = Number(v?.globalMax);
-          if (!(Number.isFinite(lo) && Number.isFinite(hi) && hi > lo)) return;
-          const rlo = Number(v.robustMin);
-          const rhi = Number(v.robustMax);
-          const robust = Number.isFinite(rlo) && Number.isFinite(rhi) && rhi > rlo;
-          onOverlayRange?.(lo, hi, robust ? rlo : lo, robust ? rhi : hi);
+          await reportOverlayRange();
+          // The parent may keep a window of its own for this overlay.
+          const wlo = calMin;
+          const whi = calMax;
+          if (wlo !== null && whi !== null && whi > wlo && request === shownLoad) {
+            await nv!.setVolume(1, { calMin: wlo, calMax: whi }).catch(
+              (err: unknown) => console.error("setVolume(window) failed:", err),
+            );
+          }
         })
         .catch((err: unknown) => {
           console.error("loadVolumes failed:", err);
@@ -245,6 +337,20 @@
         (err: unknown) => console.error("setVolume(opacity) failed:", err),
       );
     }
+  });
+
+  const SLICE_TYPES: Record<ViewMode, number> = {
+    multi: SLICE_TYPE.MULTIPLANAR,
+    axial: SLICE_TYPE.AXIAL,
+    coronal: SLICE_TYPE.CORONAL,
+    sagittal: SLICE_TYPE.SAGITTAL,
+    render: SLICE_TYPE.RENDER,
+  };
+
+  $effect(() => {
+    const type = SLICE_TYPES[viewMode];
+    if (!nv || !ready) return;
+    nv.sliceType = type;
   });
 
   // Toggle trilinear (smooth) / nearest interpolation when the prop changes.

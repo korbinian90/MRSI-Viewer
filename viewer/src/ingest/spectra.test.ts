@@ -290,6 +290,76 @@ function spectroscopyFile(): File {
   } as unknown as File;
 }
 
+/** Siemens CSA header (SV10) holding string items. */
+function csaHeader(items: Record<string, string[]>): number[] {
+  const names = Object.keys(items);
+  const out: number[] = bytes(ascii("SV10"), [4, 3, 2, 1], u32(names.length), u32(77));
+  for (const name of names) {
+    const nameBytes = new Array(64).fill(0);
+    [...name].forEach((c, i) => (nameBytes[i] = c.charCodeAt(0)));
+    out.push(...nameBytes, ...u32(items[name].length), ...ascii("DS"), 0, 0, ...u32(3), ...u32(items[name].length), ...u32(77));
+    for (const v of items[name]) {
+      const value = [...v].map((c) => c.charCodeAt(0)).concat(0);
+      out.push(...u32(value.length), ...u32(value.length), ...u32(77), ...u32(value.length), ...value);
+      while (out.length % 4 !== 0) out.push(0);
+    }
+  }
+  return out;
+}
+
+/**
+ * One slice of a classic Siemens CSA spectroscopy series (VE), 2x2 voxels of 4
+ * frequency-domain points, its position and orientation only in the CSA header
+ * (0029,1110). Sample t of voxel v reads 100 * slice + 10 * v + t.
+ */
+function csaSliceFile(slice: number, ipp: number[]): File {
+  const f32 = (v: number) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setFloat32(0, v, true);
+    return [...b];
+  };
+  const data: number[] = [];
+  for (let v = 0; v < 4; v++) for (let t = 0; t < 4; t++) data.push(...f32(100 * slice + 10 * v + t), ...f32(0));
+  const csa = csaHeader({
+    Columns: ["2"],
+    Rows: ["2"],
+    DataPointColumns: ["4"],
+    PixelSpacing: ["3", "2"],
+    SliceThickness: ["5"],
+    ImagePositionPatient: ipp.map(String),
+    ImageOrientationPatient: ["1", "0", "0", "0", "1", "0"],
+  });
+  const dataset = bytes(
+    el(0x0008, 0x0016, "UI", ascii("1.3.12.2.1107.5.9.1\0")),
+    elLong(0x0029, 0x1110, "OB", csa.length % 2 ? [...csa, 0] : csa),
+    // Filler so the data tag sits past byte 4096; zeros never match the pattern.
+    elLong(0x0029, 0x1220, "OB", new Array(4300).fill(0)),
+    elLong(0x7fe1, 0x1010, "OB", data),
+  );
+  const ts = "1.2.840.10008.1.2.1\0";
+  const tsEl = el(0x0002, 0x0010, "UI", ascii(ts));
+  const meta = bytes(el(0x0002, 0x0000, "UL", u32(tsEl.length)), tsEl);
+  const all = Uint8Array.from(bytes(new Array(128).fill(0), ascii("DICM"), meta, dataset));
+  return {
+    name: `slice${slice}.IMA`,
+    size: all.length,
+    slice: (start: number, end: number) => ({ arrayBuffer: async () => all.slice(start, end).buffer }),
+  } as unknown as File;
+}
+
+describe("classic CSA spectroscopy geometry", () => {
+  it("reads slice position and orientation from the CSA header and orders the slices by them", async () => {
+    // Given out of order: the slice at z = 35 first.
+    const cube = await loadSpectraCube([csaSliceFile(1, [-10, -20, 35]), csaSliceFile(0, [-10, -20, 30])], "Spectra");
+    expect(cube.shape).toEqual([2, 2, 2, 4]);
+    // LPS steps (2, 0, 0), (0, 3, 0), (0, 0, 5) from (-10, -20, 30); RAS negates x and y.
+    expect(Array.from(cube.voxelToRasMm!, (v) => v + 0)).toEqual([-2, 0, 0, 10, 0, -3, 0, 20, 0, 0, 5, 30, 0, 0, 0, 1]);
+    expect(mmToCube(cube, [8, 17, 35])).toEqual([1, 1, 1]);
+    const s = await voxelSpectrum(cube, 1, 1, 1);
+    expect(Array.from(s.real)).toEqual([130, 131, 132, 133]);
+  });
+});
+
 describe("conjugation convention", () => {
   // The scanner reconstruction conjugates every pipeline series once more,
   // cancelling the spec2nii conjugate a stock XA export would need.

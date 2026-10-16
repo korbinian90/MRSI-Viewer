@@ -9,12 +9,15 @@
     displayNames = new Map(),
     selected = $bindable(null),
     opacity = $bindable(0.5),
+    overlayShown = undefined,
   }: {
     names: string[];
     /** Optional mapping from canonical name -> short display label. */
     displayNames?: Map<string, string>;
     selected: string | null;
     opacity: number;
+    /** Whether an overlay is on screen; defaults to whether a map is selected. */
+    overlayShown?: boolean;
   } = $props();
 
   const NONE = "(none)";
@@ -47,7 +50,7 @@
       max="1"
       step="0.05"
       bind:value={opacity}
-      disabled={selected === null}
+      disabled={!(overlayShown ?? selected !== null)}
     />
     <span class="value">{opacity.toFixed(2)}</span>
   </label>
