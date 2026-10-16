@@ -594,8 +594,8 @@ export async function checkSpectralGrids(
     `the ppm grid, so these model-window series are stretched across the full ` +
     `bandwidth and carry a regular ripple. Their ppm positions are not ` +
     `trustworthy, and the fit and baseline drawn from them will not sit on the ` +
-    `peaks. Showing the full-range spectrum instead; press FIT-WINDOW to see the ` +
-    `windowed series anyway.`
+    `peaks. The plot starts with the full-range spectrum alone; check the fitted ` +
+    `window, fit or baseline to see them anyway.`
   );
 }
 

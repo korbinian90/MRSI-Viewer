@@ -106,41 +106,9 @@ export function entryForLabel<T extends { label: string }>(entries: T[], label: 
   );
 }
 
-/** Variants present among the loaded series, in canonical order. */
-export function availableVariants(names: Iterable<string>): Variant[] {
-  const present = new Set<Variant>();
-  for (const n of names) present.add(variantOf(n));
-  return VARIANT_ORDER.filter((v) => present.has(v));
-}
-
 /** A measured map (B0map_Hz) is the same whichever suppression is shown. */
 export function isMeasuredMap(name: string): boolean {
   return name.includes("B0map");
-}
-
-/** Variants a study can be switched between, in canonical order: those of its
- *  loaded spectra, or those its maps name when it has no spectra. */
-export function studyVariants(cubes: Iterable<string>, maps: Iterable<string>): Variant[] {
-  const fromCubes = availableVariants(cubes);
-  if (fromCubes.length > 0) return fromCubes;
-  const present = new Set<Variant>();
-  for (const n of maps) if (!isMeasuredMap(n)) present.add(variantIn(n));
-  return VARIANT_ORDER.filter((v) => present.has(v));
-}
-
-/** Fitters present among the loaded series, in canonical order. */
-export function availableFitters(names: Iterable<string>): Fitter[] {
-  const present = new Set<Fitter>();
-  for (const n of names) {
-    const f = fitterOf(n);
-    if (f) present.add(f);
-  }
-  return FITTER_ORDER.filter((f) => present.has(f));
-}
-
-/** WALRUS when present, then L2, then the unsuppressed series. */
-export function pickPreferredVariant(available: Variant[]): Variant {
-  return VARIANT_ORDER.find((v) => available.includes(v)) ?? "raw";
 }
 
 /**
@@ -177,22 +145,3 @@ export function fullSpectrumKey(
   return seriesKey(names, "Spectra", variant, fitter);
 }
 
-/**
- * The other full-range spectrum for the COMPARE overlay, with its legend
- * label: the raw `Spectra` beside the denoised DMI series or a suppressed
- * variant, the first suppressed series beside the raw one. Null when there is
- * none.
- */
-export function compareSeriesKey(
-  names: { has(name: string): boolean },
-  variant: Variant,
-): { name: string; label: string } | null {
-  const raw = { name: "Spectra", label: "raw" };
-  if (variant !== "raw") return names.has(raw.name) ? raw : null;
-  if (names.has(DENOISED_SPECTRA) && names.has(raw.name)) return raw;
-  for (const v of ["walrus", "L2"] as const) {
-    const name = seriesKey(names, "Spectra", v, null);
-    if (names.has(name)) return { name, label: v };
-  }
-  return null;
-}

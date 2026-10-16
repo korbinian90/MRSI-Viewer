@@ -1,20 +1,14 @@
 // Vector SVG renderer for the spectrum panel. uPlot is canvas-only, so we
 // re-render the same data ourselves whenever the user wants a journal-quality
 // export. Mirrors the on-screen plot's axis convention (ppm decreasing from
-// left to right per MRS convention) and colour palette.
+// left to right per MRS convention), colours and line styles.
 
-export type Trace = Float32Array | null | undefined;
+import { drawOrder, type PlotTrace } from "./plotData";
 
 export interface SvgInput {
   ppm: Float32Array;
-  spectrum?: Trace;
-  /** Second, independently scaled spectrum (e.g. raw vs walrus comparison). */
-  compare?: Trace;
-  /** Legend label for the compare trace, e.g. "raw". */
-  compareLabel?: string;
-  fit?: Trace;
-  baseline?: Trace;
-  residual?: Trace;
+  /** The lines, in legend order; drawn by layer. */
+  traces: PlotTrace[];
   ppmRange: [number, number]; // [hi, lo]
   yRange: [number, number];
   voxel?: { x: number; y: number; z: number } | null;
@@ -43,38 +37,13 @@ const METABOLITE_REFS = [
 ];
 
 const PALETTE = {
-  dark: {
-    bg: "#1a1a1a",
-    axis: "#999",
-    grid: "#222",
-    text: "#ccc",
-    spectrum: "#eeeeee",
-    compare: "#80ed99",
-    fit: "#4cc9f0",
-    baseline: "#f9844a",
-    residual: "#888888",
-  },
-  light: {
-    bg: "#ffffff",
-    axis: "#222",
-    grid: "#dddddd",
-    text: "#222",
-    spectrum: "#000000",
-    compare: "#2ca02c",
-    fit: "#1f77b4",
-    baseline: "#d62728",
-    residual: "#7f7f7f",
-  },
+  dark: { bg: "#1a1a1a", axis: "#999", grid: "#222", text: "#ccc" },
+  light: { bg: "#ffffff", axis: "#222", grid: "#dddddd", text: "#222" },
 };
 
-// Draw order: compare first so the primary spectrum paints on top of it.
-const SERIES: Array<{ key: "spectrum" | "compare" | "fit" | "baseline" | "residual"; label: string; width: number }> = [
-  { key: "compare",  label: "compare",  width: 1.0 },
-  { key: "spectrum", label: "spectrum", width: 1.25 },
-  { key: "fit",      label: "fit",      width: 1.25 },
-  { key: "baseline", label: "baseline", width: 1.0 },
-  { key: "residual", label: "residual", width: 0.75 },
-];
+const strokeOf = (s: PlotTrace, t: "dark" | "light") => s.colour[t === "light" ? 1 : 0];
+const dashOf = (s: PlotTrace, lw: number) =>
+  s.dash ? ` stroke-dasharray="${s.dash.map((v) => (v * Math.max(1, lw)).toFixed(1)).join(" ")}"` : "";
 
 /** Round-half-away-from-zero with a sensible default precision so SVG paths
  *  stay short while preserving sub-pixel anti-aliasing. */
@@ -149,10 +118,10 @@ export function renderSpectrumSvg(input: SvgInput): string {
   const ppm = input.ppm;
   const nPts = ppm.length;
 
+  const drawn = input.traces.filter((s) => s.data.length === nPts);
   const tracePaths: string[] = [];
-  for (const s of SERIES) {
-    const data = input[s.key] as Trace;
-    if (!data || data.length !== nPts) continue;
+  for (const s of drawOrder(drawn)) {
+    const data = s.data;
     let d = "";
     let started = false;
     for (let i = 0; i < nPts; i++) {
@@ -174,7 +143,7 @@ export function renderSpectrumSvg(input: SvgInput): string {
     }
     if (d) {
       tracePaths.push(
-        `<path d="${d}" fill="none" stroke="${p[s.key as keyof typeof p]}" stroke-width="${(s.width * lwMul).toFixed(2)}" stroke-linejoin="round" stroke-linecap="round"/>`,
+        `<path d="${d}" fill="none" stroke="${strokeOf(s, t)}" stroke-width="${(s.width * lwMul).toFixed(2)}"${dashOf(s, s.width * lwMul)} stroke-linejoin="round" stroke-linecap="round"/>`,
       );
     }
   }
@@ -259,16 +228,14 @@ export function renderSpectrumSvg(input: SvgInput): string {
   }
 
   // ----- legend (inside plot, top-right) --------------------------------
-  const drawnSeries = SERIES.filter((s) => {
-    const d = input[s.key] as Trace;
-    return d && d.length === nPts;
-  });
+  const drawnSeries = drawn;
   const lgItems: string[] = [];
   if (showLegend && drawnSeries.length > 1) {
     const lgX = margin.left + plotW - 12;
     const lgYTop = margin.top + 10;
     const rowH = Math.max(16, fs + 5);
-    const legendW = Math.max(96, fs * 8);
+    const longest = Math.max(...drawnSeries.map((s) => s.label.length));
+    const legendW = Math.max(96, 36 + longest * fs * 0.58);
     lgItems.push(
       `<rect x="${r(lgX - legendW)}" y="${r(lgYTop - 4)}" width="${r(legendW)}" height="${r(rowH * drawnSeries.length + 8)}" fill="${p.bg}" stroke="${p.axis}" stroke-width="0.5" opacity="0.92"/>`,
     );
@@ -276,9 +243,9 @@ export function renderSpectrumSvg(input: SvgInput): string {
       const y = lgYTop + i * rowH + 8;
       const swX = lgX - legendW + 8;
       lgItems.push(
-        `<line x1="${r(swX)}" y1="${r(y)}" x2="${r(swX + 18)}" y2="${r(y)}" stroke="${p[s.key as keyof typeof p]}" stroke-width="${(s.width * lwMul + 1).toFixed(2)}"/>`,
+        `<line x1="${r(swX)}" y1="${r(y)}" x2="${r(swX + 18)}" y2="${r(y)}" stroke="${strokeOf(s, t)}" stroke-width="${(s.width * lwMul + 1).toFixed(2)}"${dashOf(s, 1)}/>`,
       );
-      const label = s.key === "compare" && input.compareLabel ? input.compareLabel : s.label;
+      const label = s.label;
       lgItems.push(
         `<text x="${r(swX + 24)}" y="${r(y + fs / 3)}" font-size="${fs}" fill="${p.text}" font-family="system-ui, sans-serif">${escapeText(label)}</text>`,
       );

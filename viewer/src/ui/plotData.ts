@@ -1,30 +1,31 @@
-export type Traces = {
-  spectrum?: Float32Array;
-  compare?: Float32Array;
-  fit?: Float32Array;
-  baseline?: Float32Array;
-  residual?: Float32Array;
-};
+/** One line of the spectrum plot: its values on the plot's ppm axis and how it is drawn. */
+export interface PlotTrace {
+  key: string;
+  label: string;
+  data: Float32Array;
+  /** Stroke for the dark and the light theme. */
+  colour: readonly [dark: string, light: string];
+  /** Dash pattern in px, null for a solid line. */
+  dash: readonly number[] | null;
+  /** Multiplier on the base line width. */
+  width: number;
+  /** Drawing layer: higher layers are drawn over lower ones. */
+  layer: number;
+}
 
-export type PlotColumns = [
-  number[],
-  (number | null)[],
-  (number | null)[],
-  (number | null)[],
-  (number | null)[],
-  (number | null)[],
-];
+/** The traces in drawing order: by layer, keeping the given order within one. */
+export function drawOrder<T extends { layer: number }>(traces: T[]): T[] {
+  return traces.map((t, i) => [t, i] as const).sort((a, b) => a[0].layer - b[0].layer || a[1] - b[1]).map(([t]) => t);
+}
 
-/** Orient one voxel's traces into uPlot columns.
+/** Orient one voxel's traces into uPlot columns: the ppm axis, then one column per trace.
  *
  * uPlot needs x ascending whatever the axis direction; the plot's inverted x
  * scale is what shows MRS high-to-low. The ppm axis arrives descending from the
  * DICOM path and ascending from the NIfTI one, so the order is decided
  * from the data rather than assumed.
- *
- * Column order must match the series list in buildOptions.
  */
-export function dataArrays(ppm: Float32Array, t: Traces): PlotColumns {
+export function dataArrays(ppm: Float32Array, traces: (Float32Array | undefined)[]): [number[], ...(number | null)[][]] {
   const n = ppm.length;
   const flip = n > 1 && ppm[0] > ppm[n - 1];
   const src = (i: number) => (flip ? n - 1 - i : i);
@@ -44,7 +45,7 @@ export function dataArrays(ppm: Float32Array, t: Traces): PlotColumns {
     return out;
   };
 
-  return [x, col(t.compare), col(t.spectrum), col(t.fit), col(t.baseline), col(t.residual)];
+  return [x, ...traces.map(col)];
 }
 
 /** A drag selection in CSS px of the plotting area, as uPlot reports it. */

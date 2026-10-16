@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dataArrays, dragRanges } from "./plotData";
+  import { dataArrays, dragRanges, drawOrder, type PlotTrace } from "./plotData";
   // uPlot-backed spectrum panel. Renders raw / fit / baseline / residual
   // traces against a ppm axis. Inverted x-axis per MRS convention (high to low).
   import { onMount } from "svelte";
@@ -9,7 +9,7 @@
 
   let {
     ppm = null,
-    traces = {},
+    traces = [],
     voxel = null,
     ppmRange = [4.2, 0.5] as [number, number],
     yRange = null,
@@ -20,8 +20,6 @@
     showZeroLine = true,
     lineWidth = 1,
     fontSize = 11,
-    traceVis = $bindable({ spectrum: true, compare: true, fit: true, baseline: true, residual: false }),
-    compareLabel = "compare",
     pngScale = 2,
     onPpmSelect = undefined,
     onYSelect = undefined,
@@ -29,7 +27,8 @@
     onPpmClick = undefined,
   }: {
     ppm: Float32Array | null;
-    traces: { spectrum?: Float32Array; compare?: Float32Array; fit?: Float32Array; baseline?: Float32Array; residual?: Float32Array };
+    /** The lines to draw, in legend order, each on the `ppm` axis. */
+    traces: PlotTrace[];
     voxel: { x: number; y: number; z: number } | null;
     ppmRange?: [number, number]; // [hi, lo] — inverted per MRS convention
     /** Fixed y-axis range. When non-null, overrides the data-driven autoscale
@@ -51,12 +50,6 @@
     lineWidth?: number;
     /** Axis-label / tick / legend font size in px. */
     fontSize?: number;
-    /** Per-trace visibility flags. Series hidden here are skipped both on
-     *  screen and in every export (PNG, SVG, PDF). */
-    traceVis?: { spectrum: boolean; compare: boolean; fit: boolean; baseline: boolean; residual: boolean };
-    /** Legend label for the compare trace (e.g. "raw" when the primary is
-     *  walrus). */
-    compareLabel?: string;
     /** Multiplier on the PNG export canvas size for high-DPI output. */
     pngScale?: number;
     /** Called when the user drag-selects a ppm section (with its [hi, lo]
@@ -86,17 +79,12 @@
     { ppm: 2.01, label: "tNAA" },
   ];
 
-  /** Filtered traces — only the ones the user wants visible. Mutates a fresh
-   *  object so uPlot reactivity stays clean. */
-  function visibleTraces(): typeof traces {
-    return {
-      spectrum: traceVis.spectrum ? traces.spectrum : undefined,
-      compare:  traceVis.compare  ? traces.compare  : undefined,
-      fit:      traceVis.fit      ? traces.fit      : undefined,
-      baseline: traceVis.baseline ? traces.baseline : undefined,
-      residual: traceVis.residual ? traces.residual : undefined,
-    };
+  /** The traces that fit the axis, in drawing order. */
+  function drawnTraces(): PlotTrace[] {
+    return drawOrder(traces.filter((t) => ppm && t.data.length === ppm.length));
   }
+
+  const strokeOf = (t: PlotTrace, theme: "dark" | "light") => t.colour[theme === "light" ? 1 : 0];
 
   let container: HTMLDivElement;
   let plot: uPlot | null = null;
@@ -104,22 +92,7 @@
    *  not $state: it is bookkeeping for the effect below, not something to track. */
   let showingData = false;
 
-  /** Two palettes: dark matches the rest of the viewer UI, light is tuned
-   *  for paper figures (high contrast on white, common publication colours).
-   *  Each entry is `[dark, light]`. */
-  const PALETTE = {
-    spectrum: ["#eeeeee", "#000000"],
-    compare:  ["#80ed99", "#2ca02c"],
-    fit:      ["#4cc9f0", "#1f77b4"],
-    baseline: ["#f9844a", "#d62728"],
-    residual: ["#888888", "#7f7f7f"],
-  } as const;
-
-  function colour(key: keyof typeof PALETTE, t: "dark" | "light"): string {
-    return PALETTE[key][t === "light" ? 1 : 0];
-  }
-
-  function buildOptions(width: number, height: number): Options {
+  function buildOptions(width: number, height: number, drawn: PlotTrace[]): Options {
     const t = theme;
     const axisStroke = t === "light" ? "#222" : "#999";
     const gridStroke = t === "light" ? "#dddddd" : "#222";
@@ -185,12 +158,14 @@
       ],
       series: [
         { label: "ppm", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },
-        // compare first so the primary spectrum paints on top of it.
-        { label: compareLabel, stroke: colour("compare", t), width: 1.0 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.compare },
-        { label: "spectrum", stroke: colour("spectrum", t), width: 1.25 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.spectrum },
-        { label: "fit",      stroke: colour("fit", t),      width: 1.25 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.fit },
-        { label: "baseline", stroke: colour("baseline", t), width: 1.0  * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.baseline },
-        { label: "residual", stroke: colour("residual", t), width: 0.75 * lineWidth, scale: "y", value: formatLegendVal, show: traceVis.residual },
+        ...drawn.map((tr) => ({
+          label: tr.label,
+          stroke: strokeOf(tr, t),
+          width: tr.width * lineWidth,
+          dash: tr.dash ? tr.dash.map((v) => v * Math.max(1, lineWidth)) : undefined,
+          scale: "y",
+          value: formatLegendVal,
+        })),
       ],
       legend: { show: false },
       padding: [12, 8, 8, 8],
@@ -326,27 +301,20 @@
   }
 
 
-  /** Two-point placeholder so the empty plot still draws axes + grid. All
-   *  traces are null — the y.range fallback in buildOptions gives a neutral
+  /** Two-point placeholder so the empty plot still draws axes + grid, with
+   *  no traces — the y.range fallback in buildOptions gives a neutral
    *  [-1, 1] view until real data arrives. */
   function placeholderData(): uPlot.AlignedData {
     const lo = Math.min(ppmRange[0], ppmRange[1]);
     const hi = Math.max(ppmRange[0], ppmRange[1]);
-    return [
-      [lo, hi],
-      [null, null],
-      [null, null],
-      [null, null],
-      [null, null],
-      [null, null],
-    ] as unknown as uPlot.AlignedData;
+    return [[lo, hi]] as unknown as uPlot.AlignedData;
   }
 
-  function buildPlot(data: uPlot.AlignedData) {
+  function buildPlot(data: uPlot.AlignedData, drawn: PlotTrace[]) {
     plot?.destroy();
     const { clientWidth, clientHeight } = container;
     plot = new uPlot(
-      buildOptions(clientWidth || 600, clientHeight || 300),
+      buildOptions(clientWidth || 600, clientHeight || 300, drawn),
       data,
       container,
     );
@@ -359,31 +327,16 @@
     if (plot) placeMarker(plot);
   });
 
-  const legendSeries = $derived.by(() => {
-    const list: { key: keyof typeof traceVis; label: string; color: string }[] = [];
-    if (traces.spectrum) {
-      list.push({ key: "spectrum", label: "Spectrum", color: colour("spectrum", theme) });
-    }
-    if (traces.compare) {
-      list.push({ key: "compare", label: compareLabel, color: colour("compare", theme) });
-    }
-    if (traces.fit) {
-      list.push({ key: "fit", label: "Fit", color: colour("fit", theme) });
-    }
-    if (traces.baseline) {
-      list.push({ key: "baseline", label: "Baseline", color: colour("baseline", theme) });
-    }
-    if (traces.residual) {
-      list.push({ key: "residual", label: "Residual", color: colour("residual", theme) });
-    }
-    return list;
-  });
+  /** Legend entries, in the given order: the traces drawn. */
+  const legendSeries = $derived(traces.filter((t) => ppm && t.data.length === ppm.length));
+  const actualShowLegend = $derived(showLegend && legendSeries.length > 1);
 
-  const hasMultipleTraces = $derived(legendSeries.length > 1);
-  const actualShowLegend = $derived(showLegend && hasMultipleTraces);
-
-  function toggleSeries(key: keyof typeof traceVis) {
-    traceVis[key] = !traceVis[key];
+  /** A legend swatch: the trace's colour and dash as a CSS background. */
+  function swatch(t: PlotTrace): string {
+    const c = strokeOf(t, theme);
+    if (!t.dash) return `background:${c}`;
+    const [on, off] = t.dash;
+    return `background:repeating-linear-gradient(90deg, ${c} 0 ${on}px, transparent ${on}px ${on + off}px)`;
   }
 
   let menuOpen = $state(false);
@@ -443,9 +396,9 @@
     off.style.width = `${baseW * scale}px`;
     off.style.height = `${baseH * scale}px`;
     document.body.appendChild(off);
-    const vis = visibleTraces();
-    const tmpOpts = buildOptions(baseW * scale, baseH * scale);
-    const tmp = new uPlot(tmpOpts, dataArrays(ppm, vis) as unknown as uPlot.AlignedData, off);
+    const drawn = drawnTraces();
+    const tmpOpts = buildOptions(baseW * scale, baseH * scale, drawn);
+    const tmp = new uPlot(tmpOpts, dataArrays(ppm, drawn.map((t) => t.data)) as unknown as uPlot.AlignedData, off);
     const src = off.querySelector("canvas") as HTMLCanvasElement | null;
     if (!src) {
       tmp.destroy();
@@ -487,15 +440,9 @@
         yHi = s.max as number;
       }
     }
-    const vis = visibleTraces();
     return renderSpectrumSvg({
       ppm,
-      spectrum: vis.spectrum,
-      compare: vis.compare,
-      compareLabel,
-      fit: vis.fit,
-      baseline: vis.baseline,
-      residual: vis.residual,
+      traces: legendSeries,
       ppmRange,
       yRange: [yLo, yHi],
       voxel,
@@ -559,7 +506,7 @@
     ro.observe(container);
     // Mount an empty plot so the panel shows an axis frame from the start
     // (matches how NiiVue mounts a blank canvas before any volume loads).
-    buildPlot(placeholderData());
+    buildPlot(placeholderData(), []);
     return () => {
       ro.disconnect();
       plot?.destroy();
@@ -576,16 +523,14 @@
     void theme;
     void showRefs; void showZeroLine;
     void lineWidth; void fontSize;
-    void traceVis.spectrum; void traceVis.compare; void traceVis.fit; void traceVis.baseline; void traceVis.residual;
-    void compareLabel;
-    const vis = visibleTraces();
-    const haveAnyTrace = !!(vis.spectrum ?? vis.compare ?? vis.fit ?? vis.baseline ?? vis.residual);
-    if (!ppm || !haveAnyTrace) {
+    void traces;
+    const drawn = drawnTraces();
+    if (!ppm || drawn.length === 0) {
       // No real data. If the plot still shows the last voxel's traces (a new
       // study, or one without spectra), swap it for the empty frame once;
       // otherwise the placeholder is already up and is left alone.
       if (showingData) {
-        buildPlot(placeholderData());
+        buildPlot(placeholderData(), []);
         showingData = false;
       }
       return;
@@ -593,7 +538,7 @@
     // Real data — rebuild with the actual traces. We always rebuild rather
     // than setData because uPlot's y-axis can get stuck in `u-off` state
     // when transitioning from all-null traces.
-    buildPlot(dataArrays(ppm, vis) as unknown as uPlot.AlignedData);
+    buildPlot(dataArrays(ppm, drawn.map((t) => t.data)) as unknown as uPlot.AlignedData, drawn);
     showingData = true;
   });
 </script>
@@ -631,17 +576,11 @@
   </div>
   {#if actualShowLegend}
     <div class="custom-legend">
-      {#each legendSeries as s}
-        <button
-          type="button"
-          class="legend-item"
-          class:off={!traceVis[s.key]}
-          onclick={() => toggleSeries(s.key)}
-          title={`Toggle ${s.label} visibility`}
-        >
-          <span class="legend-marker" style="background-color: {s.color}"></span>
+      {#each legendSeries as s (s.key)}
+        <span class="legend-item">
+          <span class="legend-marker" style={swatch(s)}></span>
           <span class="legend-label">{s.label}</span>
-        </button>
+        </span>
       {/each}
     </div>
   {/if}
@@ -822,31 +761,17 @@
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    background: transparent;
-    border: none;
     color: #eee;
-    cursor: pointer;
     font: inherit;
     padding: 0.2rem 0.5rem;
-    border-radius: 4px;
-    transition: background 0.15s ease, opacity 0.15s ease;
   }
-  .legend-item:hover {
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .legend-item.off {
-    opacity: 0.35;
-  }
+  /* A short line in the trace's colour and dash, so identity is not colour alone. */
   .legend-marker {
-    width: 12px;
-    height: 12px;
-    border-radius: 2px;
+    width: 22px;
+    height: 3px;
     display: inline-block;
   }
   .spectrum.light .legend-item {
     color: #222;
-  }
-  .spectrum.light .legend-item:hover {
-    background: rgba(0, 0, 0, 0.05);
   }
 </style>
