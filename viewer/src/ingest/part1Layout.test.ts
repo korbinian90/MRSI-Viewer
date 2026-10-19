@@ -86,6 +86,18 @@ describe("part1SeriesName", () => {
     expect(part1SeriesName(role, walrus, new Set(["phive"] as const), { hasRaw: true, deepMaps: false })).toBe("Glu_walrus");
   });
 
+  it("reads Part2's clipped LCModel maps apart from the unclipped ones", () => {
+    expect(part1Role("r/maps/QualityAndOutlier_Clip/Cr+PCr_sd_clip_map.nii")).toEqual({
+      kind: "map",
+      run: "r",
+      folder: "QualityAndOutlier_Clip",
+      met: "Cr+PCr",
+      quantity: "sd",
+    });
+    expect(name("r/maps/QualityAndOutlier_Clip/NAA_amp_map.nii", walrus, both)).toBe("NAA_walrus_lcmodel_clip");
+    expect(name("r/maps/QualityAndOutlier_Clip/NAA_sd_clip_map.nii", walrus, new Set())).toBe("NAA_sd_walrus_lcmodel_clip");
+  });
+
   it("names the processed spectra Spectra when a run without lipid removal has no raw ones", () => {
     const role = part1Role("r/maps/SpecMap_Processed_real.nii.gz")!;
     const none = { ...walrus, suppression: "" };

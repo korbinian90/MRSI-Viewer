@@ -29,7 +29,8 @@
   } from "./ingest/b0Display";
   import { loadDmi, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
   import { ResliceCancelled, resliceToMrsiFrame, type Grid } from "./ingest/mrsiFrame";
-  import { loadSpecMap } from "./ingest/part1Layout";
+  import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
+  import { maskFromMap, maskMapName } from "./ingest/spectralMask";
   import {
     DEFAULT_MAP_COLORMAP,
     favouriteColormaps,
@@ -55,12 +56,11 @@
     defaultSpectralPpm,
     framesInPpmRange,
     frameToPpm,
-    frameToSlider,
     frameWindow,
     ppmToFrame,
-    sliderToFrame,
     spectralVolumeBytes,
     SpectralVolumeCancelled,
+    stepFrame,
     type SpectralComponent,
     type SpectralVolume,
   } from "./ingest/spectralVolume";
@@ -84,34 +84,34 @@
   import { readDicomProvenance } from "./ingest/provenanceDicom";
   import { pickedCubeVoxel, voxelInSeries } from "./ingest/seriesVoxel";
   import {
-    availableFitters,
-    compareSeriesKey,
-    DICOM_TWIN,
     entryForLabel,
     fitterOf,
     FITTER_INTERNAL,
     fullSpectrumKey,
-    isMeasuredMap,
-    pickPreferredVariant,
-    seriesKey,
     stripDicomTwin,
-    stripVariant,
-    studyVariants,
-    variantIn,
     variantOf,
     VARIANT_LABELS,
     type Fitter,
     type Variant,
   } from "./ingest/variants";
   import { OUTWARD_NAMES } from "./ui/outwardNames";
+  import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
+  import type { PlotTrace } from "./ui/plotData";
+  import {
+    defaultSelection,
+    referenceSeries,
+    selectionFor,
+    spectrumCatalog,
+    type SeriesItem,
+  } from "./ui/spectrumSeries";
   import { onMount, untrack } from "svelte";
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import PhaseDial from "./ui/PhaseDial.svelte";
+  import SeriesMenu from "./ui/SeriesMenu.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
-  import VariantPicker from "./ui/VariantPicker.svelte";
   import VersionBadge from "./ui/VersionBadge.svelte";
 
   let folderName = $state<string | null>(null);
@@ -208,13 +208,29 @@
   let smooth = $state(false);
   /** What the canvas shows: the three planes and the 3D render, or one of them. */
   let viewMode = $state<ViewMode>("multi");
+  /** The View choices with their keys, as niivue-vscode offers them. */
   const VIEW_MODES: [ViewMode, string, string][] = [
-    ["multi", "MULTI", "Axial, coronal and sagittal slices and the 3D render"],
-    ["axial", "AX", "Axial slice only"],
-    ["coronal", "COR", "Coronal slice only"],
-    ["sagittal", "SAG", "Sagittal slice only"],
-    ["render", "3D", "3D render only"],
+    ["axial", "Axial", "1"],
+    ["sagittal", "Sagittal", "2"],
+    ["coronal", "Coronal", "3"],
+    ["render", "Render", "4"],
+    ["multi", "Multiplanar + Render", "5"],
   ];
+  /** The order V steps through, NiiVue's own. */
+  const VIEW_CYCLE: ViewMode[] = ["axial", "coronal", "sagittal", "multi", "render"];
+
+  function onViewKey(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Keys typed into a field are its own; a slider or checkbox takes neither digits nor V.
+    const t = e.target;
+    if (t instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(t.type)) return;
+    if (t instanceof HTMLElement && (t.isContentEditable || ["TEXTAREA", "SELECT"].includes(t.tagName))) return;
+    const chosen = VIEW_MODES.find(([, , key]) => key === e.key);
+    if (chosen) viewMode = chosen[0];
+    else if (e.key.toUpperCase() === "V" && !e.repeat && !e.shiftKey) {
+      viewMode = VIEW_CYCLE[(VIEW_CYCLE.indexOf(viewMode) + 1) % VIEW_CYCLE.length];
+    }
+  }
   /** Cut the image along the MRSI grid: the base image is resliced onto its axes. */
   let mrsiFrameOn = $state(true);
   /** The base image on the MRSI axes, and the base and grid it was made for; null
@@ -251,23 +267,16 @@
   /** Why the selected base image or map could not be read, while it stays selected. */
   let baseLoadError = $state<string | null>(null);
   let mapLoadError = $state<string | null>(null);
-  let activeVariant = $state<Variant>("walrus");
-  /** Which fitter's Fits / Baselines / windowed series to show, when the
-   *  study holds both. Irrelevant, and ignored, when it holds one. */
-  let activeFitter = $state<Fitter>("phive");
+  /** The source of the maps the map side offers: a map folder, or a suppression and fitter. */
+  let activeMapSource = $state<string | null>(null);
   /** Value under the crosshair of the map on screen; null before a pick. */
   let mapValue = $state<MapReading | null>(null);
-  /** What produced the active variant's Spectra series; null until known. */
+  /** What produced the Spectra series of the plotted suppression; null until known. */
   let provenance = $state<ProvenanceRecord | null>(null);
   /** Model fit window in ppm [hi, lo] — the pipeline's default fit range
    *  [1.8, 4.1]. */
   const FIT_WINDOW_PPM: [number, number] = [4.1, 1.8];
-  // FIT-WINDOW toggle. Always restricts the displayed ppm range to the model
-  // fit window; when the selected suppression also ships a windowed series
-  // (Spectra_window*, spatially masked to the model VOI and spectrally
-  // cropped), it additionally switches the spectrum trace to that series.
-  // Defaults to on whenever such a series exists (see effect below); the user
-  // can override per suppression.
+  /** FIT-WINDOW: restrict the plotted ppm range to the model fit window. */
   let fitWindowOn = $state(false);
   /** "B0 correction (display)": shift uncorrected spectra by the B0 map. */
   let b0DisplayOn = $state(false);
@@ -283,12 +292,19 @@
   let fieldMapError = $state<string | null>(null);
   /** What the option did at the current voxel, shown above the plot. */
   let b0Status = $state<string | null>(null);
-  // Last pick is kept so that toggling activeVariant re-extracts the spectrum
-  // at the same voxel from the new cubes.
+  // Last pick is kept so that a change of the checked series re-reads the
+  // spectra at the same voxel.
   let lastPick = $state<PickedVoxel | null>(null);
 
-  /** Spectral-point view: the canvas shows the spectra at one ppm in place of the map. */
-  let spectralOn = $state(false);
+  /** The map side's sources that show a spectrum series at one ppm, as it is
+   *  and within the fit mask. */
+  const SPECTRA_SOURCE = "spectra";
+  const SPECTRA_MASKED_SOURCE = "spectra-masked";
+  const isSpectraSource = (key: string | null) => key === SPECTRA_SOURCE || key === SPECTRA_MASKED_SOURCE;
+  /** The fit mask of the masked spectral image, for one mask map, cube and cube geometry. */
+  let spectralMask = $state.raw<{ of: string; affine: Float64Array; mask: Uint8Array; inside: number } | null>(null);
+  /** The series the map side shows at one ppm when its source is the spectra. */
+  let spectralCubeName = $state<string | null>(null);
   /** The ppm the view shows, on a point of the cube's axis; kept across series. */
   let spectralPpm = $state<number | null>(null);
   /** The cube read as frames, and the overlay NiiVue loads from it. */
@@ -304,53 +320,29 @@
   let spectralWinHi = $state(1);
   /** The map whose window is left as it was when the map view returns. */
   let keepWindowOfMap: string | null = null;
-  let spectralSlider = $state<HTMLInputElement | null>(null);
 
 
   // Spectrum-panel data.
   let ppm = $state<Float32Array | null>(null);
-  /** Raw complex per-voxel traces — displayed traces are derived from these
-   *  via the current display mode + phase angle, so toggling the dial
-   *  re-renders without re-reading the cube. */
-  let spectrumRe = $state<Float32Array | null>(null);
-  let spectrumIm = $state<Float32Array | null>(null);
-  let fitRe = $state<Float32Array | null>(null);
-  let fitIm = $state<Float32Array | null>(null);
-  let baselineRe = $state<Float32Array | null>(null);
-  let baselineIm = $state<Float32Array | null>(null);
-  /** Gain applied to fit + baseline (and hence the residual) so the windowed-
-   *  grid group sits on the displayed spectrum's amplitude scale. Calibrated
-   *  spectrum-to-spectrum (windowed vs full series of the same voxel — the
-   *  same data on two grids), so the fit is never matched to the data it fits.
-   *  1 when the displayed spectrum IS the windowed series (same grid already)
-   *  or no windowed series exists to calibrate against.
-   *  Why: a fitter may emit its window on its own numeric scale — the gpufit
-   *  export ships fits ~4.2× larger than the full Spectra_walrus, so the
-   *  uncalibrated overlay towers over the spectrum and the residual is junk. */
-  let fitGroupScale = $state(1);
-  /** The mirror of fitGroupScale for the COMPARE overlay: puts the full-range
-   *  compare series onto the DISPLAYED series' scale when the windowed series
-   *  is shown (1 in the full-range view). Peak matching absorbs it anyway;
-   *  AUTO-SCALE needs it so "true relative amplitudes" hold across grids. */
-  let compareGridScale = $state(1);
-  /** Second full-range spectrum for the COMPARE overlay (raw vs suppressed),
-   *  resampled onto the primary's ppm axis and stored UNSCALED — the display
-   *  gain is applied reactively (see compareScale) so it can follow the
-   *  visible ppm window without re-reading the cube. */
-  let compareRe = $state<Float32Array | null>(null);
-  let compareIm = $state<Float32Array | null>(null);
-  /** Legend label for the compare trace ("raw", "walrus", ...). */
-  let compareSeriesLabel = $state("compare");
-  /** COMPARE toggle: overlay the other full-range spectrum. */
-  let compareOn = $state(false);
-  /** AUTO-SCALE toggle for the COMPARE overlay. Off (default): the overlay is
-   *  gain-matched to the primary within the visible window (individual
-   *  scaling). On: no display gain — every trace keeps its true relative
-   *  amplitude on one common autoscaled axis, so the real suppression factor
-   *  (e.g. how much water WALRUS removed) is visible. The grid calibrations
-   *  (fitGroupScale / compareGridScale) still apply: they restore the true
-   *  common scale across grids rather than choosing a display gain. */
-  let autoScaleOn = $state(false);
+  /** The checked series at the picked voxel, complex and on the plot's ppm
+   *  axis; the plotted lines are derived from these through the display mode
+   *  and phase, so turning the dial re-renders without re-reading the cubes. A
+   *  residual holds its input here and its fit in `fitRe` / `fitIm`.
+   *  `calibration` puts a fitter's window, fit, baseline and residual onto the
+   *  amplitude scale of its suppression's full spectrum, measured on the same
+   *  voxel's two grids: a fitter may write its window on its own numeric scale
+   *  (one export wrote fits about 4.2 times the full spectrum). */
+  let voxelTraces = $state<
+    { item: SeriesItem; re: Float32Array; im: Float32Array; fitRe?: Float32Array; fitIm?: Float32Array; calibration: number }[]
+  >([]);
+  /** The series checked for the plot, by catalog key. */
+  let checkedSeries = $state<Set<string>>(new Set());
+  /** The last selection, kept for the next study where its series exist. */
+  let rememberedSeries: Set<string> | null = null;
+  /** MATCH PEAKS: scale each spectrum, and the fitter series of its
+   *  suppression with it, so it peaks with the main one within the visible
+   *  ppm range. Off: true amplitudes. */
+  let matchPeaksOn = $state(false);
   /** ppm range [hi, lo] cropped to the model-fit window, or null for default. */
   let activePpmRange = $state<[number, number] | null>(null);
   /** Display mode for complex spectra. "real" = Re{·e^(iθ)}, "imag" = Im{·},
@@ -360,9 +352,9 @@
    *  the dial that produces Real ↔ Imag at θ=0 ↔ π/2). */
   let phaseRad = $state(0);
   /** Stable y-axis mode. When true, the plot's y-range is fixed to
-   *  [-max(|·|), +max(|·|)] computed from the complex traces — phase-
-   *  invariant, so rotating the dial / switching voxels doesn't move the
-   *  axis. When false, the axis autoscales with 10% padding. Defaults on
+   *  [-max(|·|), +max(|·|)] computed from the complex traces within the
+   *  visible ppm range — phase-invariant, so rotating the dial doesn't move
+   *  the axis. When false, the axis autoscales with 10% padding. Defaults on
    *  because that's what you want for figure-quality output. */
   let stableAxis = $state(true);
   /** Signal range [lo, hi] dragged on the plot; overrides STABLE-AXIS and the autoscale. */
@@ -385,15 +377,6 @@
   let ppmLoInput = $state<number | null>(null);
   let lineWidth = $state(1.0);    // multiplier on the base widths
   let fontSize = $state(11);       // px — affects axis labels + legend
-  /** Per-trace visibility. residual is OFF by default — most figures don't
-   *  show it. */
-  let traceVis = $state({
-    spectrum: true,
-    compare: true,
-    fit: true,
-    baseline: true,
-    residual: false,
-  });
   /** Multiplier on canvas dimensions when exporting PNG. 1 = current viewport
    *  resolution; 2-4 makes slide- and paper-suitable bitmaps. */
   let pngScale = $state(2);
@@ -415,113 +398,130 @@
     return activePpmRange ?? undefined;
   });
 
-  /** Display gain for the COMPARE trace: matches its peak magnitude to the
-   *  primary's within the VISIBLE ppm window, so restricting the view (fit
-   *  window, manual ppm bounds, drag-select) rescales the overlay to the
-   *  section being compared. Over the water-free fit window this makes raw vs
-   *  suppressed directly comparable; over the full range it reproduces the
-   *  per-trace max normalisation. Pure gain: phase-invariant, zero-preserving.
-   *  Falls back to the whole axis when the window holds no usable samples. */
-  const compareScale = $derived.by(() => {
-    // True relative amplitudes: only the cross-grid calibration, no display
-    // gain. (In matched mode the peak match below absorbs the grid factor,
-    // so it needs no explicit compareGridScale term.)
-    if (autoScaleOn) return compareGridScale;
+  const FITTER_LABELS = Object.fromEntries(
+    (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
+  ) as Record<Fitter, string>;
+
+  /** The series the study offers the plot, with their labels, colours and line styles. */
+  const catalog = $derived(spectrumCatalog(spectraCubes.keys(), FITTER_LABELS));
+
+  /** MATCH PEAKS gains: for each drawn spectrum and fitted window, the ratio of
+   *  the main spectrum's peak |.| to its own within the visible ppm range (the
+   *  whole axis when that range holds no samples of one of them). */
+  const matchGains = $derived.by((): Map<string, number> => {
+    const out = new Map<string, number>();
     const ax = ppm;
-    const sr = spectrumRe;
-    const si = spectrumIm;
-    const cr = compareRe;
-    const ci = compareIm;
-    if (!ax || !sr || !si || !cr || !ci) return 1;
-    const gainOver = (r: [number, number] | undefined): number => {
-      let mp = 0;
-      let mc = 0;
+    if (!matchPeaksOn || !ax) return out;
+    const range = effectivePpmRange;
+    const peak = (t: (typeof voxelTraces)[number], r: [number, number] | undefined) => {
+      let m = 0;
       for (let i = 0; i < ax.length; i++) {
         if (r && (ax[i] > r[0] || ax[i] < r[1])) continue;
-        const pm = Math.hypot(sr[i], si[i]);
-        if (pm > mp) mp = pm;
-        if (Number.isFinite(cr[i])) {
-          const cm = Math.hypot(cr[i], ci[i]);
-          if (cm > mc) mc = cm;
-        }
+        const v = Math.hypot(t.re[i], t.im[i]) * t.calibration;
+        if (v > m) m = v;
       }
-      return mp > 0 && mc > 0 ? mp / mc : 0;
+      return m;
     };
-    return gainOver(effectivePpmRange) || gainOver(undefined) || 1;
-  });
-
-  /** Legend label for the compare trace, with the applied gain made explicit
-   *  — its amplitude is a display choice, not data. */
-  const compareDisplayLabel = $derived.by(() => {
-    const k = compareScale;
-    // AUTO-SCALE shows the true (grid-calibrated) amplitude — that is not an
-    // arbitrary display gain, so no × factor is advertised.
-    if (!compareRe || autoScaleOn || !Number.isFinite(k) || k === 1) return compareSeriesLabel;
-    const kTxt = k >= 100 || k < 0.01 ? k.toExponential(1) : k.toPrecision(2);
-    return `${compareSeriesLabel} ×${kTxt}`;
-  });
-
-  /** Multiply a rotated trace by a pure gain. k > 0 commutes with both the
-   *  phase rotation and |·|, so this is display-mode independent. rotatedReal
-   *  returns a fresh array, so in-place scaling never touches cached voxels. */
-  function scaledTrace(t: Float32Array | null, k: number): Float32Array | null {
-    if (!t || k === 1 || !Number.isFinite(k)) return t;
-    for (let i = 0; i < t.length; i++) t[i] *= k;
-    return t;
-  }
-
-  const spectrumTrace = $derived(rotatedProjection(spectrumRe, spectrumIm, displayMode, phaseRad));
-  const compareTrace = $derived(
-    scaledTrace(rotatedProjection(compareRe, compareIm, displayMode, phaseRad), compareScale),
-  );
-  const fitTrace = $derived(
-    scaledTrace(rotatedProjection(fitRe, fitIm, displayMode, phaseRad), fitGroupScale),
-  );
-  const baselineTrace = $derived(
-    scaledTrace(rotatedProjection(baselineRe, baselineIm, displayMode, phaseRad), fitGroupScale),
-  );
-  const residualTrace = $derived.by(() => {
-    if (!spectrumTrace || !fitTrace) return null;
-    const n = spectrumTrace.length;
-    const out = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      out[i] = spectrumTrace[i] - fitTrace[i];
+    const spectra = voxelTraces.filter((t) => t.item.kind === "spectrum" || t.item.kind === "window");
+    const main = spectra[0];
+    if (!main) return out;
+    for (const t of spectra) {
+      const ratio = (r: [number, number] | undefined) => {
+        const a = peak(main, r);
+        const b = peak(t, r);
+        return a > 0 && b > 0 ? a / b : 0;
+      };
+      out.set(t.item.key, ratio(range) || ratio(undefined) || 1);
     }
     return out;
   });
 
-  /** Phase-invariant max magnitude across all complex traces — feeds the
-   *  stable-axis range. Fit/baseline enter at their displayed (calibrated)
-   *  gain. Returns 0 when no traces are present. */
-  function maxComplexMagnitude(): number {
-    let m = 0;
-    const scan = (re: Float32Array | null, im: Float32Array | null, k = 1) => {
-      if (!re || !im) return;
-      const n = re.length;
-      for (let i = 0; i < n; i++) {
-        const v = Math.hypot(re[i], im[i]) * k;
-        if (v > m) m = v;
-      }
-    };
-    scan(spectrumRe, spectrumIm);
-    scan(fitRe, fitIm, fitGroupScale);
-    scan(baselineRe, baselineIm, fitGroupScale);
-    // In AUTO-SCALE mode the compare overlay keeps its true (grid-calibrated)
-    // amplitude, so the stable axis must widen to fit it (NaN samples from
-    // resampling compare fail the > test and are skipped naturally).
-    if (autoScaleOn) scan(compareRe, compareIm, compareGridScale);
-    return m;
+  /** The MATCH PEAKS gain of a drawn series: its own as a spectrum or fitted
+   *  window, else that of its fitted window, else of its suppression's full
+   *  spectrum. A fit is never matched to the data it fits. */
+  function matchGainOf(t: (typeof voxelTraces)[number]): number {
+    const g = matchGains;
+    if (g.size === 0) return 1;
+    if (g.has(t.item.key)) return g.get(t.item.key)!;
+    const win = catalog.find((s) => s.kind === "window" && s.variant === t.item.variant && s.fitter === t.item.fitter);
+    if (win && g.has(win.key)) return g.get(win.key)!;
+    return (t.item.full && g.get(t.item.full)) || 1;
   }
 
-  /** Y-range passed to Spectrum.svelte when stable-axis is on. Null lets
+  function toggleSeries(key: string): void {
+    const next = new Set(checkedSeries);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    checkedSeries = next;
+    rememberedSeries = next;
+  }
+
+  /** The study's starting selection; the main spectrum alone when its windowed series are mis-scaled. */
+  function startingSeries(offered: SeriesItem[], remembered: Set<string> | null): Set<string> {
+    const main = offered.find((s) => s.kind === "spectrum");
+    return gridWarning && main ? new Set([main.key]) : remembered ? selectionFor(offered, remembered) : defaultSelection(offered);
+  }
+
+  function resetSeries(): void {
+    checkedSeries = startingSeries(catalog, null);
+    rememberedSeries = null;
+  }
+
+  /** MATCH PEAKS needs two spectra or fitted windows to match. */
+  const matchable = $derived(
+    catalog.filter((s) => checkedSeries.has(s.key) && (s.kind === "spectrum" || s.kind === "window")).length > 1,
+  );
+
+  function fmtGain(k: number): string {
+    return k >= 100 || k < 0.01 ? k.toExponential(1) : k.toPrecision(2);
+  }
+
+  /** The plotted lines, in catalog order: projected, calibrated and matched. */
+  const plotTraces = $derived.by((): PlotTrace[] => {
+    const mainKey = catalog.find((s) => s.kind === "spectrum")?.key;
+    return voxelTraces.map((t) => {
+      const gain = matchGainOf(t);
+      const k = t.calibration * gain;
+      const data = rotatedProjection(t.re, t.im, displayMode, phaseRad)!;
+      if (t.fitRe && t.fitIm) {
+        const fit = rotatedProjection(t.fitRe, t.fitIm, displayMode, phaseRad)!;
+        for (let i = 0; i < data.length; i++) data[i] -= fit[i];
+      }
+      if (k !== 1 && Number.isFinite(k)) for (let i = 0; i < data.length; i++) data[i] *= k;
+      return {
+        key: t.item.key,
+        label: gain !== 1 && Number.isFinite(gain) ? `${t.item.label} ×${fmtGain(gain)}` : t.item.label,
+        data,
+        colour: t.item.colour,
+        dash: t.item.dash,
+        width: t.item.width,
+        layer: t.item.kind === "spectrum" ? (t.item.key === mainKey ? 1 : 0) : 2,
+      };
+    });
+  });
+
+  /** Y-range passed to Spectrum.svelte when stable-axis is on: the largest |.|
+   *  of the drawn series at their drawn gains within the visible ppm range
+   *  (the whole axis when that holds no samples), phase-invariant. Null lets
    *  the spectrum component fall back to its autoscaling behaviour. */
   const stableYRange = $derived.by<[number, number] | null>(() => {
-    if (!stableAxis) return null;
-    // Re-read traces so this derived recomputes when they change.
-    void spectrumRe; void spectrumIm;
-    void fitRe; void fitIm;
-    void baselineRe; void baselineIm;
-    const m = maxComplexMagnitude();
+    const ax = ppm;
+    if (!stableAxis || !ax) return null;
+    const largest = (r: [number, number] | undefined) => {
+      let m = 0;
+      for (const t of voxelTraces) {
+        const k = t.calibration * matchGainOf(t);
+        for (let i = 0; i < ax.length; i++) {
+          if (r && (ax[i] > r[0] || ax[i] < r[1])) continue;
+          const re = t.fitRe ? t.re[i] - t.fitRe[i] : t.re[i];
+          const im = t.fitIm ? t.im[i] - t.fitIm[i] : t.im[i];
+          const v = Math.hypot(re, im) * k;
+          if (v > m) m = v;
+        }
+      }
+      return m;
+    };
+    const m = largest(effectivePpmRange) || largest(undefined);
     if (!Number.isFinite(m) || m === 0) return null;
     return [-m, m];
   });
@@ -575,12 +575,7 @@
     voxelNotes = [];
     lastPick = null;
     ppm = null;
-    spectrumRe = null;
-    spectrumIm = null;
-    fitRe = null;
-    fitIm = null;
-    baselineRe = null;
-    baselineIm = null;
+    voxelTraces = [];
     spectraCubes = new Map();
     mapCache.clear();
     voxelCache.clear();
@@ -849,23 +844,20 @@
 
     // Reset study-specific display states
     selectedMapName = null;
+    activeMapSource = null;
     activeMap = null;
     lastPick = null;
     mapValue = null;
     ppm = null;
-    spectrumRe = null;
-    spectrumIm = null;
-    fitRe = null;
-    fitIm = null;
-    baselineRe = null;
-    baselineIm = null;
+    voxelTraces = [];
     cubeVoxel = null;
     voxelNotes = [];
     b0DisplayOn = false;
     fieldMap = null;
     fieldMapError = null;
     b0Status = null;
-    spectralOn = false;
+    spectralCubeName = null;
+    spectralMask = null;
     spectralPpm = null;
     yZoom = null;
     gridGeom = null;
@@ -902,9 +894,8 @@
         spectraCubes = loaded;
         gridWarning = await checkSpectralGrids(loaded).catch(() => null);
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
-        // A study of maps only (Part2's LCModel maps) takes the variant its maps name.
-        activeVariant = pickPreferredVariant(studyVariants(loaded.keys(), studyGroup.maps.keys()));
-        activeFitter = availableFitters(loaded.keys())[0] ?? "phive";
+        // Mis-scaled windowed series start hidden: the full spectrum alone.
+        checkedSeries = startingSeries(spectrumCatalog(loaded.keys(), FITTER_LABELS), rememberedSeries);
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
@@ -1043,14 +1034,10 @@
     ppmLoInput = lo;
   }
 
-  // Reactively re-extract the spectrum when the variant or fit-window toggle
-  // changes (same voxel, different series). We re-read both here so Svelte
-  // tracks them.
+  // Re-read the spectra at the same voxel when the checked series or the B0
+  // correction change.
   $effect(() => {
-    activeVariant;
-    activeFitter;
-    fitWindowOn;
-    compareOn;
+    checkedSeries;
     b0DisplayOn;
     fieldMap;
     if (lastPick) updateSpectrumPanel(lastPick);
@@ -1091,7 +1078,7 @@
         ? "Nothing records whether the spectrum shown is B0-corrected already, so the correction is not offered."
       : !b0Shiftable
         ? "Nothing on screen to correct: the spectrum shown is B0-corrected already, or is a fit-window slice. " +
-          "Show the raw spectra (no suppression), or overlay them with RAW SPECTRA, to correct them for display."
+          "Check the raw spectra (no suppression) to correct them for display."
       : fieldMapError
         ? fieldMapError
         : "Shift each spectrum that is not B0-corrected yet (the scanner's raw Spectra) by its voxel's value in " +
@@ -1099,50 +1086,18 @@
           "Display only; series the pipeline already corrected are left as they are.",
   );
 
-  // Whether the currently selected suppression actually ships a windowed
-  // (Spectra_window*) series. Drives the FIT-WINDOW default and decides
-  // whether the toggle also switches series or only restricts the range.
-  const windowedAvailable = $derived.by(() =>
-    spectraCubes.has(seriesKey(spectraCubes, "Spectra_window", activeVariant, activeFitter)),
-  );
+  /** Whether the study holds a fitted window, whose ppm range FIT-WINDOW shows. */
+  const hasFittedWindow = $derived(catalog.some((s) => s.kind === "window"));
 
-  /** FIT-WINDOW switches the displayed series to the windowed one only when
-   *  it exists; for suppressions without one (e.g. raw) the toggle is a pure
-   *  ppm-range restriction on the full series. */
-  const useWindowedSeries = $derived(fitWindowOn && windowedAvailable);
-
-  // Start with FIT-WINDOW active only when the selected suppression ships a
-  // windowed series AND that series is trustworthy. When checkSpectralGrids has
-  // flagged the windowed series as mis-scaled (zero-padded instead of placed on
-  // the ppm grid), default to the full-range series instead: it covers the whole
-  // spectrum, is present in every reconstructed voxel, and is unaffected by that
-  // defect. The toggle stays enabled either way so the windowed view is one
-  // click away.
-  //
-  // Only depends on `windowedAvailable` / `gridWarning`, so switching
-  // suppression or loading new data resets the default, while a manual toggle
-  // within the same suppression sticks.
+  // FIT-WINDOW starts on for a study with a fitted window, unless
+  // checkSpectralGrids found it mis-scaled; a manual toggle sticks until the
+  // next study.
   $effect(() => {
-    fitWindowOn = windowedAvailable && !gridWarning;
+    fitWindowOn = hasFittedWindow && !gridWarning;
   });
 
-  // The windowed-series view is the fit-inspection view: spectrum, fit,
-  // baseline AND residual belong on it, so switch the residual on when
-  // entering it (and off again for the full-range view, where it mostly
-  // duplicates the spectrum). A manual legend toggle afterwards sticks until
-  // the mode changes again.
-  $effect(() => {
-    traceVis.residual = useWindowedSeries;
-  });
-
-  const variants = $derived(studyVariants(spectraCubes.keys(), studyGroup?.maps.keys() ?? []));
-  const fitters = $derived(availableFitters(spectraCubes.keys()));
-  const FITTER_LABELS = Object.fromEntries(
-    (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
-  ) as Record<Fitter, string>;
-
-  // A spectra DICOM header read costs a few MB, and the panel asks again on
-  // every variant, map or compare change.
+  // A spectra DICOM header read costs a few MB, and the panel asks again
+  // whenever the map or the checked series change.
   const dicomProvenanceCache = new WeakMap<File, Promise<DicomProvenanceFields | null>>();
   function dicomProvenanceOf(file: File | null | undefined): Promise<DicomProvenanceFields | null> {
     if (!file || file.name.endsWith(".nii") || file.name.endsWith(".nii.gz")) {
@@ -1156,7 +1111,7 @@
     return hit;
   }
 
-  /** Provenance of the active variant's Spectra series, from its NIfTI-MRS
+  /** Provenance of a variant's Spectra series, from its NIfTI-MRS
    *  companion or DICOM header, the study meta.json and the series names, plus
    *  the step record of each series on display. */
   async function studyProvenance(
@@ -1170,7 +1125,7 @@
     const first = (seriesName ? g.spectra.get(seriesName)?.[0]?.file : null) ?? null;
     const isNifti = (file: File) => file.name.endsWith(".nii") || file.name.endsWith(".nii.gz");
     const specDicom = first && !isNifti(first) ? first : null;
-    // Only names of the active variant and fitter describe what is shown.
+    // Only names of this variant and fitter describe what is shown.
     const ours = (key: string) => {
       const n = stripDicomTwin(key);
       return variantOf(n) === v && (!f || (fitterOf(n) ?? f) === f);
@@ -1213,30 +1168,28 @@
 
   $effect(() => {
     const g = studyGroup;
-    const v = activeVariant;
-    const f = fitters.length > 1 ? activeFitter : null;
-    if (!g || spectraCubes.size === 0) {
+    const ref = referenceSeries(catalog, checkedSeries);
+    if (!g || spectraCubes.size === 0 || !ref) {
       provenance = null;
       return;
     }
+    const on = catalog.filter((s) => checkedSeries.has(s.key));
+    // The fitter named in the record: that of the first checked fitter series,
+    // when the study has more than one.
+    const fitters = new Set(catalog.map((s) => s.fitter).filter((f) => f !== null));
+    const f = fitters.size > 1 ? (on.find((s) => s.fitter !== null)?.fitter ?? null) : null;
     // The series on display, in the order the panel lists them.
     const shown: { role: string; name: string }[] = [];
     const add = (role: string, name: string | null | undefined) => {
       if (name && !shown.some((s) => s.name === name)) shown.push({ role, name });
     };
     add("map", selectedMapName);
-    for (const [role, base] of [
-      ["fit", "Fits"],
-      ["baseline", "Baselines"],
-      ["windowed spectrum", "Spectra_window"],
-      ["spectrum", "Spectra"],
-    ]) {
-      const key = base === "Spectra" ? fullSpectrumKey(g.spectra, v, f) : seriesKey(g.spectra, base, v, f);
-      if (g.spectra.has(key)) add(role, key);
+    const ROLE = { fit: "fit", baseline: "baseline", window: "windowed spectrum", spectrum: "spectrum" } as const;
+    for (const kind of ["fit", "baseline", "window", "spectrum"] as const) {
+      for (const s of on) if (s.kind === kind) add(ROLE[kind], s.cube);
     }
-    if (compareOn && comparePair) add("compare", comparePair.cube.name);
     let stale = false;
-    studyProvenance(g, v, f, shown)
+    studyProvenance(g, ref.variant, f, shown)
       .then((rec) => {
         if (!stale) provenance = rec;
       })
@@ -1244,15 +1197,6 @@
     return () => {
       stale = true;
     };
-  });
-
-  /** The "other" full-range spectrum for the COMPARE overlay (see
-   *  compareSeriesKey). Available in every view — in the windowed view it is
-   *  resampled onto the windowed axis and shows across the fit window. */
-  const comparePair = $derived.by((): { cube: SpectraCube; label: string } | null => {
-    const pick = compareSeriesKey(spectraCubes, activeVariant);
-    const c = pick ? spectraCubes.get(pick.name) : undefined;
-    return c && pick ? { cube: c, label: pick.label } : null;
   });
 
   type Complex = { real: Float32Array; imag: Float32Array };
@@ -1270,21 +1214,30 @@
     return seriesB0(c.name, dicom?.processingHistory, header?.processingApplied);
   }
 
-  /** The cube the spectrum panel draws from, chosen as a pick chooses it. */
-  const displayedSpectrumCube = $derived.by((): SpectraCube | null => {
-    const fullCube = spectraCubes.get(fullSpectrumKey(spectraCubes, activeVariant, activeFitter));
-    const windowCube = spectraCubes.get(seriesKey(spectraCubes, "Spectra_window", activeVariant, activeFitter));
-    return (
-      (useWindowedSeries && windowCube ? windowCube : (fullCube ?? windowCube)) ??
-      (spectraCubes.size === 1 ? (spectraCubes.values().next().value ?? null) : null)
-    );
+  /** The cube the plot's ppm axis and the pick are taken from: that of the
+   *  first checked spectrum, else of the first checked fitter series. */
+  const referenceCube = $derived.by((): SpectraCube | null => {
+    const ref = referenceSeries(catalog, checkedSeries);
+    return (ref && spectraCubes.get(ref.cube)) ?? null;
+  });
+
+  /** The full spectra the display B0 correction would shift: the checked
+   *  spectra and the full spectrum a checked residual is taken from. */
+  const b0Targets = $derived.by((): SpectraCube[] => {
+    const keys = new Set<string>();
+    for (const s of catalog) {
+      if (!checkedSeries.has(s.key)) continue;
+      if (s.kind === "spectrum") keys.add(s.cube);
+      else if (s.kind === "residual" && s.input && catalog.some((c) => c.kind === "spectrum" && c.key === s.input)) {
+        keys.add(s.input);
+      }
+    }
+    return [...keys].map((k) => spectraCubes.get(k)).filter((c): c is SpectraCube => c !== undefined);
   });
 
   // Keeps b0Shiftable (declared with the other B0 state) in step with the screen.
   $effect(() => {
-    const targets = [displayedSpectrumCube, compareOn ? (comparePair?.cube ?? null) : null].filter(
-      (c): c is SpectraCube => c !== null,
-    );
+    const targets = b0Targets;
     let alive = true;
     const reasons = targets.map(unshiftableReason);
     void Promise.all(
@@ -1306,21 +1259,85 @@
    *  copy of the file's data, so the page holds about twice this. */
   const SPECTRAL_VOLUME_BUDGET = 512 * 1024 ** 2;
 
-  /** Voxel -> world geometry the spectral overlay is placed with: the one picks map through. */
-  const spectralAffine = $derived(
-    displayedSpectrumCube ? cubeToWorldAffine(displayedSpectrumCube, gridGeom) : null,
+  /** The series the map side can show at one ppm: those with geometry to
+   *  place them on the image and more than one spectral point. */
+  const spectralChoices = $derived(
+    catalog.filter((s) => {
+      const c = spectraCubes.get(s.cube);
+      return s.kind !== "residual" && !!c && c.shape[3] > 1 && cubeToWorldAffine(c, gridGeom) !== null;
+    }),
   );
 
-  /** Why the spectral-point view cannot be shown, or null. */
-  const spectralUnavailable = $derived(
-    !displayedSpectrumCube
-      ? "No spectra loaded."
-      : !spectralAffine
-        ? `${displayedSpectrumCube.name} carries no geometry to place it on the image.`
-        : displayedSpectrumCube.shape[3] < 2
-          ? `${displayedSpectrumCube.name} has a single spectral point.`
-          : null,
+  /** The series the spectral-point image shows, while the map side's source is the spectra. */
+  const spectralCube = $derived.by((): SpectraCube | null => {
+    if (!isSpectraSource(shownMapSource) || !spectralCubeName) return null;
+    return spectralChoices.some((s) => s.cube === spectralCubeName) ? (spectraCubes.get(spectralCubeName) ?? null) : null;
+  });
+
+  /** Spectral-point view: the canvas shows a series at one ppm in place of the map. */
+  const spectralOn = $derived(spectralCube !== null);
+
+  /** Voxel -> world geometry the spectral overlay is placed with: the one picks map through. */
+  const spectralAffine = $derived(spectralCube ? cubeToWorldAffine(spectralCube, gridGeom) : null);
+
+  /** The fitted map the masked spectral image takes its mask from: an amplitude
+   *  map of the first source that has one, outside the clipped LCModel maps,
+   *  whose zeros mark outliers rather than the voxels left unfitted. */
+  const spectralMaskMap = $derived.by((): { name: string; label: string } | null => {
+    if (!studyGroup) return null;
+    const names = [...studyGroup.maps.keys()];
+    const of = mapSourceInfo.sourceOf;
+    const fitted = names.filter((n) => of.get(n) !== EVERY_SOURCE);
+    const sources = mapSourceInfo.sources
+      .filter((src) => src.key !== `folder:${CLIPPED_MAP_FOLDER}` && !src.key.endsWith("lcmodel_clip") && src.key !== "other")
+      .map((src) => ({ key: src.key, names: names.filter((n) => of.get(n) === src.key) }));
+    // Labelled as the map picker labels each source.
+    const labels = new Map(sources.flatMap((src) => mapLabels(src.names, [fitted, src.names]).map((e) => [e.name, e.label])));
+    const name = maskMapName(sources, (n) => labels.get(n) ?? n);
+    if (!name) return null;
+    const source = mapSourceInfo.sources.find((src) => src.key === of.get(name));
+    return { name, label: `${labels.get(name) ?? name}${source ? ` (${source.label})` : ""}` };
+  });
+
+  const spectralMaskKey = $derived(
+    spectralCube && spectralMaskMap ? `${spectralMaskMap.name}|${spectralCube.name}` : null,
   );
+
+  // Read the mask when the masked image is asked for, once per mask map and cube.
+  $effect(() => {
+    const key = spectralMaskKey;
+    const cube = spectralCube;
+    const affine = spectralAffine;
+    const m = spectralMaskMap;
+    const g = studyGroup;
+    if (shownMapSource !== SPECTRA_MASKED_SOURCE || !key || !cube || !affine || !m || !g) return;
+    const done = untrack(() => spectralMask);
+    if (done?.of === key && done.affine === affine) return;
+    const files = g.maps.get(m.name);
+    if (!files) return;
+    let cancelled = false;
+    const cached = mapCache.get(m.name);
+    (cached ? Promise.resolve(cached) : loadMap(files.map((cf) => cf.file), m.name))
+      .then(async (map) => {
+        const scalar = fieldMapFromNifti(await readNiftiBuffer(map.niftiFile), m.name);
+        return maskFromMap(scalar, affine, [cube.shape[0], cube.shape[1], cube.shape[2]]);
+      })
+      .then((r) => {
+        if (cancelled) return;
+        if (r.inside === 0) {
+          spectralError = `${m.label} covers none of the voxels of ${cube.name}, so it gives no mask.`;
+          return;
+        }
+        spectralMask = { of: key, affine, ...r };
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        spectralError = `The mask could not be read from ${m.label}: ${e instanceof Error ? e.message : String(e)}`;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
 
   /** The spectral index the view shows, within the frames read. */
   const spectralFrame = $derived.by(() => {
@@ -1332,8 +1349,8 @@
     spectralVolume && spectralFrame !== null ? frameToPpm(spectralVolume.cube, spectralFrame) : null,
   );
 
-  /** The image on top of the base image: the spectral frames while that view is on. */
-  const shownOverlay = $derived(spectralOn ? spectralOverlay : activeMap);
+  /** The image on top of the base image: the spectral frames while the source is the spectra. */
+  const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : activeMap));
 
   function setDisplayMode(m: SpectralComponent): void {
     displayMode = m;
@@ -1347,24 +1364,41 @@
     }
   }
 
-  function toggleSpectralView(): void {
-    if (spectralOn) {
-      spectralOn = false;
-      return;
+  function chooseMapSource(key: string): void {
+    activeMapSource = key;
+    // The plotted spectrum first, else the first series offered.
+    if (isSpectraSource(key) && !spectralChoices.some((s) => s.cube === spectralCubeName)) {
+      const ref = referenceCube?.name;
+      spectralCubeName = spectralChoices.find((s) => s.cube === ref)?.cube ?? spectralChoices[0]?.cube ?? null;
     }
-    keepWindowOfMap = activeMap && mapDataRange ? activeMap.name : null;
-    spectralError = null;
-    // The image starts as magnitude; the plot shows the same, and REAL / IMAG switch both.
-    setDisplayMode("abs");
-    spectralOn = true;
   }
 
-  /** Show the frame nearest to `ppm` and keep the keyboard on the slider. */
+  // When the spectral-point view starts, the map's window is kept for its
+  // return, and the image starts as magnitude; the plot shows the same, and
+  // REAL / IMAG switch both.
+  let spectralWasOn = false;
+  $effect(() => {
+    const on = spectralOn;
+    if (on && !spectralWasOn) {
+      untrack(() => {
+        keepWindowOfMap = activeMap && mapDataRange ? activeMap.name : null;
+        spectralError = null;
+        setDisplayMode("abs");
+      });
+    }
+    spectralWasOn = on;
+  });
+
+  /** Show the frame nearest to `ppm`. */
   function pickSpectralPpm(at: number): void {
-    const cube = spectralVolume?.cube ?? displayedSpectrumCube;
+    const cube = spectralVolume?.cube ?? spectralCube;
     if (!cube) return;
     spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
-    spectralSlider?.focus({ preventScroll: true });
+  }
+
+  function stepSpectralPpm(side: "left" | "right"): void {
+    const v = spectralVolume;
+    if (v && spectralFrame !== null) spectralPpm = frameToPpm(v.cube, stepFrame(v.cube, v.frames, spectralFrame, side));
   }
 
   let spectralRead = 0;
@@ -1374,19 +1408,26 @@
   // once it rests. Switching off drops the volume; NiiVue frees its copy when the
   // map replaces it.
   $effect(() => {
-    const cube = displayedSpectrumCube;
+    const cube = spectralCube;
     const affine = spectralAffine;
     const component = displayMode;
     const phase = component === "abs" ? 0 : phaseRad;
+    // Null while the mask of the masked image is still read.
+    const mask =
+      shownMapSource !== SPECTRA_MASKED_SOURCE
+        ? undefined
+        : spectralMask && spectralMask.of === spectralMaskKey && spectralMask.affine === affine
+          ? spectralMask.mask
+          : null;
     const read = ++spectralRead;
-    if (!spectralOn || !cube || !affine) {
+    if (!spectralOn || !cube || !affine || mask === null) {
       spectralVolume = null;
       spectralOverlay = null;
       spectralProgress = null;
       spectralDataRange = null;
       return;
     }
-    const timer = setTimeout(() => void readSpectralVolume(read, cube, affine, component, phase), 150);
+    const timer = setTimeout(() => void readSpectralVolume(read, cube, affine, component, phase, mask), 150);
     return () => clearTimeout(timer);
   });
 
@@ -1396,11 +1437,13 @@
     affine: Float64Array,
     component: SpectralComponent,
     phase: number,
+    mask: Uint8Array | undefined,
   ): Promise<void> {
     const T = cube.shape[3];
     let at = spectralPpm;
     if (at === null) {
-      const mag = rotatedProjection(spectrumRe, spectrumIm, "abs", 0);
+      const t = voxelTraces.find((v) => v.item.kind !== "residual" && v.item.cube === cube.name);
+      const mag = t ? rotatedProjection(t.re, t.im, "abs", 0) : null;
       at = defaultSpectralPpm(cube, ppm, mag, effectivePpmRange);
       spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
     }
@@ -1419,11 +1462,12 @@
           if (read === spectralRead) spectralProgress = f;
         },
         cancelled: () => read !== spectralRead,
+        mask,
       });
       if (read !== spectralRead) return;
       spectralVolume = vol;
       const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
-      spectralOverlay = { name: `spectral:${read}`, label: `${cube.name} (${what})`, niftiFile: vol.file };
+      spectralOverlay = { name: `spectral:${read}`, label: `${cube.name} (${what}${mask ? ", masked" : ""})`, niftiFile: vol.file };
     } catch (e: unknown) {
       if (e instanceof SpectralVolumeCancelled || read !== spectralRead) return;
       spectralError = `Reading ${cube.name} for the spectral-point view failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -1444,15 +1488,16 @@
     return (
       `Holds ${Math.max(a, b).toFixed(2)} to ${Math.min(a, b).toFixed(2)} ppm ` +
       `(${v.frames[1] - v.frames[0]} of ${T} points): all of them would take ${mb} MB. ` +
-      `Switch the view off and on to hold the range the plot shows then.`
+      `Choose (none) and the series again to hold the range the plot shows then.`
     );
   });
 
   /** The MRSI grid the image is cut along: the spectra's, or for a study of
    *  maps alone the grid of the map on screen. */
   const mrsiGrid = $derived.by((): Grid | null => {
-    const c = displayedSpectrumCube;
-    if (c && spectralAffine) return { affine: spectralAffine, dims: [c.shape[0], c.shape[1], c.shape[2]] };
+    const c = referenceCube ?? spectraCubes.get(catalog[0]?.cube ?? "");
+    const affine = c ? cubeToWorldAffine(c, gridGeom) : null;
+    if (c && affine) return { affine, dims: [c.shape[0], c.shape[1], c.shape[2]] };
     return spectraCubes.size === 0 ? mapGrid : null;
   });
 
@@ -1539,12 +1584,6 @@
     return f && f.of === frameKey(base, grid) && f.volume ? f.volume : base;
   });
 
-  /** The overlay button names what it overlays: the raw spectra while a suppressed
-   *  variant is shown, the suppressed ones while the raw spectra are. */
-  const compareButtonLabel = $derived(
-    comparePair && comparePair.label !== "raw" ? `${comparePair.label.toUpperCase()} SPECTRA` : "RAW SPECTRA",
-  );
-
   /** Spectra read voxel by voxel from their files (scanner DICOMs); slow over a network share. */
   const cubesOnDisk = $derived([...spectraCubes.values()].filter((c) => !c.file.name.endsWith(".f32")));
   const onDiskBytes = $derived(
@@ -1581,26 +1620,22 @@
   }
 
   /**
-   * The display B0 correction at one voxel: the spectrum and compare traces
-   * shifted by the voxel's B0 map value where their series is not corrected
-   * yet, a status line for what was done, and a warning in `notes` for every
-   * series that should have been shifted but could not be.
+   * The display B0 correction at one voxel: each target spectrum shifted by
+   * the voxel's B0 map value where its series is not corrected yet (null where
+   * it is left as it is), a status line for what was done, and a warning in
+   * `notes` for every series that should have been shifted but could not be.
    */
   async function b0Corrected(
     map: FieldMap,
-    spectrumCube: SpectraCube,
+    refCube: SpectraCube,
     index: [number, number, number],
-    spec: Complex,
-    compareCube: SpectraCube | null,
-    cmp: Complex | null,
+    targets: [SpectraCube, Complex][],
     notes: string[],
-  ): Promise<{ spectrum: Complex | null; compare: Complex | null; status: string | null }> {
-    const targets: [SpectraCube, Complex][] = [[spectrumCube, spec]];
-    if (compareCube && cmp) targets.push([compareCube, cmp]);
+  ): Promise<{ shifted: (Complex | null)[]; status: string | null }> {
     const decisions = await Promise.all(targets.map(([c]) => b0DecisionOf(c)));
-    const at = fieldAtMm(map, voxelCentreMm(spectrumCube, gridGeom, index));
-    const out: (Complex | null)[] = [null, null];
-    const shifted: string[] = [];
+    const at = fieldAtMm(map, voxelCentreMm(refCube, gridGeom, index));
+    const out: (Complex | null)[] = targets.map(() => null);
+    const shifted: SpectraCube[] = [];
     const kept: string[] = [];
     let byName = false;
     targets.forEach(([c, v], i) => {
@@ -1620,67 +1655,41 @@
         return;
       }
       out[i] = shiftSpectrum(v, c, at.hz);
-      shifted.push(c.name);
+      shifted.push(c);
       byName ||= d.basis === "name";
     });
     const parts: string[] = [];
     if (shifted.length > 0 && at.ok) {
-      const ppmShift = b0ShiftPpm(at.hz, spectrumCube);
+      const ppmShift = b0ShiftPpm(at.hz, shifted[0]);
       const signed = (x: number, digits: number) => `${x >= 0 ? "+" : "-"}${Math.abs(x).toFixed(digits)}`;
       parts.push(
-        `${shifted.join(" and ")} shifted by ${signed(ppmShift, 3)} ppm ` +
+        `${shifted.map((c) => c.name).join(" and ")} shifted by ${signed(ppmShift, 3)} ppm ` +
           `(${map.name} ${signed(at.hz, 1)} Hz at voxel (${at.index.join(", ")}))`,
       );
       if (byName) parts.push("no B0 step recorded, so taken as uncorrected by name");
     }
     if (kept.length > 0) parts.push(`${kept.join(" and ")} already B0-corrected`);
     return {
-      spectrum: out[0],
-      compare: out[1],
+      shifted: out,
       status: parts.length > 0 ? `B0 correction (display): ${parts.join("; ")}.` : null,
     };
   }
 
+  function clearSpectrumPanel(): void {
+    ppm = null;
+    voxelTraces = [];
+    b0Status = null;
+  }
+
   async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
     const myToken = ++pickToken;
-    const series = (base: string) =>
-      spectraCubes.get(seriesKey(spectraCubes, base, activeVariant, activeFitter));
-    const fitCube = series("Fits");
-    const baselineCube = series("Baselines");
-    // Prefer the full Spectra series so the raw trace spans the whole spectral
-    // range and is present in every reconstructed voxel (the windowed series is
-    // spatially masked to the model VOI and spectrally cropped, so brain voxels
-    // outside the VOI would look empty). Fits/Baselines come at the windowed
-    // SpectralWidth (e.g. 2777.78 Hz) while full Spectra is wider (e.g. 3386.25
-    // Hz) at the same point count, so they are resampled onto the spectrum's ppm
-    // axis by physical ppm below (not index-aligned, which would stretch them
-    // off the peaks by the SW ratio).
-    // FIT-WINDOW (with a windowed series present) prefers the masked/cropped
-    // window series; otherwise use the full Spectra. Either way fall back to
-    // whichever exists so brain voxels outside the VOI (full only) and
-    // window-only exports both still render.
-    const fullCube = spectraCubes.get(fullSpectrumKey(spectraCubes, activeVariant, activeFitter));
-    const windowCube = series("Spectra_window");
-    const spectrumCube =
-      (useWindowedSeries && windowCube ? windowCube : (fullCube ?? windowCube)) ??
-      // DMI / single-cube studies don't use the Spectra/Fits/Baselines naming;
-      // fall back to the only cube present.
-      (spectraCubes.size === 1
-        ? spectraCubes.values().next().value
-        : undefined);
-
-    if (!spectrumCube) {
-      ppm = null;
-      spectrumRe = null;
-      spectrumIm = null;
-      fitRe = null;
-      fitIm = null;
-      baselineRe = null;
-      baselineIm = null;
-      compareRe = null;
-      compareIm = null;
+    const cat = catalog;
+    const on = cat.filter((s) => checkedSeries.has(s.key));
+    const ref = referenceSeries(cat, checkedSeries);
+    const refCube = ref ? spectraCubes.get(ref.cube) : undefined;
+    if (!ref || !refCube) {
+      clearSpectrumPanel();
       voxelNotes = [];
-      b0Status = null;
       return;
     }
 
@@ -1694,143 +1703,129 @@
     // scaling.
     // A null index means the click is outside the spectroscopy FOV: the panel is
     // cleared rather than filled from a less precise mapping.
-    const { index: cubeIdx, notes } = pickedCubeVoxel(gridGeom, spectrumCube, picked);
+    const { index: cubeIdx, notes } = pickedCubeVoxel(gridGeom, refCube, picked);
     voxelNotes = notes;
     if (!cubeIdx) {
-      ppm = null;
-      spectrumRe = null;
-      spectrumIm = null;
-      fitRe = null;
-      fitIm = null;
-      baselineRe = null;
-      baselineIm = null;
-      compareRe = null;
-      compareIm = null;
+      clearSpectrumPanel();
       cubeVoxel = null;
-      b0Status = null;
       return;
     }
     const [sx, sy, sz] = cubeIdx;
     cubeVoxel = { x: sx, y: sy, z: sz };
 
     // Every other series is read at the voxel that shows the same place, which
-    // is the same index only when it shares the spectrum's grid.
+    // is the same index only when it shares the reference's grid.
     const idx = cubeIdx;
-    const voxelOf = (cube: SpectraCube | null | undefined): [number, number, number] | null => {
-      if (!cube) return null;
-      const r = voxelInSeries(spectrumCube, idx, cube);
+    const voxelOf = (cube: SpectraCube): [number, number, number] | null => {
+      if (cube === refCube) return idx;
+      const r = voxelInSeries(refCube, idx, cube);
       if (r.note && !notes.includes(r.note)) notes.push(r.note);
       return r.ok ? r.index : null;
     };
-    const fitAt = voxelOf(fitCube);
-    const baselineAt = voxelOf(baselineCube);
+    const reads = new Map<string, Promise<Complex | null>>();
+    const read = (name: string | undefined): Promise<Complex | null> => {
+      const cube = name ? spectraCubes.get(name) : undefined;
+      if (!name || !cube) return Promise.resolve(null);
+      let hit = reads.get(name);
+      if (!hit) {
+        const at = voxelOf(cube);
+        hit = at ? getVoxel(cube, ...at) : Promise.resolve(null);
+        reads.set(name, hit);
+      }
+      return hit;
+    };
 
-    const cmpSel = compareOn ? comparePair : null;
-    const cmpAt = cmpSel ? voxelOf(cmpSel.cube) : null;
-    // Cross-grid calibration probe: the "other" grid's spectrum of the same
-    // voxel. Full view -> the windowed spectrum (calibrates fit/baseline onto
-    // the full scale); windowed view -> the full spectrum (calibrates the
-    // compare overlay onto the windowed scale). Skipped entirely when the
-    // windowed series is flagged mis-scaled (gridWarning): its ppm positions
-    // are untrustworthy, so the [4.1, 1.8] ppm integral would be garbage and
-    // the pre-calibration behaviour (scale 1) is the safe fallback.
-    let calCube: SpectraCube | null = null;
-    if (!gridWarning) {
-      if (windowCube && windowCube !== spectrumCube && (fitCube || baselineCube)) {
-        calCube = windowCube;
-      } else if (spectrumCube === windowCube && fullCube && cmpSel) {
-        calCube = fullCube;
+    // Cross-grid calibration, per fitter group: a fitter's window holds the
+    // same spectrum as its suppression's full series on another grid, so the
+    // ratio of their magnitude integrals over the fit window brings the
+    // window, fit, baseline and residual onto the full series' scale. Skipped
+    // when the windowed series are flagged mis-scaled (gridWarning), whose ppm
+    // positions make that integral meaningless, and when the two grids do not
+    // hold the same voxel, where it would scale by another voxel's signal.
+    const groups = new Map<string, { full: SpectraCube; window: SpectraCube; at: [number, number, number] }>();
+    for (const s of on) {
+      if (s.kind === "spectrum" || !s.full || gridWarning) continue;
+      const g = `${s.variant}|${s.fitter ?? ""}`;
+      if (groups.has(g)) continue;
+      const win = cat.find((w) => w.kind === "window" && w.variant === s.variant && w.fitter === s.fitter);
+      const full = spectraCubes.get(s.full);
+      const window = win ? spectraCubes.get(win.cube) : undefined;
+      if (!full || !window) continue;
+      const fullAt = voxelOf(full);
+      const r = fullAt ? voxelInSeries(full, fullAt, window) : null;
+      if (!fullAt || !r?.ok || r.note) {
+        const note =
+          `The ${s.fitter ? FITTER_LABELS[s.fitter] : VARIANT_LABELS[s.variant]} series are drawn without ` +
+          `scale calibration: ${window.name} is not on the grid of ${full.name}.`;
+        if (!notes.includes(note)) notes.push(note);
+        continue;
       }
-    }
-    // The calibration compares one voxel on two grids, so it needs that voxel
-    // on both; a looked-up neighbour would scale by another voxel's signal.
-    if (calCube) {
-      const r = voxelInSeries(spectrumCube, idx, calCube);
-      if (!r.ok || r.note) {
-        notes.push(
-          `The ${calCube === windowCube ? "fit and baseline" : "compare trace"} ` +
-            `${calCube === windowCube ? "are" : "is"} drawn without scale calibration: ` +
-            `${calCube.name} is not on the grid of ${spectrumCube.name}.`,
-        );
-        calCube = null;
-      }
+      groups.set(g, { full, window, at: r.index });
     }
     voxelNotes = [...notes];
 
+    // The display B0 correction shifts each uncorrected full spectrum drawn,
+    // also where a residual is taken from it.
+    const b0Cubes = b0DisplayOn && fieldMap ? b0Targets : [];
+
     try {
-      const read = (cube: SpectraCube | null | undefined, at: [number, number, number] | null) =>
-        cube && at ? getVoxel(cube, ...at) : Promise.resolve(null);
-      const [spec, fit, base, cmp, cal] = await Promise.all([
-        getVoxel(spectrumCube, sx, sy, sz),
-        read(fitCube, fitAt),
-        read(baselineCube, baselineAt),
-        read(cmpSel?.cube, cmpAt),
-        read(calCube, idx),
-      ]);
-      // A newer pick (or a variant change) superseded us — discard.
+      const values = await Promise.all(on.map((s) => Promise.all([read(s.cube), read(s.input)])));
+      const cal = await Promise.all(
+        [...groups.entries()].map(async ([g, { full, window, at }]) => {
+          const [f, w] = await Promise.all([read(full.name), getVoxel(window, ...at)]);
+          const a = f ? ppmWindowMagIntegral(f, full, FIT_WINDOW_PPM) : 0;
+          const b = ppmWindowMagIntegral(w, window, FIT_WINDOW_PPM);
+          return [g, a > 0 && b > 0 ? a / b : 1] as const;
+        }),
+      );
+      const b0Values = await Promise.all(b0Cubes.map((c) => read(c.name)));
+      // A newer pick (or a change of the checked series) superseded us.
       if (myToken !== pickToken) return;
-      const b0 = b0DisplayOn && fieldMap
-        ? await b0Corrected(fieldMap, spectrumCube, idx, spec, cmpSel?.cube ?? null, cmp, notes)
-        : null;
+      const calibration = new Map<string, number>(cal);
+      const b0Pairs: [SpectraCube, Complex][] = [];
+      b0Cubes.forEach((c, i) => {
+        const v = b0Values[i];
+        if (v) b0Pairs.push([c, v]);
+      });
+      const b0 = fieldMap && b0Pairs.length > 0 ? await b0Corrected(fieldMap, refCube, idx, b0Pairs, notes) : null;
       if (myToken !== pickToken) return;
+      const shifted = new Map<string, Complex>();
+      b0?.shifted.forEach((v, i) => {
+        if (v) shifted.set(b0Pairs[i][0].name, v);
+      });
       voxelNotes = [...notes];
       b0Status = b0?.status ?? null;
-      const specShown = b0?.spectrum ?? spec;
-      const cmpShown = b0?.compare ?? cmp;
-      const ax = ppmAxis(spectrumCube);
-      ppm = ax;
-      spectrumRe = specShown.real;
-      spectrumIm = specShown.imag;
-      // Cross-grid calibration. The windowed and full series hold the SAME
-      // spectrum on two grids, so the ratio of their magnitude integrals over
-      // the fit window is the scale factor between the grids (1.0 for a
-      // well-behaved export; ~0.24 for the gpufit output, whose window grid
-      // runs ~4.2× hotter than the full series). Full view: bring the
-      // windowed-grid fit/baseline onto the full scale. Windowed view:
-      // fit/baseline already share the displayed grid — instead bring the
-      // full-grid compare overlay onto the windowed scale.
-      fitGroupScale = 1;
-      compareGridScale = 1;
-      if (cal && calCube) {
-        const disp = ppmWindowMagIntegral(specShown, spectrumCube, FIT_WINDOW_PPM);
-        const other = ppmWindowMagIntegral(cal, calCube, FIT_WINDOW_PPM);
-        if (disp > 0 && other > 0) {
-          if (calCube === windowCube) {
-            fitGroupScale = disp / other;
-          } else {
-            compareGridScale = disp / other;
-          }
-        }
-      }
-      // Resample overlays onto the spectrum's ppm axis (see note above): they
-      // may carry a different SpectralWidth than the chosen spectrum series.
-      const fitR = fit && fitCube ? resampleOntoPpm(fit, fitCube, ax) : null;
-      const baseR =
-        base && baselineCube ? resampleOntoPpm(base, baselineCube, ax) : null;
-      fitRe = fitR?.real ?? null;
-      fitIm = fitR?.imag ?? null;
-      baselineRe = baseR?.real ?? null;
-      baselineIm = baseR?.imag ?? null;
 
-      // COMPARE overlay: resample the other spectrum onto this ppm axis and
-      // store it UNSCALED. The display gain (peak-matched within the visible
-      // ppm window) is applied reactively by compareScale, so narrowing the
-      // view rescales the overlay without re-reading the cube.
-      if (cmpShown && cmpSel) {
-        const cmpR = resampleOntoPpm(cmpShown, cmpSel.cube, ax);
-        compareRe = cmpR.real;
-        compareIm = cmpR.imag;
-        compareSeriesLabel = b0?.compare ? `${cmpSel.label}, B0 shifted` : cmpSel.label;
-      } else {
-        compareRe = null;
-        compareIm = null;
-      }
-      // Auto-crop the x-axis to the SPECTRUM's own non-zero extent (magnitude,
+      const ax = ppmAxis(refCube);
+      const onAxis = (name: string | undefined, v: Complex | null): Complex | null => {
+        const cube = name ? spectraCubes.get(name) : undefined;
+        if (!name || !cube || !v) return null;
+        const shown = shifted.get(name) ?? v;
+        return cube === refCube ? shown : resampleOntoPpm(shown, cube, ax);
+      };
+      const traces: typeof voxelTraces = [];
+      on.forEach((item, i) => {
+        const [v, input] = values[i];
+        const k = item.kind === "spectrum" ? 1 : (calibration.get(`${item.variant}|${item.fitter ?? ""}`) ?? 1);
+        if (item.kind === "residual") {
+          const fit = onAxis(item.cube, v);
+          const data = onAxis(item.input, input);
+          if (fit && data) {
+            traces.push({ item, re: data.real, im: data.imag, fitRe: fit.real, fitIm: fit.imag, calibration: k });
+          }
+          return;
+        }
+        const data = onAxis(item.cube, v);
+        if (data) traces.push({ item, re: data.real, im: data.imag, calibration: k });
+      });
+      ppm = ax;
+      voxelTraces = traces;
+      // Auto-crop the x-axis to the reference's own non-zero extent (magnitude,
       // so it's phase-independent). The full Spectra is non-zero across the
       // whole acquired range, so auto shows the full spectrum and only trims
       // exact-zero padding; a windowed/masked series would trim its zero tails.
-      const probeMag = rotatedProjection(specShown.real, specShown.imag, "abs", 0);
-      activePpmRange = computeActivePpmRange(ax, probeMag);
+      const main = traces.find((t) => t.item.key === ref.key) ?? traces[0];
+      activePpmRange = main ? computeActivePpmRange(ax, rotatedProjection(main.re, main.im, "abs", 0)) : null;
     } catch (e: unknown) {
       if (myToken !== pickToken) return;
       console.error("voxelSpectrum failed:", e);
@@ -1945,6 +1940,11 @@
     return Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : String(Number(v.toPrecision(5)));
   }
 
+  /** A voxel the masked spectral image leaves out reads NaN. */
+  function fmtSpectralValue(v: number | null): string {
+    return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v) ? "outside the mask" : fmtMapValue(v);
+  }
+
   function pickPreferredAnatomical(
     g: ClassifiedStudy,
   ): [string, ClassifiedFile[]] | null {
@@ -2048,93 +2048,54 @@
     return name;
   }
 
-  /** Longest run of consecutive underscore-separated tokens that occurs (in
-   *  the same order) in every input name. Returned as a list of tokens so we
-   *  can match it positionally inside each name regardless of what comes
-   *  before. Empty when the names have no common embedded token sequence.
-   *
-   *  This handles datasets where most maps are `<seq>_<metabolite>` but a
-   *  few outliers prefix the sequence with `fft_MRSpectroscopy_` or similar:
-   *  the longest run that is *embedded* in every name is the sequence name. */
-  function longestCommonTokenRun(names: string[]): string[] {
-    if (names.length < 2) return [];
-    const tokenArrays = names.map((n) => n.split("_"));
-    const first = tokenArrays[0];
-    let bestStart = 0;
-    let bestLen = 0;
-    for (let i = 0; i < first.length; i++) {
-      for (let len = first.length - i; len > bestLen; len--) {
-        const ok = tokenArrays.every((tokens) => {
-          if (tokens.length < len) return false;
-          outer: for (let k = 0; k <= tokens.length - len; k++) {
-            for (let m = 0; m < len; m++) {
-              if (tokens[k + m] !== first[i + m]) continue outer;
-            }
-            return true;
-          }
-          return false;
-        });
-        if (ok) {
-          bestStart = i;
-          bestLen = len;
-          break;
-        }
-      }
-    }
-    return first.slice(bestStart, bestStart + bestLen);
-  }
+  /** The map side's sources, and the source of each map. */
+  const mapSourceInfo = $derived.by(() => {
+    const entries = studyGroup
+      ? [...studyGroup.maps.entries()].map(([name, files]) => ({ name, folder: files[0]?.mapFolder }))
+      : [];
+    return mapSources(entries, FITTER_LABELS);
+  });
 
-  /** Drop everything up to (and including) the first occurrence of `run`
-   *  inside `name`. No-op when the run is empty or absent. */
-  function stripSequenceRun(name: string, run: string[]): string {
-    if (run.length === 0) return name;
-    const tokens = name.split("_");
-    outer: for (let k = 0; k <= tokens.length - run.length; k++) {
-      for (let m = 0; m < run.length; m++) {
-        if (tokens[k + m] !== run[m]) continue outer;
-      }
-      return tokens.slice(k + run.length).join("_");
-    }
-    return name;
-  }
+  /** The Source choices: the maps' sources (the measured maps alone when no
+   *  fitter made any), then the spectra. */
+  const sourceChoices = $derived([
+    ...(mapSourceInfo.sources.length > 0
+      ? mapSourceInfo.sources
+      : [...mapSourceInfo.sourceOf.values()].includes(EVERY_SOURCE)
+        ? [{ key: "measured", label: "Measured maps" }]
+        : []),
+    ...(spectralChoices.length > 0
+      ? [
+          ...(spectralMaskMap ? [{ key: SPECTRA_MASKED_SOURCE, label: "From spectra (masked)" }] : []),
+          { key: SPECTRA_SOURCE, label: "From spectra" },
+        ]
+      : []),
+  ]);
 
-  /** Maps visible in the picker for the currently-selected variant, with
-   *  pretty short labels (sequence prefix stripped, variant suffix stripped,
-   *  CRLB upper-cased). */
+  /** The source the map picker offers: the chosen one, else the first. */
+  const shownMapSource = $derived(
+    sourceChoices.find((s) => s.key === activeMapSource)?.key ?? sourceChoices[0]?.key ?? null,
+  );
+
+  /** Maps of the shown source and the measured maps, with short labels; the
+   *  protocol prefix is the one the study's fitted maps share, so a map keeps
+   *  its label across sources, else the one the source's maps share. */
   const pickerEntries = $derived.by(() => {
     if (!studyGroup) return [] as { name: string; label: string }[];
-    const all = [...studyGroup.maps.keys()];
-    const v = activeVariant;
-    const matchesVariant = (s: string) => isMeasuredMap(s) || variantIn(s) === v;
-    const filtered = all.filter(matchesVariant);
-    // Strip variant suffix first so the sequence-run search ignores it.
-    const cleaned = filtered.map((n) =>
-      stripVariant(stripDicomTwin(n)).replace(/^_+|_+$/g, ""),
-    );
-    const sequenceRun = longestCommonTokenRun(cleaned);
-    return filtered
-      .map((n, i) => {
-        const base = cleaned[i];
-        let label = stripSequenceRun(base, sequenceRun)
-          .replace(/^_+|_+$/g, "")        // tidy leading / trailing underscores
-          .replace(/_(\d{1,6})$/, "")     // drop trailing instance number
-          .replace(/_crlb/i, "_CRLB")     // emphasise the uncertainty marker
-          .replace(/_sd(?=_|$)/, "_SD")
-          .replace(/_(phive|spreg)$/, (_, f: Fitter) => ` (${FITTER_LABELS[f]})`)
-          .replace(/_lcmodel$/, " (LCModel)");
-        if (!label) label = base;          // safety net
-        if (n.endsWith(DICOM_TWIN)) label += DICOM_TWIN;
-        return { name: n, label };
-      })
-      .sort((a, b) => a.label.localeCompare(b.label));
+    const names = [...studyGroup.maps.keys()];
+    const of = mapSourceInfo.sourceOf;
+    return mapLabels(names.filter((n) => of.get(n) === shownMapSource || of.get(n) === EVERY_SOURCE), [
+      names.filter((n) => of.get(n) !== EVERY_SOURCE),
+      names.filter((n) => of.get(n) === shownMapSource),
+    ]);
   });
 
   const pickerNames = $derived(pickerEntries.map((e) => e.name));
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
 
   /** Last short label the user actively chose. Lets us preserve the picker
-   *  selection across suppression-variant switches when the same metabolite
-   *  exists in both — e.g. "NAA" stays "NAA" when going WALRUS → L2. */
+   *  selection across source switches when the same metabolite exists in
+   *  both, e.g. "NAA" stays "NAA" when going PHIVE → SpatialRegu. */
   let lastChosenLabel: string | null = null;
 
   $effect(() => {
@@ -2144,10 +2105,11 @@
   });
 
   $effect(() => {
-    // When the available entries change (variant switch, or first load),
-    // re-bind to the same label if possible; otherwise clear.
+    // When the available entries change (source switch, or first load),
+    // re-bind to the same label if possible; otherwise clear. The spectra
+    // sources leave the map chosen for the return.
     const entries = pickerEntries;
-    if (!lastChosenLabel) return;
+    if (!lastChosenLabel || isSpectraSource(shownMapSource)) return;
     if (
       selectedMapName &&
       pickerLabels.get(selectedMapName) === lastChosenLabel
@@ -2156,6 +2118,8 @@
     selectedMapName = match ? match.name : null;
   });
 </script>
+
+<svelte:window onkeydown={onViewKey} />
 
 <VersionBadge />
 
@@ -2280,10 +2244,6 @@
               LCModel voxel fits (<code>.coord</code>)
             {:else}
               {spectraCubes.size}/{studyGroup.spectra.size} spectroscopy cubes loaded
-              {#if spectraCubes.size > 0}
-                (active variant: <code>{VARIANT_LABELS[activeVariant]}</code>{#if fitters.length > 1},
-                  fitter <code>{FITTER_LABELS[activeFitter]}</code>{/if})
-              {/if}
             {/if}
           </li>
           {#if lcmodelLoad}
@@ -2373,36 +2333,45 @@
             ? "Cut the slices along the MRSI grid, so maps and spectra show unrotated: the base image is resampled onto the MRSI axes. Off: along the base image's own axes."
             : "No MRSI grid with geometry to align the slices with."}
         >MRSI FRAME</button>
-        <div class="mode-group" role="group" aria-label="Brain view layout">
-          <span class="lbl">View</span>
-          {#each VIEW_MODES as [m, label, title]}
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={viewMode === m}
-              aria-pressed={viewMode === m}
-              onclick={() => (viewMode = m)}
-              {title}
-            >{label}</button>
-          {/each}
-        </div>
-        <button
-          type="button"
-          class="toggle-btn"
-          class:active={spectralOn}
-          aria-pressed={spectralOn}
-          disabled={!spectralOn && spectralUnavailable !== null}
-          onclick={toggleSpectralView}
-          title={spectralUnavailable ??
-            "Show the spectra at one ppm on the image, in place of the map: click the spectrum, or use the slider and its arrow keys, to choose the point. Reads the whole cube when switched on."}
-        >SPECTRAL POINT</button>
-        <MapPicker
-          names={pickerNames}
-          displayNames={pickerLabels}
-          bind:selected={selectedMapName}
-          bind:opacity={overlayOpacity}
-          overlayShown={shownOverlay !== null}
-        />
+        <label class="cmap-picker" title="Keys 1 to 5 choose a view, V steps to the next">
+          View
+          <select bind:value={viewMode}>
+            {#each VIEW_MODES as [m, label, key]}
+              <option value={m}>{label} ({key})</option>
+            {/each}
+          </select>
+        </label>
+        {#if sourceChoices.length > 1}
+          <label
+            class="cmap-picker"
+            title="What the image overlay shows: a fitter's maps, or a spectrum series at one ppm (From spectra: click the spectrum to choose the point, and with the plot focused the arrow keys step one point; masked: only the voxels a fitted map covers). The plotted spectra are chosen beside the plot."
+          >
+            Source
+            <select value={shownMapSource} onchange={(e) => chooseMapSource(e.currentTarget.value)}>
+              {#each sourceChoices as src}
+                <option value={src.key}>{src.label}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        {#if isSpectraSource(shownMapSource)}
+          <MapPicker
+            label="Series"
+            names={spectralChoices.map((s) => s.cube)}
+            displayNames={new Map(spectralChoices.map((s) => [s.cube, s.label]))}
+            bind:selected={spectralCubeName}
+            bind:opacity={overlayOpacity}
+            overlayShown={shownOverlay !== null}
+          />
+        {:else}
+          <MapPicker
+            names={pickerNames}
+            displayNames={pickerLabels}
+            bind:selected={selectedMapName}
+            bind:opacity={overlayOpacity}
+            overlayShown={shownOverlay !== null}
+          />
+        {/if}
         <ProvenancePanel record={provenance} />
         <label class="cmap-picker">
           Colormap
@@ -2423,10 +2392,10 @@
           {#if spectralOverlay && spectralShownPpm !== null && lastPick}
             <span class="map-value" title="Value of the spectral-point image at the crosshair">
               {spectralShownPpm.toFixed(3)} ppm at crosshair:
-              <code>{fmtMapValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
+              <code>{fmtSpectralValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
             </span>
           {/if}
-        {:else if selectedMapName !== null && lastPick}
+        {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && lastPick}
           <span class="map-value" title="Value of the selected map at the crosshair">
             {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
             <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
@@ -2445,7 +2414,7 @@
               [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
             }}
           />
-        {:else if !spectralOn && selectedMapName !== null && activeMap && mapDataRange}
+        {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
             min={mapDataRange[0]}
@@ -2461,31 +2430,16 @@
         {/if}
         {#if spectralOn}
           <div class="spectral-row">
-            {#if spectralVolume && spectralFrame !== null && spectralShownPpm !== null}
-              {@const cube = spectralVolume.cube}
-              {@const frames = spectralVolume.frames}
-              <label class="spectral-slider" title="Spectral point shown on the image; arrow keys step one point">
-                Point
-                <input
-                  type="range"
-                  min="0"
-                  max={frames[1] - frames[0] - 1}
-                  step="1"
-                  bind:this={spectralSlider}
-                  value={frameToSlider(cube, frames, spectralFrame)}
-                  oninput={(e) => (spectralPpm = frameToPpm(cube, sliderToFrame(cube, frames, Number(e.currentTarget.value))))}
-                />
-                <span class="value">{spectralShownPpm.toFixed(3)} ppm</span>
-                <span class="muted">({cube.name}, point {spectralFrame + 1} of {cube.shape[3]})</span>
-              </label>
-            {/if}
             {#if spectralProgress !== null}
-              <span class="info">Reading {displayedSpectrumCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %</span>
+              <span class="info">Reading {spectralCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %</span>
             {:else if !spectralVolume && !spectralError}
-              <span class="info">{spectralUnavailable ?? "Reading the spectra..."}</span>
+              <span class="info">Reading the spectra...</span>
             {/if}
             {#if spectralError}<span class="err">⚠ {spectralError}</span>{/if}
             {#if spectralCropNote}<span class="muted">{spectralCropNote}</span>{/if}
+            {#if shownMapSource === SPECTRA_MASKED_SOURCE && spectralMaskMap && spectralMask?.of === spectralMaskKey}
+              <span class="muted">Masked by {spectralMaskMap.label}: the {spectralMask.inside} voxels where it is non-zero.</span>
+            {/if}
             {#if b0DisplayOn}
               <span class="muted">The image shows the spectra as stored, without the B0 correction (display).</span>
             {/if}
@@ -2493,15 +2447,10 @@
         {/if}
       </div>
 
+      <div class="spectrum-side">
       <div class="spectrum-controls">
-        <VariantPicker available={variants} bind:selected={activeVariant} />
-        {#if fitters.length > 1}
-          <VariantPicker
-            label="Fitter"
-            available={fitters}
-            labels={FITTER_LABELS}
-            bind:selected={activeFitter}
-          />
+        {#if catalog.length > 1}
+          <SeriesMenu {catalog} checked={checkedSeries} ontoggle={toggleSeries} onreset={resetSeries} />
         {/if}
         <div class="mode-group" role="group" aria-label="Spectrum display mode">
           <span class="lbl">Display</span>
@@ -2525,7 +2474,7 @@
             stableAxis = !stableAxis;
             yZoom = null;
           }}
-          title="Fix y-axis to [-max(|·|), +max(|·|)] — phase-invariant, so the axis doesn't jump while rotating phase or hopping voxels."
+          title="Fix y-axis to [-max(|·|), +max(|·|)] over the visible ppm range: phase-invariant, so the axis doesn't jump while rotating phase."
         >STABLE-AXIS</button>
         <button
           type="button"
@@ -2578,21 +2527,20 @@
         class:active={fitWindowOn}
         aria-pressed={fitWindowOn}
         onclick={() => (fitWindowOn = !fitWindowOn)}
-        title={windowedAvailable
-          ? "Restrict the view to the model fit window [4.1, 1.8] ppm and show the windowed spectrum series (masked to the model VOI)."
-          : "Restrict the view to the model fit window [4.1, 1.8] ppm."}
+        title="Restrict the view to the model fit window [4.1, 1.8] ppm."
       >FIT-WINDOW</button>
       <button
         type="button"
         class="toggle-btn"
-        class:active={compareOn}
-        aria-pressed={compareOn}
-        disabled={!comparePair}
-        onclick={() => (compareOn = !compareOn)}
-        title={comparePair
-          ? `Overlay the ${comparePair.label} full-range spectrum, gain-matched to the primary within the visible ppm window (the applied × factor shows in the legend).`
-          : "No second full-range spectrum available to compare against."}
-      >{compareButtonLabel}</button>
+        class:active={matchPeaksOn}
+        aria-pressed={matchPeaksOn}
+        disabled={!matchable && !matchPeaksOn}
+        onclick={() => {
+          matchPeaksOn = !matchPeaksOn;
+          yZoom = null;
+        }}
+        title="Scale each spectrum and fitted window, and the fitter series that go with it, so that its peak within the visible ppm range matches the first one's; the factor shows in the legend. Off: every series at its true amplitude."
+      >MATCH PEAKS</button>
       <button
         type="button"
         class="toggle-btn"
@@ -2614,15 +2562,6 @@
           title="The spectra are read from their files at every voxel pick, which keeps memory low but is slow when the files sit on a network share. Load them into memory once instead."
         >{preloading ? "Loading spectra" : `Load spectra (${sizeLabel(onDiskBytes)})`}</button>
       {/if}
-      <button
-        type="button"
-        class="toggle-btn"
-        class:active={autoScaleOn}
-        aria-pressed={autoScaleOn}
-        disabled={!compareOn || !comparePair}
-        onclick={() => (autoScaleOn = !autoScaleOn)}
-        title="Show all traces at their true relative amplitudes on one common autoscaled axis (no display gain on the compare overlay). Off = the overlay is gain-matched to the primary within the visible window."
-      >AUTO-SCALE</button>
       <button
         type="button"
         class="toggle-btn"
@@ -2671,6 +2610,7 @@
           title="Light theme for figure export — white background, dark labels, print-friendly palette."
         >LIGHT</button>
       {/if}
+      </div>
       </div>
     </div>
   {/if}
@@ -2731,6 +2671,11 @@
               <tr><th colspan="2">Keyboard (hover the image first)</th></tr>
               <tr><td><kbd>H</kbd> / <kbd>L</kbd></td><td>crosshair left / right</td></tr>
               <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>crosshair down / up</td></tr>
+              <tr><th colspan="2">Keyboard (anywhere)</th></tr>
+              <tr><td><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></td><td>axial / sagittal / coronal view</td></tr>
+              <tr><td><kbd>4</kbd></td><td>render view</td></tr>
+              <tr><td><kbd>5</kbd></td><td>multiplanar + render view</td></tr>
+              <tr><td><kbd>V</kbd></td><td>next view</td></tr>
             </tbody>
           </table>
         </div>
@@ -2751,20 +2696,14 @@
       <div class="panel">
         <Spectrum
           {ppm}
-          traces={{
-            spectrum: spectrumTrace ?? undefined,
-            compare: compareTrace ?? undefined,
-            fit: fitTrace ?? undefined,
-            baseline: baselineTrace ?? undefined,
-            residual: residualTrace ?? undefined,
-          }}
-          compareLabel={compareDisplayLabel}
+          traces={plotTraces}
           voxel={cubeVoxel}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}
           onYSelect={(r) => (yZoom = r)}
           markerPpm={spectralOn ? spectralShownPpm : null}
           onPpmClick={spectralOn && spectralVolume ? pickSpectralPpm : undefined}
+          onPpmStep={spectralOn && spectralVolume ? stepSpectralPpm : undefined}
           yRange={yZoom ?? stableYRange}
           theme={lightTheme ? "light" : "dark"}
           title={plotTitle}
@@ -2773,7 +2712,6 @@
           {showZeroLine}
           {lineWidth}
           {fontSize}
-          bind:traceVis={traceVis}
           {pngScale}
         />
       </div>
@@ -3017,7 +2955,7 @@
     opacity: 0.5;
     cursor: not-allowed;
   }
-  /* Spectral-point view: the point slider and what the view holds, on a row of their own. */
+  /* Spectral-point view: what the view holds, on a row of its own. */
   .spectral-row {
     flex-basis: 100%;
     display: flex;
@@ -3035,23 +2973,8 @@
     color: #777;
     font-size: 0.78rem;
   }
-  .spectral-slider {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex: 1 1 20rem;
-  }
-  .spectral-slider input[type="range"] {
-    flex: 1 1 12rem;
-    min-width: 8rem;
-  }
-  .spectral-slider .value {
-    color: #ff4fd8;
-    font-variant-numeric: tabular-nums;
-    min-width: 5.5rem;
-  }
 
-  /* Unified pill-button styling — matches VariantPicker's segmented look. */
+  /* Unified pill-button styling. */
   .toggle-btn {
     background: #222;
     color: #bbb;
@@ -3090,12 +3013,17 @@
     font-size: 0.85rem;
   }
   .mode-group .lbl { margin-right: 0.25rem; }
+  .spectrum-side {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+  }
 
   /* Second row of spectrum controls — figure-export-specific options
      (title, ppm window, line/font sliders, trace visibility). Sits flush
      under .spectrum-controls so the brain-controls column doesn't stretch. */
   .figure-row {
-    grid-column: 2;
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem 0.9rem;
@@ -3103,13 +3031,8 @@
     background: #1a1a1a;
     border-radius: 6px;
     padding: 0.4rem 0.75rem;
-    margin-top: -0.25rem;
-    margin-bottom: 0.5rem;
     color: #aaa;
     font-size: 0.78rem;
-  }
-  @media (max-width: 1100px) {
-    .figure-row { grid-column: 1; }
   }
   .figure-row input[type="text"],
   .figure-row input[type="number"] {

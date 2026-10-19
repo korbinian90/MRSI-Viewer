@@ -58,6 +58,8 @@ export interface ClassifiedFile {
   larmorHz?: number | null;
   /** Part1 runs: whether this series is frequency-aligned, from Parameters.mat. */
   b0Corrected?: boolean;
+  /** Part1 runs: the map folder a map comes from (Orig_PHIVE, Orig, QualityAndOutlier_Clip, ...). */
+  mapFolder?: string;
 }
 
 // SOP Class UIDs we care about — DICOM Part 4 + Siemens.
@@ -252,7 +254,7 @@ function classifyPart1(file: File, runs: Map<string, Part1Run>): ClassifiedFile 
   }
   const arrayName = part1SeriesName(role, run.settings, run.fitters, run.layout);
   if (!arrayName) return { file, category: "ignored" };
-  if (role.kind === "map") return { file, category: "map-nifti", arrayName };
+  if (role.kind === "map") return { file, category: "map-nifti", arrayName, mapFolder: role.folder };
   return {
     file,
     category: "spectra-nifti",

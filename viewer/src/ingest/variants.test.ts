@@ -1,17 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
-  availableFitters,
-  availableVariants,
   canonicalSpectraName,
-  compareSeriesKey,
   entryForLabel,
   fitterOf,
   fullSpectrumKey,
-  pickPreferredVariant,
   seriesKey,
   stripDicomTwin,
   stripVariant,
-  studyVariants,
   variantIn,
   variantOf,
   VARIANT_LABELS,
@@ -64,11 +59,6 @@ describe.each(["walrus", "walinet"])("names with _%s", (w) => {
       expect(fitterOf(`Fits_${w}`)).toBeNull();
     });
 
-    it("lists the fitters present, PHIVE first", () => {
-      expect(availableFitters(BOTH)).toEqual(["phive", "spreg"]);
-      expect(availableFitters([`Spectra_${w}`, `Fits_${w}`])).toEqual([]);
-    });
-
     it("resolves a series to the active fitter's copy, else the shared one", () => {
       const names = new Set(BOTH);
       expect(seriesKey(names, "Fits", "walrus", "spreg")).toBe(`Fits_${w}_spreg`);
@@ -76,39 +66,6 @@ describe.each(["walrus", "walinet"])("names with _%s", (w) => {
       expect(seriesKey(names, "Spectra", "raw", "phive")).toBe("Spectra");
       expect(seriesKey(new Set([`Fits_${w}`]), "Fits", "walrus", null)).toBe(`Fits_${w}`);
     });
-  });
-
-  describe("availableVariants", () => {
-    it("lists each present variant once, in canonical order", () => {
-      expect(availableVariants(["Baselines", `Spectra_${w}`, "Spectra", `Fits_${w}`, "Spectra_L2"])).toEqual([
-        "walrus",
-        "L2",
-        "raw",
-      ]);
-    });
-
-    it("is a single entry for a study with one variant", () => {
-      expect(availableVariants([`Spectra_${w}`, `Fits_${w}`])).toEqual(["walrus"]);
-      expect(availableVariants([])).toEqual([]);
-    });
-  });
-});
-
-describe("studyVariants", () => {
-  const MAPS = ["NAA", "NAA_sd", "NAA_walrus", "NAA_sd_walrus", "B0map_Hz"];
-
-  it("offers the variants of the maps when a study has no spectra", () => {
-    expect(studyVariants([], MAPS)).toEqual(["walrus", "raw"]);
-    expect(studyVariants([], ["NAA_L2_spreg", "NAA_crlb_L2_spreg"])).toEqual(["L2"]);
-  });
-
-  it("does not count a measured map as an unsuppressed one", () => {
-    expect(studyVariants([], ["NAA_walrus", "B0map_Hz"])).toEqual(["walrus"]);
-    expect(studyVariants([], ["B0map_Hz"])).toEqual([]);
-  });
-
-  it("follows the spectra when there are any", () => {
-    expect(studyVariants(["Spectra_walrus", "Fits_walrus"], MAPS)).toEqual(["walrus"]);
   });
 });
 
@@ -146,15 +103,6 @@ describe("seriesKey", () => {
   });
 });
 
-describe("pickPreferredVariant", () => {
-  it("prefers WALRUS, then L2, then the unsuppressed series", () => {
-    expect(pickPreferredVariant(["raw", "walrus", "L2"])).toBe("walrus");
-    expect(pickPreferredVariant(["raw", "L2"])).toBe("L2");
-    expect(pickPreferredVariant(["raw"])).toBe("raw");
-    expect(pickPreferredVariant([])).toBe("raw");
-  });
-});
-
 describe("VARIANT_LABELS", () => {
   it("names the unsuppressed variant by what it is", () => {
     expect(VARIANT_LABELS.raw).toBe("no suppression");
@@ -181,26 +129,15 @@ describe("canonicalSpectraName", () => {
   });
 });
 
-describe("the spectrum a study opens with, and its compare trace", () => {
-  it("opens the denoised DMI series and compares it with the raw Spectra", () => {
-    const dmi = new Set(["Spectra", "Spectra_tmppca"]);
-    expect(fullSpectrumKey(dmi, "raw", null)).toBe("Spectra_tmppca");
-    expect(compareSeriesKey(dmi, "raw")).toEqual({ name: "Spectra", label: "raw" });
-    // Without the raw series there is nothing to compare with.
-    expect(compareSeriesKey(new Set(["Spectra_tmppca"]), "raw")).toBeNull();
+describe("the spectrum a study's record names", () => {
+  it("is the denoised DMI series when there is one", () => {
+    expect(fullSpectrumKey(new Set(["Spectra", "Spectra_tmppca"]), "raw", null)).toBe("Spectra_tmppca");
   });
 
-  it("keeps the behaviour of studies without Spectra_tmppca", () => {
+  it("is Spectra of the variant otherwise", () => {
     const names = new Set(["Spectra", "Spectra_walrus", "Spectra_window_walrus"]);
     expect(fullSpectrumKey(names, "walrus", null)).toBe("Spectra_walrus");
     expect(fullSpectrumKey(names, "raw", null)).toBe("Spectra");
-    expect(compareSeriesKey(names, "walrus")).toEqual({ name: "Spectra", label: "raw" });
-    expect(compareSeriesKey(names, "raw")).toEqual({ name: "Spectra_walrus", label: "walrus" });
-    expect(compareSeriesKey(new Set(["Spectra", "Spectra_walinet"]), "raw")).toEqual({
-      name: "Spectra_walinet",
-      label: "walrus",
-    });
-    expect(compareSeriesKey(new Set(["Spectra"]), "raw")).toBeNull();
   });
 
   it("does not take a lower-case or differently named denoised series for it", () => {

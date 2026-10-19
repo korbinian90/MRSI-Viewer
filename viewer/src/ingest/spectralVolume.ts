@@ -59,15 +59,10 @@ function indexFollowsPlot(cube: SpectraCube): boolean {
   return ppmAxisParams(cube).dir === -1;
 }
 
-/** Frame for a slider position, the slider running high to low ppm as the plot does. */
-export function sliderToFrame(cube: SpectraCube, [first, end]: FrameRange, pos: number): number {
-  const p = Math.min(end - first - 1, Math.max(0, Math.round(pos)));
-  return indexFollowsPlot(cube) ? first + p : end - 1 - p;
-}
-
-export function frameToSlider(cube: SpectraCube, [first, end]: FrameRange, k: number): number {
-  const c = Math.min(end - 1, Math.max(first, k));
-  return indexFollowsPlot(cube) ? c - first : end - 1 - c;
+/** The frame one step left (higher ppm) or right of `k` on the plot, within the frames held. */
+export function stepFrame(cube: SpectraCube, [first, end]: FrameRange, k: number, side: "left" | "right"): number {
+  const next = k + ((side === "right") === indexFollowsPlot(cube) ? 1 : -1);
+  return Math.min(end - 1, Math.max(first, next));
 }
 
 /**
@@ -116,6 +111,8 @@ export interface SpectralVolumeOptions {
   onProgress?: (fraction: number) => void;
   /** Checked between slabs; true abandons the read. */
   cancelled?: () => boolean;
+  /** Voxels to show, x fastest (see maskFromMap); the others read NaN. */
+  mask?: Uint8Array;
 }
 
 /** Thrown when `cancelled` stopped a read. */
@@ -167,8 +164,12 @@ export async function buildSpectralVolume(
       throw new Error(`${cube.name}: slice ${z} holds ${dv.byteLength} of ${slabBytes} bytes`);
     }
     for (let v = 0; v < X * Y; v++) {
-      decodeVoxelSpectrum(cube, dv, v * T * 8, re, im);
       const at = z * X * Y + v;
+      if (opts.mask && !opts.mask[at]) {
+        for (let k = first; k < end; k++) data[(k - first) * nVox + at] = NaN;
+        continue;
+      }
+      decodeVoxelSpectrum(cube, dv, v * T * 8, re, im);
       for (let k = first; k < end; k++) {
         data[(k - first) * nVox + at] = abs ? Math.sqrt(re[k] * re[k] + im[k] * im[k]) : re[k] * c - im[k] * s;
       }

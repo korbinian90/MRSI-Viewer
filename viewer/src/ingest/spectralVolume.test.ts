@@ -6,11 +6,10 @@ import {
   buildSpectralVolume,
   defaultSpectralPpm,
   frameToPpm,
-  frameToSlider,
   frameWindow,
   framesInPpmRange,
   ppmToFrame,
-  sliderToFrame,
+  stepFrame,
   spectralVolumeBytes,
   SpectralVolumeCancelled,
 } from "./spectralVolume";
@@ -134,20 +133,18 @@ describe("frameWindow", () => {
   });
 });
 
-describe("slider positions", () => {
-  it("run high to low ppm, as the plot does, on both axis directions", () => {
+describe("stepFrame", () => {
+  it("steps left to higher ppm and right to lower ppm, as the plot runs, on both axis directions", () => {
     for (const rising of [false, true]) {
       const c = axisCube({ ppmIncreasesWithIndex: rising });
-      const frames: [number, number] = [2, 6];
-      const ppms = [0, 1, 2, 3].map((p) => frameToPpm(c, sliderToFrame(c, frames, p)));
-      expect(ppms[0]).toBeGreaterThan(ppms[3]);
-      for (let p = 0; p < 4; p++) expect(frameToSlider(c, frames, sliderToFrame(c, frames, p))).toBe(p);
+      expect(frameToPpm(c, stepFrame(c, [0, 8], 4, "left"))).toBeGreaterThan(frameToPpm(c, 4));
+      expect(frameToPpm(c, stepFrame(c, [0, 8], 4, "right"))).toBeLessThan(frameToPpm(c, 4));
     }
   });
-  it("clamp to the frames held", () => {
+  it("stays within the frames held", () => {
     const c = axisCube();
-    expect(sliderToFrame(c, [2, 6], 99)).toBe(5);
-    expect(frameToSlider(c, [2, 6], 0)).toBe(0);
+    expect(stepFrame(c, [2, 6], 5, "right")).toBe(5);
+    expect(stepFrame(c, [2, 6], 2, "left")).toBe(2);
   });
 });
 
@@ -237,6 +234,20 @@ describe("buildSpectralVolume", () => {
     await expect(
       buildSpectralVolume(cube, { affine: AFFINE, frames: [0, 8], component: "abs", phase: 0, cancelled: () => true }),
     ).rejects.toBeInstanceOf(SpectralVolumeCancelled);
+  });
+
+  it("reads NaN outside the mask and the cube's values inside it", async () => {
+    const cube = storedCube(shape, value);
+    const mask = new Uint8Array(12);
+    mask[(1 * 2 + 1) * 3 + 2] = 1; // voxel (2, 1, 1)
+    const vol = await buildSpectralVolume(cube, { affine: AFFINE, frames: [0, 8], component: "real", phase: 0, mask });
+    const { data } = await volumeData(vol.file);
+    const s = await voxelSpectrum(cube, 2, 1, 1);
+    for (let k = 0; k < 8; k++) {
+      expect(data[k * 12 + 11]).toBeCloseTo(s.real[k], 2);
+      expect(Number.isNaN(data[k * 12])).toBe(true);
+    }
+    expect(data.filter((v) => !Number.isNaN(v)).length).toBe(8);
   });
 
   it("refuses frames outside the axis", async () => {

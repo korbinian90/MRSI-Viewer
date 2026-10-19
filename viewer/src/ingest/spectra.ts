@@ -371,11 +371,15 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
 
       const xStep = [iop[0] * ps[1], iop[1] * ps[1], iop[2] * ps[1]];
       const yStep = [iop[3] * ps[0], iop[4] * ps[0], iop[5] * ps[0]];
+      // Classic spectroscopy stores the in-plane edge of the field of view,
+      // half a voxel before the first voxel's centre (spec2nii and dcm2niix
+      // shift it the same way); through-plane it is the slice centre.
+      const origin = [0, 1, 2].map((i) => ipp0[i] + 0.5 * (xStep[i] + yStep[i]));
 
       const lps = new Float64Array([
-        xStep[0], yStep[0], zStep[0], ipp0[0],
-        xStep[1], yStep[1], zStep[1], ipp0[1],
-        xStep[2], yStep[2], zStep[2], ipp0[2],
+        xStep[0], yStep[0], zStep[0], origin[0],
+        xStep[1], yStep[1], zStep[1], origin[1],
+        xStep[2], yStep[2], zStep[2], origin[2],
         0, 0, 0, 1,
       ]);
 
@@ -590,8 +594,8 @@ export async function checkSpectralGrids(
     `the ppm grid, so these model-window series are stretched across the full ` +
     `bandwidth and carry a regular ripple. Their ppm positions are not ` +
     `trustworthy, and the fit and baseline drawn from them will not sit on the ` +
-    `peaks. Showing the full-range spectrum instead; press FIT-WINDOW to see the ` +
-    `windowed series anyway.`
+    `peaks. The plot starts with the full-range spectrum alone; check the fitted ` +
+    `window, fit or baseline to see them anyway.`
   );
 }
 
