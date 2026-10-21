@@ -215,9 +215,10 @@
     ["coronal", "Coronal", "3"],
     ["render", "Render", "4"],
     ["multi", "Multiplanar + Render", "5"],
+    ["planes", "Multiplanar", "6"],
   ];
-  /** The order V steps through, NiiVue's own. */
-  const VIEW_CYCLE: ViewMode[] = ["axial", "coronal", "sagittal", "multi", "render"];
+  /** The order V steps through: NiiVue's own, with the planes alone before the planes and render. */
+  const VIEW_CYCLE: ViewMode[] = ["axial", "coronal", "sagittal", "planes", "multi", "render"];
 
   function onViewKey(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2325,7 +2326,7 @@
             ? "Cut the slices along the MRSI grid, so maps and spectra show unrotated: the base image is resampled onto the MRSI axes. Off: along the base image's own axes."
             : "No MRSI grid with geometry to align the slices with."}
         >MRSI FRAME</button>
-        <label class="cmap-picker" title="Keys 1 to 5 choose a view, V steps to the next">
+        <label class="cmap-picker" title="Keys 1 to 6 choose a view, V steps to the next">
           View
           <select bind:value={viewMode}>
             {#each VIEW_MODES as [m, label, key]}
@@ -2675,6 +2676,7 @@
               <tr><td><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></td><td>axial / sagittal / coronal view</td></tr>
               <tr><td><kbd>4</kbd></td><td>render view</td></tr>
               <tr><td><kbd>5</kbd></td><td>multiplanar + render view</td></tr>
+              <tr><td><kbd>6</kbd></td><td>multiplanar view</td></tr>
               <tr><td><kbd>V</kbd></td><td>next view</td></tr>
             </tbody>
           </table>
