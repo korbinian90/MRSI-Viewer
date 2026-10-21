@@ -2309,14 +2309,6 @@
         <button
           type="button"
           class="toggle-btn"
-          class:active={smooth}
-          aria-pressed={smooth}
-          onclick={() => (smooth = !smooth)}
-          title="Trilinear interpolation in NiiVue (off = crisp per-voxel blocks)"
-        >SMOOTH</button>
-        <button
-          type="button"
-          class="toggle-btn"
           class:active={showShortcuts}
           aria-pressed={showShortcuts}
           onclick={() => (showShortcuts = !showShortcuts)}
@@ -2372,6 +2364,14 @@
             overlayShown={shownOverlay !== null}
           />
         {/if}
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={smooth}
+          aria-pressed={smooth}
+          onclick={() => (smooth = !smooth)}
+          title="Interpolate the images between their voxels, the map and the base image alike (off: crisp per-voxel blocks)"
+        >SMOOTH</button>
         <ProvenancePanel record={provenance} />
         <label class="cmap-picker">
           Colormap
