@@ -2371,7 +2371,7 @@
           class:active={smooth}
           aria-pressed={smooth}
           onclick={() => (smooth = !smooth)}
-          title="Interpolate the images between their voxels, the map and the base image alike (off: crisp per-voxel blocks)"
+          title="Interpolate the images between their voxels (off: crisp per-voxel blocks). NiiVue places the map on the base image's grid first, so over a finer base image the map keeps its blocks and only their edges soften."
         >SMOOTH</button>
         <ProvenancePanel record={provenance} />
         <label class="cmap-picker">
