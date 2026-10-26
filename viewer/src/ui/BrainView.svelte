@@ -9,13 +9,14 @@
   // WebGL2 backend chosen explicitly for compatibility with
   // browsers without WebGPU.
   import { onMount } from "svelte";
-  import NiiVueGPU, { SLICE_TYPE } from "@niivue/niivue/webgl2";
+  import NiiVueGPU, { SHOW_RENDER, SLICE_TYPE } from "@niivue/niivue/webgl2";
   import type { NVExtensionContext } from "@niivue/niivue";
   import type { AnatomicalVolume } from "../ingest/anatomical";
   import type { MetaboliteMap } from "../ingest/map";
   import { DEFAULT_MAP_COLORMAP } from "../ingest/map";
 
-  export type ViewMode = "multi" | "axial" | "coronal" | "sagittal" | "render";
+  /** "multi": the three planes and the 3D render; "planes": the three planes alone. */
+  export type ViewMode = "multi" | "planes" | "axial" | "coronal" | "sagittal" | "render";
 
   export interface PickedVoxel {
     /** RAS voxel indices in the anatomical's grid (integer, nearest neighbour). */
@@ -341,6 +342,7 @@
 
   const SLICE_TYPES: Record<ViewMode, number> = {
     multi: SLICE_TYPE.MULTIPLANAR,
+    planes: SLICE_TYPE.MULTIPLANAR,
     axial: SLICE_TYPE.AXIAL,
     coronal: SLICE_TYPE.CORONAL,
     sagittal: SLICE_TYPE.SAGITTAL,
@@ -349,7 +351,10 @@
 
   $effect(() => {
     const type = SLICE_TYPES[viewMode];
+    // The render tile whatever the canvas shape, or none.
+    const render = viewMode === "planes" ? SHOW_RENDER.NEVER : SHOW_RENDER.ALWAYS;
     if (!nv || !ready) return;
+    nv.showRender = render;
     nv.sliceType = type;
   });
 
