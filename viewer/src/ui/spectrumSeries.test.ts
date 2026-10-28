@@ -38,7 +38,7 @@ describe("spectrumCatalog", () => {
     expect([by("Spectra_walrus").group, by("Spectra_walrus").short]).toEqual(["Spectra", "WALRUS"]);
     expect([by("Baselines_walrus_spreg").group, by("Baselines_walrus_spreg").short]).toEqual(["SpatialRegu", "Baseline"]);
     expect(by("Spectra_walrus").label).toBe("Spectrum (WALRUS)");
-    expect(by("Spectra").label).toBe("Spectrum (no suppression)");
+    expect(by("Spectra").label).toBe("Spectrum (raw)");
     expect(by("Fits_walrus_spreg").label).toBe("Fit (SpatialRegu)");
     expect(by("Spectra_window_walrus_phive").label).toBe("Fitted window (PHIVE)");
     expect(by("residual:Fits_walrus_phive").label).toBe("Residual (PHIVE)");
@@ -74,7 +74,7 @@ describe("spectrumCatalog", () => {
   it("puts the denoised DMI series first and keeps unknown names as they are", () => {
     expect(spectrumCatalog(["Spectra", "Spectra_tmppca"], FITTERS).map((s) => s.label)).toEqual([
       "Spectrum (denoised)",
-      "Spectrum (no suppression)",
+      "Spectrum (raw)",
     ]);
     expect(spectrumCatalog(["reco_deuterium"], FITTERS).map((s) => [s.label, s.kind])).toEqual([["reco_deuterium", "spectrum"]]);
   });

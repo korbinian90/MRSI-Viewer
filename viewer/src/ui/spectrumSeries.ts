@@ -129,7 +129,8 @@ export function spectrumCatalog(names: Iterable<string>, fitterLabels: Record<Fi
     let short = name;
     if (name === DENOISED_SPECTRA) [label, short] = ["Spectrum (denoised)", "denoised"];
     else if (isPlainSpectra(name)) {
-      short = VARIANT_LABELS[variant];
+      // The unsuppressed spectrum is the raw one: no lipid removal, no B0 correction.
+      short = variant === "raw" ? "raw" : VARIANT_LABELS[variant];
       label = spectra.length > 1 ? `Spectrum (${short})` : "Spectrum";
     }
     return {
