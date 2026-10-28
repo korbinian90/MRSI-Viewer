@@ -1,10 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { ppmAxis, type SpectraCube } from "./spectra";
-import { activePpmRange, ppmWindowMagIntegral, rotatedProjection } from "./spectralMath";
+import { activePpmRange, rotatedProjection, windowScaleAt, windowSupport } from "./spectralMath";
 
 const SW = 1e9 / 360000;
 const F0 = 297.223001;
-const FIT_WINDOW: [number, number] = [4.1, 1.8];
 
 function cube(
   T: number,
@@ -39,39 +38,65 @@ function sampled(c: SpectraCube): { real: Float32Array; imag: Float32Array } {
   return { real, imag: new Float32Array(ax.length) };
 }
 
-describe("ppmWindowMagIntegral", () => {
-  const full = cube(840, { signal_length: 840, interval_a: 0, interval_b: 840 });
-  const win = cube(137, { signal_length: 558, interval_a: 107, interval_b: 244 });
+/** The same two Lorentzians on `c`'s axis, times `k`, zero outside `[lo, hi]` ppm
+ *  except for float round-off. */
+function windowed(c: SpectraCube, k: number, lo = -Infinity, hi = Infinity) {
+  const ax = ppmAxis(c);
+  const v = sampled(c);
+  for (let i = 0; i < ax.length; i++) v.real[i] = ax[i] >= lo && ax[i] <= hi ? v.real[i] * k : 1e-9 * k;
+  return v;
+}
 
-  it("integrates the same spectrum alike on the full and windowed grids", () => {
-    const a = ppmWindowMagIntegral(sampled(full), full, FIT_WINDOW);
-    const b = ppmWindowMagIntegral(sampled(win), win, FIT_WINDOW);
-    // Taking the bin width from shape[3] made this ratio 558/137 = 4.07, which
-    // the cross-grid calibration then applied to the fit as a real difference.
-    expect(b / a).toBeCloseTo(1, 1);
+describe("windowSupport", () => {
+  it("finds the window among zeros and round-off", () => {
+    const c = cube(1024, { signal_length: 1024, interval_a: 0, interval_b: 1024 }, false);
+    const ax = ppmAxis(c);
+    const [a, b] = windowSupport(windowed(c, 1, 1.8159, 4.1068))!;
+    expect(ax[a]).toBeCloseTo(4.1067, 3);
+    expect(ax[b]).toBeCloseTo(1.8159, 3);
+    expect(b - a + 1).toBe(252);
   });
 
-  it("stays finite when the window is wider than the series", () => {
-    // FIT_WINDOW is 4.1..1.8; the windowed series only spans 1.82..4.10, so
-    // converting the window edges to indices runs off both ends of the array.
-    const v = ppmWindowMagIntegral(sampled(win), win, FIT_WINDOW);
-    expect(Number.isFinite(v)).toBe(true);
-    expect(v).toBeGreaterThan(0);
+  it("is null for an empty window", () => {
+    expect(windowSupport({ real: new Float32Array(8), imag: new Float32Array(8) })).toBeNull();
+  });
+});
+
+describe("windowScaleAt", () => {
+  const full = cube(840, { signal_length: 840, interval_a: 0, interval_b: 840 });
+
+  it("recovers the factor exactly on a shared grid", () => {
+    // SpatialRegu: a slice of the full grid, divided by sqrt(N).
+    const win = cube(207, { signal_length: 840, interval_a: 300, interval_b: 507 });
+    const k = windowScaleAt(sampled(full), full, windowed(win, 1 / Math.sqrt(840)), win)!;
+    expect(k / Math.sqrt(840)).toBeCloseTo(1, 6);
+  });
+
+  it("counts only the window's span in a full-length window cube", () => {
+    // Scanner DICOM: the window is stored on the whole grid and is near zero outside
+    // its span, while the full spectrum carries on there.
+    const c = cube(1024, { signal_length: 1024, interval_a: 0, interval_b: 1024 }, false);
+    const k = windowScaleAt(sampled(c), c, windowed(c, 1, 1.8159, 4.1068), c)!;
+    expect(k).toBeCloseTo(1, 6);
+  });
+
+  it("matches the spans on a finer grid", () => {
+    // PHIVE in Part1: the window is zero-filled from 840 to 1024 points.
+    const fine = cube(1024, { signal_length: 1024, interval_a: 0, interval_b: 1024 });
+    const k = windowScaleAt(sampled(full), full, windowed(fine, 1, 1.8159, 4.1068), fine)!;
+    expect(k).toBeCloseTo(1, 2);
   });
 
   it("is independent of the axis direction", () => {
     const down = cube(840, { signal_length: 840, interval_a: 0, interval_b: 840 }, false);
-    const up = cube(840, { signal_length: 840, interval_a: 0, interval_b: 840 }, true);
-    expect(ppmWindowMagIntegral(sampled(down), down, FIT_WINDOW)).toBeCloseTo(
-      ppmWindowMagIntegral(sampled(up), up, FIT_WINDOW),
-      6,
-    );
+    const winDown = cube(207, { signal_length: 840, interval_a: 300, interval_b: 507 }, false);
+    expect(windowScaleAt(sampled(down), down, windowed(winDown, 0.5), winDown)).toBeCloseTo(2, 6);
   });
 
-  it("accepts the window in either order", () => {
-    const a = ppmWindowMagIntegral(sampled(full), full, [4.1, 1.8]);
-    const b = ppmWindowMagIntegral(sampled(full), full, [1.8, 4.1]);
-    expect(a).toBeCloseTo(b, 9);
+  it("is null for an empty window", () => {
+    const win = cube(207, { signal_length: 840, interval_a: 300, interval_b: 507 });
+    const empty = { real: new Float32Array(207), imag: new Float32Array(207) };
+    expect(windowScaleAt(sampled(full), full, empty, win)).toBeNull();
   });
 });
 
