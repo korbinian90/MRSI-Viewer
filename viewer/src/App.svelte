@@ -125,8 +125,15 @@
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
-  import { studyNucleus } from "./ingest/nucleus";
-  import { atRepetition, filesOfRepetition, repetitionFolder, splitRepetitions } from "./ingest/repetitions";
+  import { DEUTERIUM_PEAKS, studyNucleus } from "./ingest/nucleus";
+  import {
+    atRepetition,
+    filesOfRepetition,
+    onRepetitions,
+    repetitionFolder,
+    splitRepetitions,
+    studyRepetitions,
+  } from "./ingest/repetitions";
   import { peakIntegrals } from "./ingest/timeCourse";
   import VersionBadge from "./ui/VersionBadge.svelte";
 
@@ -180,7 +187,8 @@
   /** Base image synthesized from the spectral data itself (total-signal
    *  collapse) when the study has no anatomical/map to click on: a DMI cube, or
    *  a Part1 / LCModel study, neither of which ships one. */
-  let synthBaseImage = $state<AnatomicalVolume | null>(null);
+  /** The base image collapsed from the spectra, per repetition. */
+  let synthBases = $state.raw<(AnatomicalVolume | undefined)[]>([]);
   /** Which anatomical series is shown as the NiiVue base image. The pick->cube
    *  mapping always goes through the PatrefImage grid, so the base image is a
    *  free choice (PatrefImage, PrescanImage variants, an MPRAGE, …). */
@@ -281,13 +289,17 @@
   // Loaded spectra cubes, keyed by canonical array name (Spectra_walrus, …):
   // those of the repetition on screen.
   let spectraCubes = $state<Map<string, SpectraCube>>(new Map());
-  /** Every repetition of each series, in acquisition order (one for a static study). */
-  let seriesReps = $state.raw<Map<string, SpectraCube[]>>(new Map());
+  /** The study's repetitions, in acquisition order: their `rep_<n>` or place
+   *  in order; [null] for a static study. */
+  let repKeys = $state.raw<(number | null)[]>([null]);
+  /** Each series' cube of every repetition; undefined where it has none. */
+  let seriesReps = $state.raw<Map<string, (SpectraCube | undefined)[]>>(new Map());
   /** Seconds since the first repetition, per repetition, when the files say. */
   let repTimes = $state.raw<(number | null)[]>([]);
   let repWarnings = $state.raw<string[]>([]);
   let repetition = $state(0);
-  const repCount = $derived(Math.max(1, ...[...seriesReps.values()].map((r) => r.length)));
+  const repCount = $derived(repKeys.length);
+  const synthBaseImage = $derived(synthBases[repetition] ?? synthBases.find((b) => b) ?? null);
   const nucleus = $derived(studyNucleus(spectraCubes.values()));
   /** True when the spectra record no chemical-shift reference (2H of the scanner reconstruction). */
   const assumedReference = $derived([...spectraCubes.values()].some((c) => c.assumedReference));
@@ -426,7 +438,7 @@
   /** Effective ppm window: the manual hi/lo numbers, else the FIT-WINDOW
    *  toggle, else the auto-cropped non-zero extent. */
   const effectivePpmRange = $derived(
-    shownPpmRange(ppmHiInput, ppmLoInput, fitWindowOn ? FIT_WINDOW_PPM : null, activePpmRange),
+    shownPpmRange(ppmHiInput, ppmLoInput, fitWindowOn && nucleus === "1H" ? FIT_WINDOW_PPM : null, activePpmRange),
   );
 
   /** The series the study offers the plot, with their labels, colours and line styles. */
@@ -841,6 +853,7 @@
     activeMapSource = null;
     activeMap = null;
     lastPick = null;
+    pickToken++;
     mapValue = null;
     ppm = null;
     voxelTraces = [];
@@ -859,10 +872,11 @@
     imageGeometry = { corrected: [], unconfirmed: [] };
     displayError = null;
     emptyAnatomicals = new Set();
-    synthBaseImage = null;
+    synthBases = [];
     lcmodelLoad = null;
     lcmodelUnused = 0;
     seriesReps = new Map();
+    repKeys = [null];
     repTimes = [];
     repWarnings = [];
     repetition = 0;
@@ -887,23 +901,25 @@
 
         // Load all spectroscopy series first — they are the point of the viewer
         // and do not depend on the base image.
-        let { reps, times, warnings, base: synthBase } = await loadSeriesCubes(studyGroup);
+        let { reps, keys, times, warnings, bases } = await loadSeriesCubes(studyGroup);
         if (cancelled) return;
         const coords = studyGroup.lcmodelCoords.length;
         if (chooseSpectralSource(reps.size, coords) === "lcmodel") {
           const lc = await loadLcmodelCubes(studyGroup);
           if (cancelled) return;
           reps = new Map([...lc.cubes].map(([k, c]) => [k, [c]]));
-          synthBase = lc.base;
+          keys = [null];
+          bases = [lc.base];
           lcmodelLoad = lc.lcmodel;
         } else if (coords > 0) {
           lcmodelUnused = coords;
         }
         const loaded = atRepetition(reps, 0);
         seriesReps = reps;
+        repKeys = keys;
         repTimes = times;
         repWarnings = warnings;
-        synthBaseImage = synthBase;
+        synthBases = bases;
         spectraCubes = loaded;
         // MATCH PEAKS is a 1H control; a 2H study does not offer it.
         if (studyNucleus(loaded.values()) === "2H") matchPeaksOn = false;
@@ -993,8 +1009,8 @@
     // An offline run has one base image per rep_<n> folder; the reload key names the repetition.
     const all = files.map((cf) => cf.file);
     const perRep = new Set(all.map(repetitionFolder)).size > 1;
-    const shown = perRep ? filesOfRepetition(all, repetition) : all;
-    loadAnatomical(shown, perRep ? `${name} #${repetition + 1}` : name, centre)
+    const shown = perRep ? filesOfRepetition(all, repKeys[repetition] ?? null) : all;
+    loadAnatomical(shown, perRep ? `${name} #${repetitionFolder(shown[0])}` : name, centre)
       .then((a) => {
         if (cancelled) return;
         anatomical = a;
@@ -1567,7 +1583,7 @@
   });
 
   const frameKey = (base: AnatomicalVolume, grid: Grid) =>
-    `${base.name}|${grid.dims.join("x")}|${Array.from(grid.affine, (v) => v.toFixed(4)).join(",")}`;
+    `${base.name}|${repCount > 1}|${grid.dims.join("x")}|${Array.from(grid.affine, (v) => v.toFixed(4)).join(",")}`;
 
   /** The frame key whose reslice is wanted, and a count that keeps each framed
    *  image's name, which BrainView reloads on, its own. */
@@ -1600,7 +1616,8 @@
     wantedFrame = key;
     framing = true;
     frameError = null;
-    resliceToMrsiFrame(base.niftiFile, grid, base.name, () => wantedFrame === key)
+    // The volumes of a 4D base image are its repetitions in a dynamic study.
+    resliceToMrsiFrame(base.niftiFile, grid, base.name, () => wantedFrame === key, repCount > 1)
       .then((file) => {
         if (wantedFrame !== key) return;
         const volume = file ? { name: `${base.name} (MRSI frame ${++framesMade})`, niftiFile: file } : null;
@@ -1629,7 +1646,9 @@
   });
 
   /** Spectra read voxel by voxel from their files (scanner DICOMs); slow over a network share. */
-  const cubesOnDisk = $derived([...seriesReps.values()].flat().filter((c) => !c.file.name.endsWith(".f32")));
+  const cubesOnDisk = $derived(
+    [...new Set([...seriesReps.values()].flat())].filter((c) => c !== undefined && !c.file.name.endsWith(".f32")) as SpectraCube[],
+  );
   const onDiskBytes = $derived(
     cubesOnDisk.reduce((n, c) => n + (c.files ? c.files.reduce((m, f) => m + f.size, 0) : c.file.size), 0),
   );
@@ -1649,8 +1668,11 @@
         c.file.name.endsWith(".f32")
           ? c
           : { ...c, file: await inMemory(c.file), files: c.files ? await Promise.all(c.files.map(inMemory)) : undefined };
-      const next = new Map<string, SpectraCube[]>();
-      for (const [key, reps] of seriesReps) next.set(key, await Promise.all(reps.map(toMemory)));
+      // A series without repetitions holds one cube at every repetition.
+      const done = new Map<SpectraCube, Promise<SpectraCube>>();
+      const once = (c: SpectraCube) => done.get(c) ?? done.set(c, toMemory(c)).get(c)!;
+      const next = new Map<string, (SpectraCube | undefined)[]>();
+      for (const [key, reps] of seriesReps) next.set(key, await Promise.all(reps.map((c) => c && once(c))));
       seriesReps = next;
       spectraCubes = atRepetition(next, repetition);
       voxelCache.clear();
@@ -1729,7 +1751,7 @@
     const k = repetition;
     untrack(() => {
       const next = atRepetition(seriesReps, k);
-      if (next.size === 0 || [...next].every(([n, c]) => spectraCubes.get(n) === c)) return;
+      if (next.size === spectraCubes.size && [...next].every(([n, c]) => spectraCubes.get(n) === c)) return;
       spectraCubes = next;
       if (lastPick) void updateSpectrumPanel(lastPick);
     });
@@ -1866,11 +1888,15 @@
       });
       ppm = ax;
       voxelTraces = traces;
+      // All repetitions of a series share its grid, so `idx` is the voxel in each.
       const reps = nucleus === "2H" ? (seriesReps.get(ref.cube) ?? []) : [];
-      if (reps.length > 1) {
-        const all = await Promise.all(reps.map((c) => getVoxel(c, ...idx)));
+      if (new Set(reps).size > 1) {
+        const all = await Promise.all(reps.map((c) => (c ? getVoxel(c, ...idx) : null)));
         if (myToken !== pickToken) return;
-        timeCourse = { label: ref.label, values: all.map((v, i) => peakIntegrals(ppmAxis(reps[i]), v.real, v.imag)) };
+        timeCourse = {
+          label: ref.label,
+          values: all.map((v, i) => (v ? peakIntegrals(ppmAxis(reps[i]!), v.real, v.imag) : DEUTERIUM_PEAKS.map(() => NaN))),
+        };
       } else {
         timeCourse = null;
       }
@@ -1891,50 +1917,64 @@
    *  loadDmi, which also yields a collapsed 3D base image; DICOM series go
    *  through loadSpectraCube. */
   async function loadSeriesCubes(g: ClassifiedStudy): Promise<{
-    reps: Map<string, SpectraCube[]>;
+    reps: Map<string, (SpectraCube | undefined)[]>;
+    keys: (number | null)[];
     times: (number | null)[];
     warnings: string[];
-    base: AnatomicalVolume | null;
+    bases: (AnatomicalVolume | undefined)[];
   }> {
-    const entries = [...g.spectra.entries()];
-    let base: AnatomicalVolume | null = null;
-    let times: (number | null)[] = [null];
+    type Series = {
+      name: string;
+      cubes: SpectraCube[];
+      keys: (number | null)[];
+      times: (number | null)[];
+      bases: (AnatomicalVolume | undefined)[];
+    };
     const warnings: string[] = [];
+    const grid = (c: SpectraCube) => `${c.shape}|${Array.from(c.voxelToRasMm ?? [], (v) => v.toFixed(3))}`;
     // Part1's spectral maps inflate to hundreds of MB each, so they load one at a time.
     let specMapTurn: Promise<unknown> = Promise.resolve();
     const results = await Promise.all(
-      entries.map(
-        async ([sname, files]): Promise<[string, SpectraCube[]] | null> => {
-          try {
-            // Part1's spectral maps: a real and an imaginary file with the ppm axis in the header.
-            const real = files.find((cf) => cf.specmapPart === "real");
-            if (real) {
-              const imag = files.find((cf) => cf.specmapPart === "imag")?.file ?? null;
-              const turn = specMapTurn.then(() => loadSpecMap(real.file, imag, sname, real.larmorHz ?? null));
-              specMapTurn = turn.catch(() => undefined);
-              return [sname, [await turn]];
-            }
-            const split = await splitRepetitions(files.map((cf) => cf.file));
-            const loads = await Promise.all(split.groups.map((group) => loadRepetition(g, sname, group)));
-            base ??= loads[0].base ?? null;
-            const cubes = loads.map((l) => l.cube);
-            if (split.warning) warnings.push(`${sname}: ${split.warning}`);
-            if (cubes.some((c) => c.shape.join() !== cubes[0].shape.join())) {
-              warnings.push(`${sname}: the repetitions differ in size; only the first is shown.`);
-              return [sname, [cubes[0]]];
-            }
-            if (cubes.length > times.length) times = split.times;
-            return [sname, cubes];
-          } catch (e: unknown) {
-            console.warn(`spectra load failed for ${sname}:`, e);
-            return null;
+      [...g.spectra.entries()].map(async ([name, files]): Promise<Series | null> => {
+        try {
+          // Part1's spectral maps: a real and an imaginary file with the ppm axis in the header.
+          const real = files.find((cf) => cf.specmapPart === "real");
+          if (real) {
+            const imag = files.find((cf) => cf.specmapPart === "imag")?.file ?? null;
+            const turn = specMapTurn.then(() => loadSpecMap(real.file, imag, name, real.larmorHz ?? null));
+            specMapTurn = turn.catch(() => undefined);
+            return { name, cubes: [await turn], keys: [null], times: [null], bases: [] };
           }
-        },
-      ),
+          const split = await splitRepetitions(files.map((cf) => cf.file));
+          const loads = await Promise.all(split.groups.map((group) => loadRepetition(g, name, group)));
+          if (split.warning) warnings.push(`${name}: ${split.warning}`);
+          const cubes = loads.map((l) => l.cube);
+          // The time course reads every repetition at one voxel index.
+          if (cubes.some((c) => grid(c) !== grid(cubes[0]))) {
+            warnings.push(`${name}: the repetitions differ in grid; only the first is shown.`);
+            return { name, cubes: [cubes[0]], keys: [split.keys[0]], times: [split.times[0]], bases: [loads[0].base] };
+          }
+          const bases = loads.map(({ base }, i) =>
+            base && loads.length > 1 ? { ...base, name: `${base.name} #${split.keys[i]}` } : base,
+          );
+          return { name, cubes, keys: split.keys, times: split.times, bases };
+        } catch (e: unknown) {
+          console.warn(`spectra load failed for ${name}:`, e);
+          return null;
+        }
+      }),
     );
-    const reps = new Map<string, SpectraCube[]>();
-    for (const r of results) if (r) reps.set(r[0], r[1]);
-    return { reps, times, warnings, base };
+    const series = results.filter((r) => r !== null);
+    const keys = studyRepetitions(series.map((s) => s.keys));
+    const longest = series.reduce<Series | null>((a, s) => (!a || s.cubes.length > a.cubes.length ? s : a), null);
+    const withBase = series.find((s) => s.bases.some((b) => b));
+    return {
+      reps: new Map(series.map((s) => [s.name, onRepetitions(keys, s.keys, s.cubes)])),
+      keys,
+      times: longest ? onRepetitions(keys, longest.keys, longest.times).map((t) => t ?? null) : [null],
+      warnings,
+      bases: withBase ? onRepetitions(keys, withBase.keys, withBase.bases) : [],
+    };
   }
 
   /** One repetition of a spectra series: a NIfTI cube through loadDmi, which

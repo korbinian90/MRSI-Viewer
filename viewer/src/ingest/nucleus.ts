@@ -24,8 +24,8 @@ export function parseNucleus(v: unknown): Nucleus | undefined {
   return t === "1H" || t === "2H" ? t : undefined;
 }
 
-/** The study's nucleus: that of its first spectra cube, 1H when none says. */
+/** The study's nucleus: the first a spectra cube records, 1H when none does. */
 export function studyNucleus(cubes: Iterable<{ nucleus?: Nucleus }>): Nucleus {
-  for (const c of cubes) return c.nucleus ?? "1H";
+  for (const c of cubes) if (c.nucleus) return c.nucleus;
   return "1H";
 }

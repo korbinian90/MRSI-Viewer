@@ -8,6 +8,9 @@ import { parseDicomHead } from "./dicomHead";
 export interface Repetitions {
   /** The files of each repetition, in acquisition order. */
   groups: File[][];
+  /** Each group's `rep_<n>` folder, AcquisitionNumber or place in acquisition
+   *  order from 1; null for files of no repetition. */
+  keys: (number | null)[];
   /** Seconds since the first repetition; null when the files carry no time. */
   times: (number | null)[];
   /** Why the order is a guess, when it is. */
@@ -22,17 +25,33 @@ export function repetitionFolder(file: File): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The files of one `rep_<n>` folder when they span several, else all of them. */
-export function filesOfRepetition(files: File[], rep: number): File[] {
+/** The files of folder `rep_<key>` when they span several folders, else all
+ *  of them. Without such a folder, those of the lowest one. */
+export function filesOfRepetition(files: File[], key: number | null): File[] {
   const folders = [...new Set(files.map(repetitionFolder))].filter((n) => n !== null).sort((a, b) => a - b);
   if (folders.length < 2) return files;
-  const want = folders[Math.min(rep, folders.length - 1)];
+  const want = folders.includes(key!) ? key : folders[0];
   return files.filter((f) => repetitionFolder(f) === want);
 }
 
-/** Each series' cube of repetition `k`, its last one when it has fewer. */
-export function atRepetition<T>(reps: Map<string, T[]>, k: number): Map<string, T> {
-  return new Map([...reps].map(([name, r]) => [name, r[Math.min(k, r.length - 1)]]));
+/** The study's repetitions: every key any series has, in order; [null] for a
+ *  study without repetitions. */
+export function studyRepetitions(series: Iterable<(number | null)[]>): (number | null)[] {
+  const keys = new Set<number>();
+  for (const k of series) for (const n of k) if (n !== null) keys.add(n);
+  return keys.size ? [...keys].sort((a, b) => a - b) : [null];
+}
+
+/** A series' items on the study's repetitions: one without repetitions at every
+ *  one, one that lacks a repetition undefined there. */
+export function onRepetitions<T>(study: (number | null)[], keys: (number | null)[], items: T[]): (T | undefined)[] {
+  if (keys.length === 1 && keys[0] === null) return study.map(() => items[0]);
+  return study.map((k) => items[keys.indexOf(k)]);
+}
+
+/** Each series' cube of repetition `k`, without the series that lack it. */
+export function atRepetition<T>(reps: Map<string, (T | undefined)[]>, k: number): Map<string, T> {
+  return new Map([...reps].flatMap(([name, r]) => (r[k] === undefined ? [] : [[name, r[k]] as [string, T]])));
 }
 
 /** Seconds of a DICOM DT, or of a DA plus a TM; NaN when absent or malformed. */
@@ -54,12 +73,13 @@ const distinct = (v: number[]) => v.every(Number.isFinite) && new Set(v).size ==
  * series included, is one repetition.
  */
 export async function splitRepetitions(files: File[]): Promise<Repetitions> {
-  const one: Repetitions = { groups: [files], times: [null] };
+  const one: Repetitions = { groups: [files], keys: [repetitionFolder(files[0])], times: [null] };
   const folders = files.map(repetitionFolder);
   const numbers = [...new Set(folders)].filter((n) => n !== null).sort((a, b) => a - b);
   if (numbers.length > 1) {
     return {
       groups: numbers.map((n) => files.filter((_, i) => folders[i] === n)),
+      keys: numbers,
       times: numbers.map(() => null),
     };
   }
@@ -78,6 +98,9 @@ export async function splitRepetitions(files: File[]): Promise<Repetitions> {
   if (key) order.sort((a, b) => key[a] - key[b]);
   return {
     groups: order.map((i) => [files[i]]),
+    // AcquisitionNumbers pair the repetitions of several series; places only
+    // when no series misses one.
+    keys: order.map((i, k) => (distinct(acq) ? acq[i] : k + 1)),
     times: order.map((i) => (time ? time[i] - time[order[0]] : null)),
     warning: key
       ? undefined

@@ -34,10 +34,15 @@ export function peakIntegrals(
 }
 
 /** `values[rep][peak]` as shown: as measured, divided by the repetition's
- *  first peak (HDO), or by the peak's value in the first repetition. */
-export function normalised(values: number[][], mode: Normalisation): number[][] {
-  if (mode === "absolute") return values;
-  return values.map((row) => row.map((v, p) => v / (mode === "hdo" ? row[0] : values[0][p])));
+ *  first peak (HDO), or by the peak's value in the first repetition. Null
+ *  where that is undefined, a gap in the plot. */
+export function normalised(values: number[][], mode: Normalisation): (number | null)[][] {
+  return values.map((row) =>
+    row.map((v, p) => {
+      const q = mode === "absolute" ? v : v / (mode === "hdo" ? row[0] : values[0][p]);
+      return Number.isFinite(q) ? q : null;
+    }),
+  );
 }
 
 /** The time course as CSV: repetition, minutes since the first, one column per peak. */

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { frameGrid, int16Nifti, nearestOdd, readScalarNifti, resample, sameAxes, type Grid } from "./mrsiFrame";
+import { frameGrid, int16Nifti, nearestOdd, readScalarNifti, resample, resliceToMrsiFrame, sameAxes, type Grid } from "./mrsiFrame";
 import { invertAffine4 } from "./affine";
 
 const affine = (rows: number[][]) => new Float64Array([...rows.flat(), 0, 0, 0, 1]);
@@ -116,5 +116,20 @@ describe("int16Nifti", () => {
     expect(Array.from(back.grid.affine)).toEqual(Array.from(MRSI.affine));
     const step = 1000 / 32767;
     data.forEach((v, i) => expect(Math.abs(back.data[i] - v)).toBeLessThanOrEqual(step));
+  });
+});
+
+describe("resliceToMrsiFrame", () => {
+  it("keeps every volume of a 4D base image", async () => {
+    const n = BASE.dims[0] * BASE.dims[1] * BASE.dims[2];
+    const data = Float32Array.from({ length: 2 * n }, (_, i) => (i < n ? 100 : 300));
+    const file = int16Nifti(data, BASE, "b.nii", 2);
+    expect((await readScalarNifti((await resliceToMrsiFrame(file, MRSI, "b"))!)).frames).toBe(1);
+    const back = await readScalarNifti((await resliceToMrsiFrame(file, MRSI, "b", () => true, true))!, true);
+    expect(back.frames).toBe(2);
+    const m = back.data.length / 2;
+    // Inside the base image each volume keeps its own value.
+    expect(Math.max(...back.data.subarray(0, m))).toBeCloseTo(100, 0);
+    expect(Math.max(...back.data.subarray(m))).toBeCloseTo(300, 0);
   });
 });
