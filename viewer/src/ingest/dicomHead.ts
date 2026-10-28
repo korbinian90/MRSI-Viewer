@@ -23,9 +23,14 @@ export async function parseDicomHead(file: File, maxBytes: number): Promise<Data
   } catch {
     return null;
   }
-  if (!isDicom(head)) return null;
+  return isDicom(head) ? parseDicomBytes(head) : null;
+}
+
+/** Parse DICOM bytes, up to `untilTag` when given. A cut inside the data set
+ *  yields the elements parsed before it; null when nothing could be parsed. */
+export function parseDicomBytes(bytes: Uint8Array, untilTag?: string): DataSet | null {
   try {
-    return dicomParser.parseDicom(head);
+    return dicomParser.parseDicom(bytes, untilTag ? { untilTag } : undefined);
   } catch (e: unknown) {
     return (e as { dataSet?: DataSet }).dataSet ?? null;
   }
