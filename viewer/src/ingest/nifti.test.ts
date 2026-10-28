@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { classify } from "./classify";
-import { float32NiftiFile, NIFTI_HEADER_BYTES, parseNifti1Header, readNiftiHeadBuffer, writeNiftiHeader } from "./nifti";
+import { float32NiftiFile, NIFTI_HEADER_BYTES, parseNifti1Header, readNiftiHeadBuffer, shiftNifti, writeNiftiHeader } from "./nifti";
 
 const AFFINE = new Float64Array([0, -3, 0, 40, 2, 0, 0, -50, 0, 0, 4, -20, 0, 0, 0, 1]);
 
@@ -46,5 +46,15 @@ describe("NIfTI-1 header", () => {
     writeNiftiHeader(new DataView(buf), [2, 2, 1, 2], AFFINE, { code: 32, bits: 64 });
     const [r] = await classify([new File([await gzip(buf)], "reco_deuterium.nii.gz")]);
     expect(r.category).toBe("spectra-nifti");
+  });
+});
+
+describe("shiftNifti", () => {
+  it("moves the sform and the qform offsets", async () => {
+    const buf = await float32NiftiFile(new Float32Array(8), [2, 2, 2], AFFINE, "v").arrayBuffer();
+    new DataView(buf).setFloat32(268, 5, true);
+    const out = new DataView(shiftNifti(buf, parseNifti1Header(buf), [1, -2, 0.5]));
+    expect([292, 308, 324].map((o) => out.getFloat32(o, true))).toEqual([41, -52, -19.5]);
+    expect([268, 272, 276].map((o) => out.getFloat32(o, true))).toEqual([6, -2, 0.5]);
   });
 });

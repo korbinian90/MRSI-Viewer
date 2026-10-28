@@ -45,11 +45,11 @@ export async function emptyGridAnatomicals(g: ClassifiedStudy): Promise<Set<stri
   return new Set(names.filter((_, i) => empty[i]).map(([k]) => k));
 }
 
-/** Files of the image that shares the spectra cubes' voxels, or null. */
-export function spectraGridAnatomical(g: ClassifiedStudy): File[] | null {
+/** The image series that shares the spectra cubes' voxels, or null. */
+export function spectraGridAnatomical(g: ClassifiedStudy): Series | null {
   for (const name of SPECTRA_GRID) {
-    for (const [k, v] of g.anatomicals.entries()) {
-      if (k.toLowerCase().includes(name)) return v.map((cf) => cf.file);
+    for (const series of g.anatomicals.entries()) {
+      if (series[0].toLowerCase().includes(name)) return series;
     }
   }
   return null;

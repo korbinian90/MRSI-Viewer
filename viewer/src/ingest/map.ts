@@ -1,8 +1,5 @@
-// Load metabolite maps from EnhancedMRImage DICOMs (or *.nii.gz NIfTIs, or MINC).
-//
-// DICOM maps take the dcm2niix path of the anatomicals (dcm2niix_custom.ts):
-// hand the file(s) to dcm2niix, get NIfTI File(s) back, then pass the result
-// to NiiVue.loadVolumes as an overlay layer.
+// Load metabolite maps from EnhancedMRImage DICOMs (or *.nii.gz NIfTIs, or MINC)
+// by imageToNifti, for NiiVue.loadVolumes as an overlay layer.
 //
 // Variant detection (uncertainty maps get their undefined marker masked), on the
 // pipeline's grammar <met>[/tCr|_crlb|_sd][_walrus|_L2][_phive|_spreg]:
@@ -13,8 +10,9 @@
 //   _L2     -> L2 lipid suppression
 //   (no suffix) -> raw amplitude
 
-import { mnc2nii } from "@niivue/minc-loader";
-import { runDcm2niix } from "./dcm2niix_custom";
+import type { Vec3 } from "./affine";
+import type { ImageGeometry } from "./halfVoxel";
+import { imageToNifti } from "./imageNifti";
 import { parseNifti1Header, readNiftiBuffer, scalarValues, voxelCount, withFloat32Data } from "./nifti";
 import { stripDicomTwin, stripFitter, variantIn, VARIANT_TOKENS } from "./variants";
 
@@ -38,6 +36,7 @@ export interface MetaboliteMap {
   variant: MapVariant;
   /** NIfTI File ready for NiiVue.loadVolumes as an overlay layer. */
   niftiFile: File;
+  geometry?: ImageGeometry;
 }
 
 /** A value at the crosshair and the name of the map on screen it was read from. */
@@ -58,31 +57,11 @@ export function selectedMapValue(reading: MapReading | null, selected: string | 
 export async function loadMap(
   files: File[],
   name: string,
+  spectraCentre: Vec3 | null = null,
   displayLabel?: string,
 ): Promise<MetaboliteMap> {
-  if (files.length === 0) {
-    throw new Error(`loadMap(${name}): no files provided`);
-  }
-
-  const niftiAlready = files.find(
-    (f) => f.name.endsWith(".nii") || f.name.endsWith(".nii.gz"),
-  );
-
-  const minc = files.find((f) => f.name.endsWith(".mnc"));
-
-  let niftiFile: File;
-  if (niftiAlready) {
-    niftiFile = niftiAlready;
-  } else if (minc) {
-    niftiFile = await mincToNifti(minc);
-  } else {
-    const out = await runDcm2niix(files);
-    if (out.length === 0) {
-      throw new Error(`loadMap(${name}): dcm2niix produced no NIfTI output`);
-    }
-    niftiFile = out[0];
-  }
-
+  const image = await imageToNifti(files, name, spectraCentre);
+  let niftiFile = image.file;
   const variant = inferVariant(name);
   if (variant === "crlb" || variant === "sd") {
     const masked = maskValue(await readNiftiBuffer(niftiFile), UNCERTAINTY_UNDEFINED);
@@ -93,19 +72,8 @@ export async function loadMap(
     label: displayLabel ?? fallbackLabel(name),
     variant,
     niftiFile,
+    geometry: image.geometry,
   };
-}
-
-/** A MINC 1 or MINC 2 volume as an uncompressed NIfTI-1 File, by NiiVue's MINC loader. */
-export async function mincToNifti(file: File): Promise<File> {
-  let nifti: BlobPart;
-  try {
-    nifti = await mnc2nii(await file.arrayBuffer());
-  } catch (e) {
-    // The loader's own errors on a damaged file name no file and no format.
-    throw new Error(`${file.name} is not a readable MINC file (${e instanceof Error ? e.message : String(e)})`);
-  }
-  return new File([nifti], file.name.replace(/\.mnc$/, ".nii"));
 }
 
 export function inferVariant(name: string): MapVariant {

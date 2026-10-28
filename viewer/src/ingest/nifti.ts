@@ -202,6 +202,17 @@ export function withFloat32Data(buf: ArrayBuffer, h: Nifti1Header, data: Float32
   return out;
 }
 
+/** A copy of `buf` moved by `shift` world mm: the qform and sform offsets. */
+export function shiftNifti(buf: ArrayBuffer, h: Nifti1Header, shift: readonly number[]): ArrayBuffer {
+  const out = buf.slice(0);
+  const dv = new DataView(out);
+  for (let r = 0; r < 3; r++) {
+    // qoffset at 268, the srow translations at 292, 308 and 324.
+    for (const o of [268 + r * 4, 292 + r * 16]) dv.setFloat32(o, dv.getFloat32(o, h.little) + shift[r], h.little);
+  }
+  return out;
+}
+
 /**
  * Write the header of a volume of `dims` (x fastest) with `affine` (row-major,
  * voxel -> world RAS mm) as its sform, the data starting at byte 352.

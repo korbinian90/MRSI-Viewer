@@ -1,13 +1,10 @@
-// Load anatomical references (T1, MPRAGE, PrescanImage, PatrefImage, musical).
-//
-// DICOM path: convert in-browser to NIfTI with the dcm2niix WASM build of
-// @niivue/dcm2niix (dcm2niix_custom.ts).
-// NIfTI path: pass the file through directly, or its magnitude when it is
-// complex (the pipeline writes the PrescanImage complex), which NiiVue cannot read.
-// MINC path: convert as a MINC map is converted (a Part2 map offered as base).
+// Load anatomical references (T1, MPRAGE, PrescanImage, PatrefImage, musical)
+// by imageToNifti, taking the magnitude of a complex NIfTI (the pipeline writes
+// the PrescanImage complex), which NiiVue cannot read.
 
-import { runDcm2niix } from "./dcm2niix_custom";
-import { mincToNifti } from "./map";
+import type { Vec3 } from "./affine";
+import type { ImageGeometry } from "./halfVoxel";
+import { imageToNifti } from "./imageNifti";
 import {
   COMPLEX_DATATYPES,
   float32At,
@@ -24,52 +21,26 @@ export interface AnatomicalVolume {
   name: string;
   /** File ready to hand to NiiVue's `loadVolumes` (NIfTI .nii or .nii.gz). */
   niftiFile: File;
+  geometry?: ImageGeometry;
 }
 
 export async function loadAnatomical(
   files: File[],
   name: string,
+  spectraCentre: Vec3 | null = null,
 ): Promise<AnatomicalVolume> {
-  if (files.length === 0) {
-    throw new Error(`loadAnatomical(${name}): no files provided`);
+  const image = await imageToNifti(files, name, spectraCentre);
+  if (!image.given) return { name, niftiFile: image.file, geometry: image.geometry };
+  // What this reader cannot parse (NIfTI-2, say) goes to NiiVue as it is.
+  let datatype: number;
+  try {
+    datatype = parseNifti1Header(await readNiftiHeadBuffer(image.file)).datatype;
+  } catch {
+    return { name, niftiFile: image.file };
   }
-
-  // If the input is already NIfTI, return it directly.
-  const niftiAlready = files.find(
-    (f) => f.name.endsWith(".nii") || f.name.endsWith(".nii.gz"),
-  );
-  if (niftiAlready) {
-    // What this reader cannot parse (NIfTI-2, say) goes to NiiVue as it is.
-    let datatype: number;
-    try {
-      datatype = parseNifti1Header(await readNiftiHeadBuffer(niftiAlready)).datatype;
-    } catch {
-      return { name, niftiFile: niftiAlready };
-    }
-    if (!COMPLEX_DATATYPES.has(datatype)) return { name, niftiFile: niftiAlready };
-    const magnitude = complexToMagnitude(await readNiftiBuffer(niftiAlready));
-    return { name, niftiFile: new File([magnitude!], `${name}.nii`) };
-  }
-
-  const minc = files.find((f) => f.name.endsWith(".mnc"));
-  const others = files.filter((f) => !f.name.endsWith(".mnc"));
-  if (minc) {
-    try {
-      return { name, niftiFile: await mincToNifti(minc) };
-    } catch (error) {
-      // An unreadable MINC file must not hide a DICOM series beside it.
-      if (others.length === 0) throw error;
-    }
-  }
-
-  // Otherwise, treat the file list as a DICOM series.
-  const out = await runDcm2niix(others);
-  if (out.length === 0) {
-    throw new Error(`loadAnatomical(${name}): dcm2niix produced no NIfTI output`);
-  }
-  // dcm2niix may emit multiple NIfTI files for multi-series input; for a
-  // single-series anatomical we take the first.
-  return { name, niftiFile: out[0] };
+  if (!COMPLEX_DATATYPES.has(datatype)) return { name, niftiFile: image.file };
+  const magnitude = complexToMagnitude(await readNiftiBuffer(image.file));
+  return { name, niftiFile: new File([magnitude!], `${name}.nii`) };
 }
 
 /**
