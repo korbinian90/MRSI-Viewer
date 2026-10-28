@@ -36,13 +36,20 @@ export type Fitter = "phive" | "spreg";
 /** Canonical order, which is also the default preference. */
 export const FITTER_ORDER: readonly Fitter[] = ["phive", "spreg"];
 
-/** The pipeline's internal name for each fitter token. */
-export const FITTER_INTERNAL: Record<Fitter, string> = {
-  phive: "dlfit",
-  spreg: "gpufit",
+/** Each fitter's internal name, as the pipeline's records spell it, and its
+ *  outward name. */
+export const FITTERS: Record<Fitter, { internal: string; outward: string }> = {
+  phive: { internal: "dlfit", outward: "PHIVE" },
+  spreg: { internal: "gpufit", outward: "SpatialRegu" },
 };
 
-const FITTER_SUFFIX = /_(phive|spreg)$/;
+/** The outward name of each fitter token, the label the viewer shows. */
+export const FITTER_LABELS = Object.fromEntries(FITTER_ORDER.map((f) => [f, FITTERS[f].outward])) as Record<Fitter, string>;
+
+/** Regex alternation of every fitter suffix: `_phive|_spreg`. */
+export const FITTER_SUFFIX_PATTERN = FITTER_ORDER.map((f) => `_${f}`).join("|");
+
+const FITTER_SUFFIX = new RegExp(`_(${FITTER_ORDER.join("|")})$`);
 
 /** The fitter token a series name carries, or null when it has none. */
 export function fitterOf(name: string): Fitter | null {
@@ -73,8 +80,12 @@ const VARIANT_SUFFIX_ALL = new RegExp(VARIANT_SUFFIX_PATTERN, "g");
 // series "<protocol>_spectra". Only this word; the suffixes keep their spelling.
 const SPECTRA_WORD = [..."spectra"].map((c) => `[${c.toUpperCase()}${c}]`).join("");
 const SPECTRA_SERIES = new RegExp(
-  `(^|_)${SPECTRA_WORD}(?=(?:_window)?(?:${VARIANT_SUFFIX_PATTERN})?(?:_phive|_spreg)?$)`,
+  `(^|_)${SPECTRA_WORD}(?=(?:_window)?(?:${VARIANT_SUFFIX_PATTERN})?(?:${FITTER_SUFFIX_PATTERN})?$)`,
 );
+
+/** A spectroscopy series name: `Spectra[_window] | Fits | Baselines`, then
+ *  an optional suppression and fitter suffix. */
+export const SERIES_NAME_PATTERN = `(?:Spectra(?:_window)?|Fits|Baselines)(?:${VARIANT_SUFFIX_PATTERN})?(?:${FITTER_SUFFIX_PATTERN})?`;
 
 /** The name with a trailing spectra series token spelled `Spectra`
  *  (`proto_spectra` -> `proto_Spectra`, `spectra_window_walrus` ->
@@ -87,6 +98,16 @@ export function canonicalSpectraName(name: string): string {
 /** The name without its suppression suffix. */
 export function stripVariant(name: string): string {
   return name.replace(VARIANT_SUFFIX_ALL, "");
+}
+
+/** The series without suppression and fitter: Spectra, Spectra_window, Fits, Baselines. */
+export function seriesBase(name: string): string {
+  return stripVariant(stripFitter(name));
+}
+
+/** Whether a series is a fitter's output on the model window rather than a full spectrum. */
+export function isFitterSeries(name: string): boolean {
+  return ["Spectra_window", "Fits", "Baselines"].includes(seriesBase(name));
 }
 
 /** Marks the DICOM series of an image or map the study also holds as NIfTI. */

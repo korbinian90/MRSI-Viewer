@@ -87,7 +87,7 @@
   import {
     entryForLabel,
     fitterOf,
-    FITTER_INTERNAL,
+    FITTER_LABELS,
     fullSpectrumKey,
     stripDicomTwin,
     variantOf,
@@ -95,7 +95,6 @@
     type Fitter,
     type Variant,
   } from "./ingest/variants";
-  import { OUTWARD_NAMES } from "./ui/outwardNames";
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
   import {
@@ -399,10 +398,6 @@
     if (fitWindowOn) return FIT_WINDOW_PPM;
     return activePpmRange ?? undefined;
   });
-
-  const FITTER_LABELS = Object.fromEntries(
-    (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
-  ) as Record<Fitter, string>;
 
   /** The series the study offers the plot, with their labels, colours and line styles. */
   const catalog = $derived(spectrumCatalog(spectraCubes.keys(), FITTER_LABELS));

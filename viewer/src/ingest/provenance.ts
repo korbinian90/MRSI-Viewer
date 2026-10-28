@@ -21,7 +21,7 @@ import {
   type HistoryStep,
   type ParsedHistory,
 } from "./processingHistory";
-import type { Variant } from "./variants";
+import { FITTER_ORDER, FITTERS, type Variant } from "./variants";
 
 export type ProvenanceSource = "nifti-mrs" | "meta.json" | "dicom" | "name";
 
@@ -330,10 +330,10 @@ export function fromNames(names: string[] | undefined): SourceRecord {
   if (has(/_(?:walrus|walinet)(?:_|$)/)) flags.waterLipidRemoval = "WALRUS";
   else if (has(/_L2(?:_|$)/)) flags.waterLipidRemoval = "L2";
   else flags.waterLipidRemoval = "none";
-  if (has(/_phive(?:_|$)/)) flags.fitter = "dlfit";
-  else if (has(/_spreg(?:_|$)/)) flags.fitter = "gpufit";
-  // Only gpufit writes a posterior SD; a CRLB can come from either fitter.
-  else if (has(/_sd(?:_|$)/)) flags.fitter = "gpufit";
+  const fitter = FITTER_ORDER.find((f) => has(new RegExp(`_${f}(?:_|$)`)));
+  if (fitter) flags.fitter = FITTERS[fitter].internal;
+  // Only SpatialRegu writes a posterior SD; a CRLB can come from either fitter.
+  else if (has(/_sd(?:_|$)/)) flags.fitter = FITTERS.spreg.internal;
   return { steps: [], flags };
 }
 

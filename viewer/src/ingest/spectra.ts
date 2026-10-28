@@ -15,7 +15,7 @@ import type { DataSet } from "dicom-parser";
 import { applyAffine, invertAffine4, nearestVoxel } from "./affine";
 import { gridAffine, multiFrameAffine, parseDS, readDS, sortAlongNormal } from "./dicomGeometry";
 import { extractSdiXml, parseDicomBytes, parseDicomHead } from "./dicomHead";
-import { canonicalSpectraName, VARIANT_SUFFIX_PATTERN } from "./variants";
+import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN } from "./variants";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
 export interface SpectralGrid {
@@ -405,15 +405,6 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
   }
 }
 
-/** True for the ppm-cropped model-window series. */
-function isWindowedSeries(name: string): boolean {
-  return (
-    name.startsWith("Spectra_window") ||
-    name.startsWith("Fits") ||
-    name.startsWith("Baselines")
-  );
-}
-
 /**
  * Largest number of leading samples any of a few probe voxels uses, i.e. the
  * stored FID's support. The reconstruction pads every voxel identically, so a handful of
@@ -474,7 +465,7 @@ export async function checkSpectralGrids(
 ): Promise<string | null> {
   const suspect: string[] = [];
   for (const [name, cube] of cubes) {
-    if (!isWindowedSeries(name)) continue;
+    if (!isFitterSeries(name)) continue;
     const T = cube.shape[3];
     if (!T) continue;
     let support: number;
@@ -753,9 +744,7 @@ export function resampleOntoPpm(
 
 // --- Helpers --------------------------------------------------------------
 
-const SERIES_SUFFIX = new RegExp(
-  `(Spectra(?:_window)?|Fits|Baselines)(?:${VARIANT_SUFFIX_PATTERN})?(?:_phive|_spreg)?$`,
-);
+const SERIES_SUFFIX = new RegExp(`${SERIES_NAME_PATTERN}$`);
 
 function deriveName(ds: DataSet, fname: string): string {
   const sd = ds.string("x0008103e");

@@ -17,7 +17,7 @@ import { float32At, NIFTI_HEADER_BYTES, parseNifti1Header, readNiftiBuffer, type
 import { matPath, matScalar, readMatFile } from "./matfile";
 import { invertAffine4 } from "./affine";
 import type { SpectraCube } from "./spectra";
-import type { Fitter } from "./variants";
+import { FITTER_ORDER, FITTERS, type Fitter } from "./variants";
 
 export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb";
 
@@ -36,7 +36,7 @@ export interface Part1Settings {
   b0Corrected: boolean;
 }
 
-const FITTER_OF_FOLDER: Record<string, Fitter> = { SpatialRegu: "spreg", PHIVE: "phive" };
+const FITTER_OF_FOLDER: Record<string, Fitter> = Object.fromEntries(FITTER_ORDER.map((f) => [FITTERS[f].outward, f]));
 
 const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd_clip|sd|crlb)_map\.(nii|nii\.gz|mnc)$/;
 /** Part2's quality- and outlier-clipped LCModel maps. */

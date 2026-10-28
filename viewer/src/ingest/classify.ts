@@ -22,7 +22,7 @@ import {
   type Part1Role,
   type Part1Settings,
 } from "./part1Layout";
-import { canonicalSpectraName, DICOM_TWIN, VARIANT_SUFFIX_PATTERN, type Fitter } from "./variants";
+import { canonicalSpectraName, DICOM_TWIN, SERIES_NAME_PATTERN, type Fitter } from "./variants";
 
 export type FileCategory =
   | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
@@ -82,9 +82,7 @@ const SOP_SIEMENS_CSA_NON_IMAGE = "1.3.12.2.1107.5.9.1";
 const ENHANCED_PREFIX = /^EnhancedMRImage_/;
 const SPECTRO_PREFIX = /^MRSpectroscopy_/;
 const TRAILING_NUMBER = /_\d{1,6}\.dcm$/i;
-const SPECTRO_SUFFIX = new RegExp(
-  `(?:^|_)((?:Spectra(?:_window)?|Fits|Baselines)(?:${VARIANT_SUFFIX_PATTERN})?(?:_phive|_spreg)?)$`,
-);
+const SPECTRO_SUFFIX = new RegExp(`(?:^|_)(${SERIES_NAME_PATTERN})$`);
 
 const ANATOMICAL_NAME_TOKENS = [
   "PrescanImage",

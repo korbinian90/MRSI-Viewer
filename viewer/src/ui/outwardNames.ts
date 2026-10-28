@@ -4,11 +4,11 @@
 // parentheses. This table is the one place to change a name.
 
 import type { ProcessingStep } from "../ingest/provenance";
+import { FITTERS } from "../ingest/variants";
 
 /** Internal token -> outward name. */
 export const OUTWARD_NAMES: Record<string, string> = {
-  gpufit: "SpatialRegu",
-  dlfit: "PHIVE",
+  ...Object.fromEntries(Object.values(FITTERS).map((f) => [f.internal, f.outward])),
   MUSICAL: "iMUSICAL",
 };
 
