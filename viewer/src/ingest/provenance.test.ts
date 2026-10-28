@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { parseIsmrmrdMeta } from "./dicomHead";
 import {
   buildProvenance,
   fromDicom,
@@ -7,7 +8,6 @@ import {
   fromNiftiMrs,
   groupSeriesHistories,
   hasProvenance,
-  parseIsmrmrdMeta,
   versionFromImageComments,
   type DicomProvenanceFields,
   type NiftiMrsProvenance,

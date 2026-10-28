@@ -10,7 +10,7 @@
 
 import { COMPLEX_DATATYPES, parseNifti1Header, readNiftiHeadBuffer } from "./nifti";
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
-import { parseIsmrmrdMeta } from "./provenance";
+import { parseIsmrmrdMeta } from "./dicomHead";
 import {
   part1Fitters,
   part1Layout,

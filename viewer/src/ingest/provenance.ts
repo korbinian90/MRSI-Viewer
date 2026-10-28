@@ -232,20 +232,6 @@ export function fromMetaJson(meta: unknown): SourceRecord {
   return { steps, flags };
 }
 
-/** Parse the ISMRMRD MetaAttributes XML FIRE attaches to each image:
- *  `<meta><name>K</name><value>v1</value><value>v2</value></meta>...`. */
-export function parseIsmrmrdMeta(xml: string): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  const metaRe = /<meta>([\s\S]*?)<\/meta>/g;
-  for (const m of xml.matchAll(metaRe)) {
-    const name = m[1].match(/<name>([^<]*)<\/name>/)?.[1]?.trim();
-    if (!name) continue;
-    const values = [...m[1].matchAll(/<value>([^<]*)<\/value>/g)].map((v) => v[1].trim());
-    out.set(name, values);
-  }
-  return out;
-}
-
 /** The pipeline version the ImageComments carry: "... | Deep-CRT-MRSI-<v>".
  *  The version runs to the next "|" and may hold spaces ("dev 1a2b3c4"). */
 export function versionFromImageComments(comments: string | undefined): string | undefined {

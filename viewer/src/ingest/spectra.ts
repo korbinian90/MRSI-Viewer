@@ -15,7 +15,7 @@ import type { DataSet } from "dicom-parser";
 import { applyAffine, invertAffine4, nearestVoxel } from "./affine";
 import { fftInPlace, fftshiftInPlace } from "./fft";
 import { gridAffine, multiFrameAffine, parseDS, readDS, sortAlongNormal } from "./dicomGeometry";
-import { extractSdiXml, parseDicomBytes, parseDicomHead } from "./dicomHead";
+import { firstFrameSdiXml, parseDicomBytes, parseDicomHead, parseIsmrmrdMeta } from "./dicomHead";
 import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN } from "./variants";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
@@ -172,24 +172,6 @@ function parseCsaHeader(buf: Uint8Array): Map<string, CsaElement> {
   return out;
 }
 
-function findCsaDataOffset(buf: Uint8Array): number {
-  const start = 4096;
-  const end = buf.length - 12;
-  for (let i = start; i < end; i++) {
-    if (
-      buf[i] === 0xe1 &&
-      buf[i + 1] === 0x7f &&
-      buf[i + 2] === 0x10 &&
-      buf[i + 3] === 0x10 &&
-      buf[i + 4] === 0x4f &&
-      buf[i + 5] === 0x42
-    ) {
-      return i + 12;
-    }
-  }
-  return -1;
-}
-
 export async function loadSpectraCube(filesOrFile: File | File[], name?: string): Promise<SpectraCube> {
   const files = Array.isArray(filesOrFile) ? filesOrFile : [filesOrFile];
   if (files.length === 0) {
@@ -268,7 +250,7 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
         const psStd = parseDS(sliceDs.string("x00280030"));
         const stStd = parseDS(sliceDs.string("x00180050"));
 
-        const dataOffset = findCsaDataOffset(buf);
+        const dataOffset = findValueOffset(buf, CSA_DATA);
         if (dataOffset < 0) {
           throw new Error(`Could not find (7FE1, 1010) in slice file: ${file.name}`);
         }
@@ -356,7 +338,7 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
     const signalDomain = (ds.string("x00289003") ?? "").trim().toUpperCase();
     const isTimeDomain = signalDomain === "TIME";
 
-    const dataOffset = findSpectroscopyDataOffset(head);
+    const dataOffset = findValueOffset(head, SPECTROSCOPY_DATA);
     if (dataOffset < 0) {
       throw new Error(
         `loadSpectraCube(${firstFile.name}): could not locate (5600,0020) within first ${HEAD_BYTES} bytes`,
@@ -424,12 +406,7 @@ async function fidSupport(cube: SpectraCube): Promise<number> {
   let best = 0;
   for (const [x, y, z] of probes) {
     if (x < 0 || x >= X || y < 0 || y >= Y || z < 0 || z >= Z) continue;
-    let file = cube.file;
-    let start = cube.dataOffset + (((z * Y + y) * X + x) * T) * 8;
-    if (cube.files && cube.dataOffsets) {
-      file = cube.files[z];
-      start = cube.dataOffsets[z] + (y * X + x) * T * 8;
-    }
+    const { file, start } = voxelLocation(cube, x, y, z);
     const dv = new DataView(await file.slice(start, start + T * 8).arrayBuffer());
     for (let i = T - 1; i >= 0; i--) {
       // Bit-exact zero is the signature of padding; real samples are never 0.0.
@@ -492,15 +469,12 @@ export async function checkSpectralGrids(
   );
 }
 
-/** Flat-byte-offset (within SpectroscopyData) for voxel (x, y, z, 0). */
-function voxelByteOffset(
-  shape: [number, number, number, number],
-  x: number,
-  y: number,
-  z: number,
-): number {
-  const [X, Y, , T] = shape;
-  return (((z * Y + y) * X + x) * T) * 8;
+/** Where voxel (x, y, z) starts: its file (a slice file of a classic series)
+ *  and the byte offset of its T complex samples. */
+export function voxelLocation(cube: SpectraCube, x: number, y: number, z: number): { file: File; start: number } {
+  const [X, Y, , T] = cube.shape;
+  if (cube.files && cube.dataOffsets) return { file: cube.files[z], start: cube.dataOffsets[z] + (y * X + x) * T * 8 };
+  return { file: cube.file, start: cube.dataOffset + ((z * Y + y) * X + x) * T * 8 };
 }
 
 /**
@@ -520,14 +494,8 @@ export async function voxelSpectrum(
   if (x < 0 || x >= X || y < 0 || y >= Y || z < 0 || z >= Z) {
     throw new RangeError(`voxelSpectrum: (${x},${y},${z}) outside ${X}×${Y}×${Z}`);
   }
-  let fileToRead = cube.file;
-  let start = cube.dataOffset + voxelByteOffset(cube.shape, x, y, z);
-  if (cube.files && cube.dataOffsets) {
-    fileToRead = cube.files[z];
-    start = cube.dataOffsets[z] + (y * X + x) * T * 8;
-  }
-  const end = start + T * 8;
-  const ab = await fileToRead.slice(start, end).arrayBuffer();
+  const { file, start } = voxelLocation(cube, x, y, z);
+  const ab = await file.slice(start, start + T * 8).arrayBuffer();
   const re = new Float32Array(T);
   const im = new Float32Array(T);
   decodeVoxelSpectrum(cube, new DataView(ab), 0, re, im);
@@ -684,34 +652,23 @@ function deriveName(ds: DataSet, fname: string): string {
 }
 
 /**
- * Scan a buffer for the (5600,0020) "OF" tag header and return the byte
- * offset of the value. -1 if not found.
- *
- * Encoded little-endian Explicit VR: `00 56 20 00 4F 46 <2 reserved> <4 length>`.
- * The value starts 12 bytes after the start of the tag.
- *
- * We scan from byte 4096 onward (well past the DICOM Part 10 preamble +
- * meta header) and prefer the FIRST match. False positives from per-frame
- * XML are vanishingly unlikely — the SDI XML is ASCII-only and won't
- * contain the byte sequence `00 56 20 00 4F 46`.
+ * Byte offset of the value of a long-form element with tag bytes `tag` (group
+ * and element little-endian, then the VR), or -1. The value starts 12 bytes
+ * after the tag. The scan starts at byte 4096, past the preamble and meta
+ * header, and takes the first match; the per-frame SDI XML is ASCII and never
+ * holds these bytes.
  */
-function findSpectroscopyDataOffset(buf: Uint8Array): number {
-  const start = 4096;
-  const end = buf.length - 12;
-  for (let i = start; i < end; i++) {
-    if (
-      buf[i] === 0x00 &&
-      buf[i + 1] === 0x56 &&
-      buf[i + 2] === 0x20 &&
-      buf[i + 3] === 0x00 &&
-      buf[i + 4] === 0x4f &&
-      buf[i + 5] === 0x46
-    ) {
-      return i + 12;
-    }
+function findValueOffset(buf: Uint8Array, tag: readonly number[]): number {
+  outer: for (let i = 4096; i < buf.length - 12; i++) {
+    for (let k = 0; k < tag.length; k++) if (buf[i + k] !== tag[k]) continue outer;
+    return i + 12;
   }
   return -1;
 }
+/** (5600,0020) SpectroscopyData, OF. */
+const SPECTROSCOPY_DATA = [0x00, 0x56, 0x20, 0x00, 0x4f, 0x46];
+/** (7FE1,1010) Siemens CSA data, OB. */
+const CSA_DATA = [0xe1, 0x7f, 0x10, 0x10, 0x4f, 0x42];
 
 /**
  * Walk the per-frame functional groups sequence for the Siemens private
@@ -724,17 +681,12 @@ function findSpectroscopyDataOffset(buf: Uint8Array): number {
  * still have it; the caller falls back to the series' own header tags.
  */
 function readWindowMeta(ds: DataSet): SpectralGrid | null {
-  const pfg = ds.elements["x52009230"];
-  if (!pfg?.items || pfg.items.length === 0) return null;
-
-  const xml = extractSdiXml(pfg.items[0].dataSet);
+  const xml = firstFrameSdiXml(ds);
   if (!xml) return null;
-
+  const meta = parseIsmrmrdMeta(xml);
   const grab = (key: string): number | null => {
-    const m = xml.match(
-      new RegExp(`<name>${key}</name>\\s*<value>([^<]+)</value>`),
-    );
-    return m ? Number(m[1]) : null;
+    const v = meta.get(key)?.[0];
+    return v === undefined ? null : Number(v);
   };
   const sl = grab("WindowSignalLength");
   const dw = grab("WindowDwellTimeNs");

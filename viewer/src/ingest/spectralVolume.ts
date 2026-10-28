@@ -8,7 +8,7 @@
 // the plot's phase), then handed to NiiVue as a NIfTI with the cube's geometry.
 
 import { NIFTI_FLOAT32, NIFTI_HEADER_BYTES, writeNiftiHeader } from "./nifti";
-import { decodeVoxelSpectrum, ppmAxisParams, type SpectraCube } from "./spectra";
+import { decodeVoxelSpectrum, ppmAxisParams, voxelLocation, type SpectraCube } from "./spectra";
 
 export type SpectralComponent = "abs" | "real" | "imag";
 
@@ -156,9 +156,7 @@ export async function buildSpectralVolume(
   const slabBytes = X * Y * T * 8;
   for (let z = 0; z < Z; z++) {
     if (opts.cancelled?.()) throw new SpectralVolumeCancelled();
-    const file = cube.files && cube.dataOffsets ? cube.files[z] : cube.file;
-    const start =
-      cube.files && cube.dataOffsets ? cube.dataOffsets[z] : cube.dataOffset + z * slabBytes;
+    const { file, start } = voxelLocation(cube, 0, 0, z);
     const dv = new DataView(await file.slice(start, start + slabBytes).arrayBuffer());
     if (dv.byteLength < slabBytes) {
       throw new Error(`${cube.name}: slice ${z} holds ${dv.byteLength} of ${slabBytes} bytes`);

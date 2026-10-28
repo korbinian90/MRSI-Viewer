@@ -84,3 +84,17 @@ export function extractSdiXml(inner: DataSet | undefined): string | null {
 export function firstFrameSdiXml(ds: DataSet): string | null {
   return extractSdiXml(ds.elements["x52009230"]?.items?.[0]?.dataSet);
 }
+
+/** Parse the ISMRMRD MetaAttributes XML FIRE attaches to each image:
+ *  `<meta><name>K</name><value>v1</value><value>v2</value></meta>...`. */
+export function parseIsmrmrdMeta(xml: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const metaRe = /<meta>([\s\S]*?)<\/meta>/g;
+  for (const m of xml.matchAll(metaRe)) {
+    const name = m[1].match(/<name>([^<]*)<\/name>/)?.[1]?.trim();
+    if (!name) continue;
+    const values = [...m[1].matchAll(/<value>([^<]*)<\/value>/g)].map((v) => v[1].trim());
+    out.set(name, values);
+  }
+  return out;
+}
