@@ -97,6 +97,7 @@
   } from "./ingest/variants";
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
+  import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     defaultSelection,
     referenceSeries,
@@ -333,9 +334,7 @@
    *  amplitude scale of its suppression's full spectrum, one factor per study
    *  and fitter (studyWindowScale): a fitter may write its window on its own
    *  numeric scale (SpatialRegu's normalised FFT divides by sqrt(N)). */
-  let voxelTraces = $state<
-    { item: SeriesItem; re: Float32Array; im: Float32Array; fitRe?: Float32Array; fitIm?: Float32Array; calibration: number }[]
-  >([]);
+  let voxelTraces = $state<VoxelTrace[]>([]);
   /** The series checked for the plot, by catalog key. */
   let checkedSeries = $state<Set<string>>(new Set());
   /** The last selection, kept for the next study where its series exist. */
@@ -382,68 +381,17 @@
    *  resolution; 2-4 makes slide- and paper-suitable bitmaps. */
   let pngScale = $state(2);
 
-  /** Effective ppm window. Precedence: manual hi/lo numbers > the FIT-WINDOW
-   *  toggle (fixed model window) > the auto-cropped non-zero extent. Both
-   *  manual numbers must be finite for the override to apply. */
-  const effectivePpmRange = $derived.by<[number, number] | undefined>(() => {
-    if (
-      ppmHiInput != null && ppmLoInput != null &&
-      Number.isFinite(ppmHiInput) && Number.isFinite(ppmLoInput) &&
-      ppmHiInput !== ppmLoInput
-    ) {
-      const hi = Math.max(ppmHiInput, ppmLoInput);
-      const lo = Math.min(ppmHiInput, ppmLoInput);
-      return [hi, lo];
-    }
-    if (fitWindowOn) return FIT_WINDOW_PPM;
-    return activePpmRange ?? undefined;
-  });
+  /** Effective ppm window: the manual hi/lo numbers, else the FIT-WINDOW
+   *  toggle, else the auto-cropped non-zero extent. */
+  const effectivePpmRange = $derived(
+    shownPpmRange(ppmHiInput, ppmLoInput, fitWindowOn ? FIT_WINDOW_PPM : null, activePpmRange),
+  );
 
   /** The series the study offers the plot, with their labels, colours and line styles. */
   const catalog = $derived(spectrumCatalog(spectraCubes.keys(), FITTER_LABELS));
 
-  /** MATCH PEAKS gains: for each drawn spectrum and fitted window, the ratio of
-   *  the main spectrum's peak |.| to its own within the visible ppm range (the
-   *  whole axis when that range holds no samples of one of them). */
-  const matchGains = $derived.by((): Map<string, number> => {
-    const out = new Map<string, number>();
-    const ax = ppm;
-    if (!matchPeaksOn || !ax) return out;
-    const range = effectivePpmRange;
-    const peak = (t: (typeof voxelTraces)[number], r: [number, number] | undefined) => {
-      let m = 0;
-      for (let i = 0; i < ax.length; i++) {
-        if (r && (ax[i] > r[0] || ax[i] < r[1])) continue;
-        const v = Math.hypot(t.re[i], t.im[i]) * t.calibration;
-        if (v > m) m = v;
-      }
-      return m;
-    };
-    const spectra = voxelTraces.filter((t) => t.item.kind === "spectrum" || t.item.kind === "window");
-    const main = spectra[0];
-    if (!main) return out;
-    for (const t of spectra) {
-      const ratio = (r: [number, number] | undefined) => {
-        const a = peak(main, r);
-        const b = peak(t, r);
-        return a > 0 && b > 0 ? a / b : 0;
-      };
-      out.set(t.item.key, ratio(range) || ratio(undefined) || 1);
-    }
-    return out;
-  });
-
-  /** The MATCH PEAKS gain of a drawn series: its own as a spectrum or fitted
-   *  window, else that of its fitted window, else of its suppression's full
-   *  spectrum. A fit is never matched to the data it fits. */
-  function matchGainOf(t: (typeof voxelTraces)[number]): number {
-    const g = matchGains;
-    if (g.size === 0) return 1;
-    if (g.has(t.item.key)) return g.get(t.item.key)!;
-    const win = catalog.find((s) => s.kind === "window" && s.variant === t.item.variant && s.fitter === t.item.fitter);
-    if (win && g.has(win.key)) return g.get(win.key)!;
-    return (t.item.full && g.get(t.item.full)) || 1;
-  }
+  const matchGains = $derived(matchPeaksOn && ppm ? peakGains(ppm, voxelTraces, effectivePpmRange) : new Map<string, number>());
+  const matchGainOf = (t: VoxelTrace) => gainOf(matchGains, t.item, catalog);
 
   function toggleSeries(key: string): void {
     const next = new Set(checkedSeries);
@@ -497,31 +445,10 @@
     });
   });
 
-  /** Y-range passed to Spectrum.svelte when stable-axis is on: the largest |.|
-   *  of the drawn series at their drawn gains within the visible ppm range
-   *  (the whole axis when that holds no samples), phase-invariant. Null lets
-   *  the spectrum component fall back to its autoscaling behaviour. */
-  const stableYRange = $derived.by<[number, number] | null>(() => {
-    const ax = ppm;
-    if (!stableAxis || !ax) return null;
-    const largest = (r: [number, number] | undefined) => {
-      let m = 0;
-      for (const t of voxelTraces) {
-        const k = t.calibration * matchGainOf(t);
-        for (let i = 0; i < ax.length; i++) {
-          if (r && (ax[i] > r[0] || ax[i] < r[1])) continue;
-          const re = t.fitRe ? t.re[i] - t.fitRe[i] : t.re[i];
-          const im = t.fitIm ? t.im[i] - t.fitIm[i] : t.im[i];
-          const v = Math.hypot(re, im) * k;
-          if (v > m) m = v;
-        }
-      }
-      return m;
-    };
-    const m = largest(effectivePpmRange) || largest(undefined);
-    if (!Number.isFinite(m) || m === 0) return null;
-    return [-m, m];
-  });
+  /** Y-range for STABLE-AXIS; null lets the plot autoscale. */
+  const stableYRange = $derived(
+    stableAxis && ppm ? symmetricYRange(ppm, voxelTraces, matchGainOf, effectivePpmRange) : null,
+  );
 
   const mapCache = new Map<string, MetaboliteMap>();
 
