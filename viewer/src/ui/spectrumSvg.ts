@@ -4,6 +4,7 @@
 // left to right per MRS convention), colours and line styles.
 
 import { drawOrder, type PlotTrace } from "./plotData";
+import { formatSignal, METABOLITE_REFS, PLOT_COLOURS, scaledDash, strokeOf } from "./plotStyle";
 
 export interface SvgInput {
   ppm: Float32Array;
@@ -23,40 +24,15 @@ export interface SvgInput {
   fontSize?: number;
 }
 
-/** Mirror of the canvas-side metabolite references — keep in sync with
- *  Spectrum.svelte's METABOLITE_REFS (fitted metabolites only, sorted
- *  high → low ppm so adjacent labels can stagger onto two rows). */
-const METABOLITE_REFS = [
-  { ppm: 3.56, label: "mIns" },
-  { ppm: 3.42, label: "Tau" },
-  { ppm: 3.20, label: "tCho" },
-  { ppm: 3.03, label: "tCr" },
-  { ppm: 2.35, label: "Glx" },
-  { ppm: 2.28, label: "GABA+" },
-  { ppm: 2.01, label: "tNAA" },
-];
-
-const PALETTE = {
-  dark: { bg: "#1a1a1a", axis: "#999", grid: "#222", text: "#ccc" },
-  light: { bg: "#ffffff", axis: "#222", grid: "#dddddd", text: "#222" },
+const dashOf = (s: PlotTrace, lw: number) => {
+  const d = scaledDash(s, lw);
+  return d ? ` stroke-dasharray="${d.map((v) => v.toFixed(1)).join(" ")}"` : "";
 };
-
-const strokeOf = (s: PlotTrace, t: "dark" | "light") => s.colour[t === "light" ? 1 : 0];
-const dashOf = (s: PlotTrace, lw: number) =>
-  s.dash ? ` stroke-dasharray="${s.dash.map((v) => (v * Math.max(1, lw)).toFixed(1)).join(" ")}"` : "";
 
 /** Round-half-away-from-zero with a sensible default precision so SVG paths
  *  stay short while preserving sub-pixel anti-aliasing. */
 function r(n: number): string {
   return Number.isFinite(n) ? n.toFixed(2) : "0";
-}
-
-/** Pretty tick formatter — matches the on-screen plot's helper. */
-function formatSignal(v: number): string {
-  const a = Math.abs(v);
-  if (a === 0) return "0";
-  if (a < 1e-3 || a >= 1e4) return v.toExponential(1);
-  return v.toPrecision(3);
 }
 
 /** "Nice" tick spacing — picks 1 / 2 / 5 × 10^k intervals targeting ~6 ticks. */
@@ -85,7 +61,7 @@ export function renderSpectrumSvg(input: SvgInput): string {
   const width = input.width ?? 900;
   const height = input.height ?? 540;
   const t = input.theme ?? "dark";
-  const p = PALETTE[t];
+  const p = PLOT_COLOURS[t];
   const fs = input.fontSize ?? 11;
   const lwMul = input.lineWidth ?? 1;
   const showLegend = input.showLegend !== false;
@@ -202,14 +178,14 @@ export function renderSpectrumSvg(input: SvgInput): string {
   if (showZero && yLo <= 0 && yHi >= 0) {
     const y0 = yPx(0);
     annotations.push(
-      `<line x1="${r(margin.left)}" y1="${r(y0)}" x2="${r(margin.left + plotW)}" y2="${r(y0)}" stroke="${t === "light" ? "#aaa" : "#666"}" stroke-width="1" stroke-dasharray="4 3"/>`,
+      `<line x1="${r(margin.left)}" y1="${r(y0)}" x2="${r(margin.left + plotW)}" y2="${r(y0)}" stroke="${p.zero}" stroke-width="1" stroke-dasharray="4 3"/>`,
     );
   }
 
   // ----- metabolite reference lines -------------------------------------
   if (showRefs) {
-    const refColor = t === "light" ? "#888" : "#555";
-    const refLabelColor = t === "light" ? "#444" : "#aaa";
+    const refColor = p.ref;
+    const refLabelColor = p.refLabel;
     const refFs = Math.max(9, fs - 1);
     // Alternate two label rows so close neighbours stay readable (mirrors
     // the canvas renderer).

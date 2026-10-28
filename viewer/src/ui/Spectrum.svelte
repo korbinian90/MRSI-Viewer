@@ -1,5 +1,6 @@
 <script lang="ts">
   import { dataArrays, dragRanges, drawOrder, type PlotTrace } from "./plotData";
+  import { formatSignal, METABOLITE_REFS, PLOT_COLOURS, scaledDash, strokeOf } from "./plotStyle";
   // uPlot-backed spectrum panel. Renders raw / fit / baseline / residual
   // traces against a ppm axis. Inverted x-axis per MRS convention (high to low).
   import { onMount } from "svelte";
@@ -67,27 +68,10 @@
     onPpmStep?: (side: "left" | "right") => void;
   } = $props();
 
-  /** Reference shifts for the metabolites the pipeline actually
-   *  fits (Govindaraju 2000 multiplet centres). GABA+ is marked at its
-   *  2.28 ppm resonance — the 3.01 ppm one is buried under tCr. Sorted
-   *  high → low ppm so adjacent labels can stagger onto two rows.
-   *  Keep in sync with spectrumSvg.ts. */
-  const METABOLITE_REFS = [
-    { ppm: 3.56, label: "mIns" },
-    { ppm: 3.42, label: "Tau" },
-    { ppm: 3.20, label: "tCho" },
-    { ppm: 3.03, label: "tCr" },
-    { ppm: 2.35, label: "Glx" },
-    { ppm: 2.28, label: "GABA+" },
-    { ppm: 2.01, label: "tNAA" },
-  ];
-
   /** The traces that fit the axis, in drawing order. */
   function drawnTraces(): PlotTrace[] {
     return drawOrder(traces.filter((t) => ppm && t.data.length === ppm.length));
   }
-
-  const strokeOf = (t: PlotTrace, theme: "dark" | "light") => t.colour[theme === "light" ? 1 : 0];
 
   let container: HTMLDivElement;
   let plot: uPlot | null = null;
@@ -97,8 +81,8 @@
 
   function buildOptions(width: number, height: number, drawn: PlotTrace[]): Options {
     const t = theme;
-    const axisStroke = t === "light" ? "#222" : "#999";
-    const gridStroke = t === "light" ? "#dddddd" : "#222";
+    const axisStroke = PLOT_COLOURS[t].axis;
+    const gridStroke = PLOT_COLOURS[t].grid;
     return {
       width,
       height,
@@ -165,7 +149,7 @@
           label: tr.label,
           stroke: strokeOf(tr, t),
           width: tr.width * lineWidth,
-          dash: tr.dash ? tr.dash.map((v) => v * Math.max(1, lineWidth)) : undefined,
+          dash: scaledDash(tr, lineWidth),
           scale: "y",
           value: formatLegendVal,
         })),
@@ -240,9 +224,7 @@
   function drawAnnotations(u: uPlot, t: "dark" | "light"): void {
     const ctx = u.ctx;
     if (!ctx) return;
-    const refColor = t === "light" ? "#888" : "#555";
-    const zeroColor = t === "light" ? "#aaa" : "#666";
-    const labelColor = t === "light" ? "#444" : "#aaa";
+    const { ref: refColor, zero: zeroColor, refLabel: labelColor } = PLOT_COLOURS[t];
     const plotLeft = u.bbox.left;
     const plotTop = u.bbox.top;
     const plotW = u.bbox.width;
@@ -289,14 +271,6 @@
     }
 
     ctx.restore();
-  }
-
-  function formatSignal(v: number | null | undefined): string {
-    if (v == null) return "—";
-    const a = Math.abs(v);
-    if (a === 0) return "0";
-    if (a < 1e-3 || a >= 1e4) return v.toExponential(1);
-    return v.toPrecision(3);
   }
 
   function formatLegendVal(_u: uPlot, v: number | null | undefined): string {
@@ -383,7 +357,7 @@
       out.height = src.height;
       const ctx = out.getContext("2d");
       if (!ctx) return;
-      ctx.fillStyle = theme === "light" ? "#ffffff" : "#1a1a1a";
+      ctx.fillStyle = PLOT_COLOURS[theme].bg;
       ctx.fillRect(0, 0, out.width, out.height);
       ctx.drawImage(src, 0, 0);
       out.toBlob((b) => { if (b) downloadBlob(b, `${baseFilename()}.png`); }, "image/png");
@@ -417,7 +391,7 @@
       off.remove();
       return;
     }
-    ctx.fillStyle = theme === "light" ? "#ffffff" : "#1a1a1a";
+    ctx.fillStyle = PLOT_COLOURS[theme].bg;
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
     out.toBlob((b) => {
