@@ -13,6 +13,7 @@
 
 import type { DataSet } from "dicom-parser";
 import { applyAffine, invertAffine4, nearestVoxel } from "./affine";
+import { fftInPlace, fftshiftInPlace } from "./fft";
 import { gridAffine, multiFrameAffine, parseDS, readDS, sortAlongNormal } from "./dicomGeometry";
 import { extractSdiXml, parseDicomBytes, parseDicomHead } from "./dicomHead";
 import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN } from "./variants";
@@ -567,88 +568,12 @@ export function decodeVoxelSpectrum(
     }
   }
   if (cube.isTimeDomain) {
-    fft1dInPlace(re, im);
+    fftInPlace(re, im);
     // Centre DC (the carrier) so the spectrum runs from -sw/2 to +sw/2 and the
     // ppm axis built by ppmAxis() is monotonic. Without this, the negative-
     // frequency half (bins > T/2) would be labelled as large negative ppm.
     fftshiftInPlace(re);
     fftshiftInPlace(im);
-  }
-}
-
-// --- 1D FFT (radix-2 Cooley-Tukey, in-place) -----------------------------
-
-const twiddleCache = new Map<number, [Float64Array, Float64Array]>();
-
-/** cos / sin of the butterfly angles of an n-point FFT, stage by stage: the
- *  stage of half-size h holds angle -2 pi k / 2h at index h - 1 + k. */
-function twiddles(n: number): [Float64Array, Float64Array] {
-  let t = twiddleCache.get(n);
-  if (!t) {
-    const cos = new Float64Array(Math.max(1, n - 1));
-    const sin = new Float64Array(Math.max(1, n - 1));
-    for (let size = 2; size <= n; size <<= 1) {
-      const half = size >> 1;
-      const angleStep = -2 * Math.PI / size;
-      for (let k = 0; k < half; k++) {
-        cos[half - 1 + k] = Math.cos(angleStep * k);
-        sin[half - 1 + k] = Math.sin(angleStep * k);
-      }
-    }
-    t = [cos, sin];
-    twiddleCache.set(n, t);
-  }
-  return t;
-}
-
-/** Forward FFT of one complex vector, in-place. Length must be a power of 2. */
-function fft1dInPlace(re: Float32Array, im: Float32Array): void {
-  const n = re.length;
-  if ((n & (n - 1)) !== 0) {
-    throw new Error(`fft1dInPlace: length ${n} is not a power of 2`);
-  }
-
-  // Bit-reversal permutation.
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      const tr = re[i]; re[i] = re[j]; re[j] = tr;
-      const ti = im[i]; im[i] = im[j]; im[j] = ti;
-    }
-  }
-
-  // Butterflies.
-  const [cos, sin] = twiddles(n);
-  for (let size = 2; size <= n; size <<= 1) {
-    const half = size >> 1;
-    for (let start = 0; start < n; start += size) {
-      for (let k = 0; k < half; k++) {
-        const wr = cos[half - 1 + k];
-        const wi = sin[half - 1 + k];
-        const li = start + k;
-        const ti = start + k + half;
-        const tr = wr * re[ti] - wi * im[ti];
-        const tj = wr * im[ti] + wi * re[ti];
-        re[ti] = re[li] - tr;
-        im[ti] = im[li] - tj;
-        re[li] = re[li] + tr;
-        im[li] = im[li] + tj;
-      }
-    }
-  }
-}
-
-/** In-place fftshift (swap halves) for an even-length real array. Moves the
- *  DC bin from index 0 to index T/2, so the spectrum runs -sw/2 .. +sw/2. */
-function fftshiftInPlace(a: Float32Array): void {
-  const n = a.length;
-  const h = n >> 1;
-  for (let i = 0; i < h; i++) {
-    const t = a[i];
-    a[i] = a[i + h];
-    a[i + h] = t;
   }
 }
 

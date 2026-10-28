@@ -8,6 +8,7 @@
 // plain NIfTI spectrum, the transform of the conjugate FID, takes
 // exp(+i 2π B0 t). Both move every peak by +B0 / f0 ppm.
 
+import { fftInPlace } from "./fft";
 import { firstScalarVolume, parseNifti1Header } from "./nifti";
 import { parseProcessingHistory } from "./processingHistory";
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
@@ -168,7 +169,7 @@ export function shiftSpectrum(v: Complex, cube: SpectraCube, hz: number): Comple
     re[i] = v.real[s];
     im[i] = v.imag[s];
   }
-  transform(re, im, +1);
+  fftInPlace(re, im, +1);
   const sign = cube.ppmIncreasesWithIndex ? 1 : -1;
   const step = (2 * Math.PI * sign * hz) / cube.spectralWidthHz;
   for (let i = 0; i < n; i++) {
@@ -178,7 +179,7 @@ export function shiftSpectrum(v: Complex, cube: SpectraCube, hz: number): Comple
     im[i] = (re[i] * s + im[i] * c) / n;
     re[i] = r;
   }
-  transform(re, im, -1);
+  fftInPlace(re, im, -1);
   const real = new Float32Array(n);
   const imag = new Float32Array(n);
   // fftshift: the carrier bin to index n/2.
@@ -190,59 +191,3 @@ export function shiftSpectrum(v: Complex, cube: SpectraCube, hz: number): Comple
   return { real, imag };
 }
 
-/** Unnormalised discrete Fourier transform in place, kernel exp(sign i 2π k m / n):
- *  sign -1 is numpy's fft, +1 its ifft without the 1/n. */
-function transform(re: Float64Array, im: Float64Array, sign: 1 | -1): void {
-  const n = re.length;
-  if (n < 2) return;
-  if ((n & (n - 1)) !== 0) {
-    const r0 = Float64Array.from(re);
-    const i0 = Float64Array.from(im);
-    for (let k = 0; k < n; k++) {
-      let sr = 0;
-      let si = 0;
-      for (let m = 0; m < n; m++) {
-        const a = (sign * 2 * Math.PI * k * m) / n;
-        const c = Math.cos(a);
-        const s = Math.sin(a);
-        sr += r0[m] * c - i0[m] * s;
-        si += r0[m] * s + i0[m] * c;
-      }
-      re[k] = sr;
-      im[k] = si;
-    }
-    return;
-  }
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
-      [im[i], im[j]] = [im[j], im[i]];
-    }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const a = (sign * 2 * Math.PI) / len;
-    const wr = Math.cos(a);
-    const wi = Math.sin(a);
-    const half = len >> 1;
-    for (let i = 0; i < n; i += len) {
-      let cr = 1;
-      let ci = 0;
-      for (let k = 0; k < half; k++) {
-        const p = i + k;
-        const q = p + half;
-        const tr = re[q] * cr - im[q] * ci;
-        const ti = re[q] * ci + im[q] * cr;
-        re[q] = re[p] - tr;
-        im[q] = im[p] - ti;
-        re[p] += tr;
-        im[p] += ti;
-        const nr = cr * wr - ci * wi;
-        ci = cr * wi + ci * wr;
-        cr = nr;
-      }
-    }
-  }
-}
