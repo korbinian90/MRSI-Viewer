@@ -14,7 +14,15 @@
     type StudyMatch,
   } from "./ingest/classify";
   import { filesFromDataTransfer } from "./ingest/dropFiles";
-  import { isAllZeroNifti, loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
+  import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
+  import {
+    anatomicalLabel,
+    emptyGridAnatomicals,
+    firstAnatomical,
+    firstMap,
+    preferredAnatomical,
+    spectraGridAnatomical,
+  } from "./ingest/anatomicalNames";
   import {
     b0ShiftPpm,
     fieldAtMm,
@@ -844,7 +852,7 @@
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
         // is independent of the chosen base image.
-        const gridFiles = pickGridAnatomical(studyGroup);
+        const gridFiles = spectraGridAnatomical(studyGroup);
         gridGeom = gridFiles
           ? await loadGridGeometry(gridFiles).catch(() => null)
           : null;
@@ -855,7 +863,7 @@
         // whatever we select (and reloads on base-picker change).
         emptyAnatomicals = await emptyGridAnatomicals(studyGroup);
         const base =
-          pickPreferredAnatomical(studyGroup) ?? firstBaseChoice(studyGroup) ?? firstAnatomical(studyGroup);
+          preferredAnatomical(studyGroup, emptyAnatomicals) ?? firstMap(studyGroup) ?? firstAnatomical(studyGroup);
         if (base) {
           selectedAnatomicalName = base[0];
         } else if (synthBaseImage) {
@@ -1880,59 +1888,7 @@
     return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v) ? "outside the mask" : fmtMapValue(v);
   }
 
-  function pickPreferredAnatomical(
-    g: ClassifiedStudy,
-  ): [string, ClassifiedFile[]] | null {
-    const order = [
-      "PrescanImage_hom",
-      "PrescanImage",
-      "PatrefImage",
-      "musical",
-      "prescan",
-    ];
-    for (const name of order) {
-      for (const [k, v] of g.anatomicals.entries()) {
-        if (emptyAnatomicals.has(k)) continue;
-        if (k === name || k.endsWith("_" + name) || k.includes(name)) {
-          return [k, v];
-        }
-      }
-    }
-    const first = [...g.anatomicals.entries()].find(([k]) => !emptyAnatomicals.has(k));
-    return first ? [first[0], first[1]] : null;
-  }
-
-  /** The first base-image series, empty or not: the last resort. */
-  function firstAnatomical(g: ClassifiedStudy): [string, ClassifiedFile[]] | null {
-    const first = g.anatomicals.entries().next().value;
-    return first ? [first[0], first[1]] : null;
-  }
-
-  /** The acquisition-grid images (PrescanImage*, PatrefImage, musical) that hold only
-   *  zeros. They are on the MRSI grid and small; the anatomy proper is not read. */
-  async function emptyGridAnatomicals(g: ClassifiedStudy): Promise<Set<string>> {
-    const grid = /(^|_)(PrescanImage(_hom|_bet)?|PatrefImage|musical|prescan)$/;
-    const names = [...g.anatomicals.entries()].filter(([k, v]) => grid.test(k) && v.length === 1);
-    const empty = await Promise.all(names.map(([, v]) => isAllZeroNifti(v[0].file)));
-    return new Set(names.filter((_, i) => empty[i]).map(([k]) => k));
-  }
-
-  /** Fallback base image when a study carries no dedicated anatomical: the first
-   *  metabolite map series. A map is still a displayable image the user can
-   *  scroll and click, so the viewer stays usable (picks map through the same
-   *  grid / cube affine as always). */
-  function firstBaseChoice(
-    g: ClassifiedStudy,
-  ): [string, ClassifiedFile[]] | null {
-    const m = g.maps.entries().next().value;
-    return m ? [m[0], m[1]] : null;
-  }
-
-  /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's
-   *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
-   *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
-   *  so the reconstruction writes them alongside. */
-    async function readJson(f: File): Promise<unknown> {
+  async function readJson(f: File): Promise<unknown> {
     try {
       return JSON.parse(await f.text());
     } catch {
@@ -1940,6 +1896,10 @@
     }
   }
 
+  /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's
+   *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
+   *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
+   *  so the reconstruction writes them alongside. */
   async function spectralMetaForSeries(
     g: ClassifiedStudy,
     seriesName: string,
@@ -1950,37 +1910,6 @@
       g.metaJson ? await readJson(g.metaJson.file) : null,
       seriesName,
     );
-  }
-
-  /** Files of the anatomical that shares the spectra cubes' acquisition grid
-   *  (the PatrefImage, or the MUSICAL low-res anatomical). Returns null if none
-   *  is present, in which case the viewer falls back to the cube's own affine.
-   *  NB: the PrescanImage shares the FOV but NOT the voxel grid, so it must not
-   *  be used here. */
-  function pickGridAnatomical(g: ClassifiedStudy): File[] | null {
-    for (const name of ["PatrefImage", "musical", "Patref"]) {
-      for (const [k, v] of g.anatomicals.entries()) {
-        if (k.toLowerCase().includes(name.toLowerCase())) {
-          return v.map((cf) => cf.file);
-        }
-      }
-    }
-    return null;
-  }
-
-  /** Short label for an anatomical series in the base-image dropdown: drop the
-   *  sequence-name prefix, keeping the recognisable suffix (PrescanImage_hom,
-   *  PatrefImage, musical, MPRAGE, …). Falls back to the full key. */
-  function anatLabel(name: string): string {
-    const known = [
-      "PrescanImage_hom", "PrescanImage_bet", "PrescanImage",
-      "PatrefImage", "musical", "MPRAGE", "mprage", "prescan",
-    ];
-    for (const kw of known) {
-      const i = name.indexOf(kw);
-      if (i >= 0) return name.slice(i);
-    }
-    return name;
   }
 
   /** The map side's sources, and the source of each map. */
@@ -2237,7 +2166,7 @@
               <option value={null}>{synthBaseImage.name} (from the spectra)</option>
             {/if}
             {#each [...baseImageSeries.keys()] as name}
-              <option value={name}>{anatLabel(name)}{emptyAnatomicals.has(name) ? " (empty)" : ""}</option>
+              <option value={name}>{anatomicalLabel(name)}{emptyAnatomicals.has(name) ? " (empty)" : ""}</option>
             {/each}
           </select>
         </label>
