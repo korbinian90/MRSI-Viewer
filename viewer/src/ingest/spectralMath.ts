@@ -61,26 +61,61 @@ export function activePpmRange(
   return [hi, lo];
 }
 
-/** Magnitude integral over a ppm window on the cube's own axis: sum |S| x bin
- *  width, so the same spectrum integrates alike on any grid. Feeds the
- *  fit/compare cross-grid calibration.
- *
- *  The window is matched by ppm value rather than by converting its edges to
- *  indices: the requested window is routinely wider than a model-window series,
- *  and the axis may ascend or descend, both of which put a computed index out of
- *  range.
- */
-export function ppmWindowMagIntegral(
-  v: { real: Float32Array; imag: Float32Array },
-  cube: SpectraCube,
-  window: [number, number],
-): number {
-  const ax = ppmAxis(cube);
-  const hi = Math.max(window[0], window[1]);
-  const lo = Math.min(window[0], window[1]);
-  let s = 0;
-  for (let i = 0; i < ax.length; i++) {
-    if (ax[i] <= hi && ax[i] >= lo) s += Math.hypot(v.real[i], v.imag[i]);
+type Complex = { real: Float32Array; imag: Float32Array };
+
+/** Share of a voxel's peak that separates a fitted window from what lies
+ *  outside it: there a stored window holds zeros or float round-off (below
+ *  1e-7 of the peak), inside even a fitted voxel's smallest sample stays above
+ *  1e-4 of it. */
+const WINDOW_FLOOR = 1e-5;
+
+/** Index range `[first, last]` of the samples a fitted window holds at one
+ *  voxel, or null when it holds none or a non-finite one. */
+export function windowSupport(v: Complex): [number, number] | null {
+  const mag = (i: number) => Math.hypot(v.real[i], v.imag[i]);
+  let peak = 0;
+  for (let i = 0; i < v.real.length; i++) {
+    const h = mag(i);
+    if (!Number.isFinite(h)) return null;
+    if (h > peak) peak = h;
   }
-  return s * ppmAxisParams(cube).step;
+  if (!(peak > 0)) return null;
+  const floor = peak * WINDOW_FLOOR;
+  let a = 0;
+  while (mag(a) <= floor) a++;
+  let b = v.real.length - 1;
+  while (mag(b) <= floor) b--;
+  return [a, b];
+}
+
+/**
+ * The factor that puts a fitted window onto the scale of the full spectrum it
+ * was cut from, at one voxel: the ratio of their magnitude integrals over the
+ * ppm span the window covers. Each sample stands for its bin, and a sample of
+ * the full spectrum counts with the part of its bin inside that span, so on a
+ * shared grid exactly the window's own samples are compared, and on a finer
+ * one (a window zero-filled to a longer grid) the two spans still match. Null
+ * when the window is empty at this voxel or the spectrum holds no signal there.
+ */
+export function windowScaleAt(full: Complex, fullCube: SpectraCube, win: Complex, winCube: SpectraCube): number | null {
+  const s = windowSupport(win);
+  if (!s) return null;
+  const axW = ppmAxis(winCube);
+  const stepW = ppmAxisParams(winCube).step;
+  let b = 0;
+  for (let i = s[0]; i <= s[1]; i++) b += Math.hypot(win.real[i], win.imag[i]);
+  b *= stepW;
+  const hi = Math.max(axW[s[0]], axW[s[1]]) + stepW / 2;
+  const lo = Math.min(axW[s[0]], axW[s[1]]) - stepW / 2;
+
+  const axF = ppmAxis(fullCube);
+  const stepF = ppmAxisParams(fullCube).step;
+  let a = 0;
+  for (let i = 0; i < axF.length; i++) {
+    const overlap = Math.min(axF[i] + stepF / 2, hi) - Math.max(axF[i] - stepF / 2, lo);
+    // Bins of a shared grid only touch the span's edges; float32 rounding of
+    // the axis must not count a sliver of the neighbour.
+    if (overlap > stepF * 1e-3) a += Math.hypot(full.real[i], full.imag[i]) * overlap;
+  }
+  return a > 0 && b > 0 && Number.isFinite(a) ? a / b : null;
 }

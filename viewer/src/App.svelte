@@ -66,9 +66,9 @@
   } from "./ingest/spectralVolume";
   import {
     activePpmRange as computeActivePpmRange,
-    ppmWindowMagIntegral,
     rotatedProjection,
   } from "./ingest/spectralMath";
+  import { studyWindowScale } from "./ingest/windowScale";
   import { spectralMetaFrom } from "./ingest/spectralMeta";
   import {
     chooseSpectralSource,
@@ -330,9 +330,9 @@
    *  and phase, so turning the dial re-renders without re-reading the cubes. A
    *  residual holds its input here and its fit in `fitRe` / `fitIm`.
    *  `calibration` puts a fitter's window, fit, baseline and residual onto the
-   *  amplitude scale of its suppression's full spectrum, measured on the same
-   *  voxel's two grids: a fitter may write its window on its own numeric scale
-   *  (one export wrote fits about 4.2 times the full spectrum). */
+   *  amplitude scale of its suppression's full spectrum, one factor per study
+   *  and fitter (studyWindowScale): a fitter may write its window on its own
+   *  numeric scale (SpatialRegu's normalised FFT divides by sqrt(N)). */
   let voxelTraces = $state<
     { item: SeriesItem; re: Float32Array; im: Float32Array; fitRe?: Float32Array; fitIm?: Float32Array; calibration: number }[]
   >([]);
@@ -559,6 +559,26 @@
       if (oldest !== undefined) voxelCache.delete(oldest);
     }
     return v;
+  }
+
+  /** Each fitted window's scale factor, by window and full cube. Keyed by the
+   *  cubes themselves, so a pick still running for a study left behind cannot
+   *  file its factor under the next study's series names. */
+  const windowScales = new WeakMap<SpectraCube, Map<SpectraCube, Promise<number | null>>>();
+
+  function windowScaleOf(full: SpectraCube, window: SpectraCube): Promise<number | null> {
+    let byFull = windowScales.get(window);
+    if (!byFull) windowScales.set(window, (byFull = new Map()));
+    let hit = byFull.get(full);
+    if (!hit) {
+      // Read past the voxel cache, which the sample would flush.
+      hit = studyWindowScale(full, window, voxelSpectrum).catch((e: unknown) => {
+        console.warn(`[spectra] scale of ${window.name} failed:`, e);
+        return null;
+      });
+      byFull.set(full, hit);
+    }
+    return hit;
   }
 
   /** Fresh load: classify a file set and replace any loaded study. */
@@ -1736,14 +1756,11 @@
       return hit;
     };
 
-    // Cross-grid calibration, per fitter group: a fitter's window holds the
-    // same spectrum as its suppression's full series on another grid, so the
-    // ratio of their magnitude integrals over the fit window brings the
+    // Calibration per fitter group: one factor for the study brings the
     // window, fit, baseline and residual onto the full series' scale. Skipped
     // when the windowed series are flagged mis-scaled (gridWarning), whose ppm
-    // positions make that integral meaningless, and when the two grids do not
-    // hold the same voxel, where it would scale by another voxel's signal.
-    const groups = new Map<string, { full: SpectraCube; window: SpectraCube; at: [number, number, number] }>();
+    // positions make that factor meaningless.
+    const groups = new Map<string, { full: SpectraCube; window: SpectraCube; label: string }>();
     for (const s of on) {
       if (s.kind === "spectrum" || !s.full || gridWarning) continue;
       const g = `${s.variant}|${s.fitter ?? ""}`;
@@ -1752,16 +1769,7 @@
       const full = spectraCubes.get(s.full);
       const window = win ? spectraCubes.get(win.cube) : undefined;
       if (!full || !window) continue;
-      const fullAt = voxelOf(full);
-      const r = fullAt ? voxelInSeries(full, fullAt, window) : null;
-      if (!fullAt || !r?.ok || r.note) {
-        const note =
-          `The ${s.fitter ? FITTER_LABELS[s.fitter] : VARIANT_LABELS[s.variant]} series are drawn without ` +
-          `scale calibration: ${window.name} is not on the grid of ${full.name}.`;
-        if (!notes.includes(note)) notes.push(note);
-        continue;
-      }
-      groups.set(g, { full, window, at: r.index });
+      groups.set(g, { full, window, label: s.fitter ? FITTER_LABELS[s.fitter] : VARIANT_LABELS[s.variant] });
     }
     voxelNotes = [...notes];
 
@@ -1772,11 +1780,15 @@
     try {
       const values = await Promise.all(on.map((s) => Promise.all([read(s.cube), read(s.input)])));
       const cal = await Promise.all(
-        [...groups.entries()].map(async ([g, { full, window, at }]) => {
-          const [f, w] = await Promise.all([read(full.name), getVoxel(window, ...at)]);
-          const a = f ? ppmWindowMagIntegral(f, full, FIT_WINDOW_PPM) : 0;
-          const b = ppmWindowMagIntegral(w, window, FIT_WINDOW_PPM);
-          return [g, a > 0 && b > 0 ? a / b : 1] as const;
+        [...groups.entries()].map(async ([g, { full, window, label }]) => {
+          const k = await windowScaleOf(full, window);
+          if (k === null) {
+            const note =
+              `The ${label} series are drawn without scale calibration: ` +
+              `no voxel of ${window.name} could be compared with ${full.name}.`;
+            if (!notes.includes(note)) notes.push(note);
+          }
+          return [g, k ?? 1] as const;
         }),
       );
       const b0Values = await Promise.all(b0Cubes.map((c) => read(c.name)));
