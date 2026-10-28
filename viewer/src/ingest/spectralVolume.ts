@@ -7,7 +7,7 @@
 // frame-major float32 array of one component (magnitude, or the real part at
 // the plot's phase), then handed to NiiVue as a NIfTI with the cube's geometry.
 
-import { NIFTI_FLOAT32, NIFTI_HEADER_BYTES, writeNiftiHeader } from "./niftiWrite";
+import { NIFTI_FLOAT32, NIFTI_HEADER_BYTES, writeNiftiHeader } from "./nifti";
 import { decodeVoxelSpectrum, ppmAxisParams, type SpectraCube } from "./spectra";
 
 export type SpectralComponent = "abs" | "real" | "imag";

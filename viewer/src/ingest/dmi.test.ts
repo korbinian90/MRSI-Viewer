@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { loadDmi, parseNifti1Header, readNiftiMrsHeader, type DmiSidecar } from "./dmi";
+import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./dmi";
+import { parseNifti1Header } from "./nifti";
 import { mmToCube } from "./spectra";
 import { voxelSpectrum } from "./spectra";
 

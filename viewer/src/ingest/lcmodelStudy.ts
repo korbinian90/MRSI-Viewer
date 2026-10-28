@@ -21,7 +21,7 @@
 //    field of view over the largest fitted index instead gives a wrong voxel
 //    size in a display that offers nothing to contradict it.
 
-import { buildNifti3dFloat32 } from "./dmi";
+import { float32NiftiFile } from "./nifti";
 import {
   parseCoord,
   parseVoxelName,
@@ -208,7 +208,7 @@ export async function loadLcmodelStudy(
   const baseName = `${name}_signal`;
   return {
     cubes,
-    baseImage: buildNifti3dFloat32(total, geometry.dims, aff, baseName),
+    baseImage: float32NiftiFile(total, geometry.dims, aff, baseName),
     baseName,
     geometry,
     files: files.length,

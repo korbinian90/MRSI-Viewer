@@ -7,9 +7,7 @@
 // MRSI grid instead: each slice lies inside one MRSI slice, and the maps show
 // as the unrotated voxel blocks they are.
 
-import { parseNifti1Header, readNiftiBuffer } from "./dmi";
-import { NIFTI_HEADER_BYTES, NIFTI_INT16, writeNiftiHeader } from "./niftiWrite";
-import { NIFTI_READERS } from "./map";
+import { firstScalarVolume, NIFTI_HEADER_BYTES, NIFTI_INT16, parseNifti1Header, readNiftiBuffer, writeNiftiHeader } from "./nifti";
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
 
 /** A voxel grid: voxel -> world RAS mm (row-major 4x4) and its dimensions. */
@@ -150,22 +148,8 @@ export function resample(data: Float32Array, from: Grid, to: Grid): Float32Array
 /** The first volume of a scalar NIfTI as float32 with its scaling applied, and its grid. */
 export async function readScalarNifti(file: File): Promise<{ data: Float32Array; grid: Grid }> {
   const buf = await readNiftiBuffer(file);
-  const h = parseNifti1Header(buf);
-  const reader = NIFTI_READERS[h.datatype];
-  if (!reader) throw new Error(`${file.name}: NIfTI datatype ${h.datatype} is not a scalar image`);
-  const [bytes, read] = reader;
-  const dims = [1, 2, 3].map((i) => (h.dims[0] >= i ? Math.max(1, h.dims[i]) : 1)) as Vec3;
-  const n = dims[0] * dims[1] * dims[2];
-  const off = h.voxOffset || NIFTI_HEADER_BYTES;
-  if (off + n * bytes > buf.byteLength) throw new Error(`${file.name}: NIfTI data is truncated`);
-  const dv = new DataView(buf);
-  const slopeRaw = dv.getFloat32(112, h.little);
-  const slope = Number.isFinite(slopeRaw) && slopeRaw !== 0 ? slopeRaw : 1;
-  const interRaw = dv.getFloat32(116, h.little);
-  const inter = Number.isFinite(interRaw) ? interRaw : 0;
-  const data = new Float32Array(n);
-  for (let i = 0; i < n; i++) data[i] = read(dv, off + i * bytes, h.little) * slope + inter;
-  return { data, grid: { affine: h.affine, dims } };
+  const { dims, data } = firstScalarVolume(buf, file.name);
+  return { data, grid: { affine: parseNifti1Header(buf).affine, dims } };
 }
 
 /** A volume as an int16 NIfTI scaled to its largest magnitude: half the bytes of float32. */

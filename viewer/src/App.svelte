@@ -27,7 +27,8 @@
     voxelCentreMm,
     type FieldMap,
   } from "./ingest/b0Display";
-  import { loadDmi, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
   import { ResliceCancelled, resliceToMrsiFrame, type Grid } from "./ingest/mrsiFrame";
   import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
   import { maskFromMap, maskMapName } from "./ingest/spectralMask";
@@ -1532,8 +1533,7 @@
     readNiftiHeadBuffer(m.niftiFile)
       .then((buf) => {
         const h = parseNifti1Header(buf);
-        const dims = [1, 2, 3].map((i) => (h.dims[0] >= i ? Math.max(1, h.dims[i]) : 1)) as [number, number, number];
-        if (!cancelled) mapGrid = { affine: h.affine, dims };
+        if (!cancelled) mapGrid = { affine: h.affine, dims: spatialDims(h) };
       })
       .catch(() => {
         if (!cancelled) mapGrid = null;

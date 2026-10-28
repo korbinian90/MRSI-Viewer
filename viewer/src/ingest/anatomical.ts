@@ -7,10 +7,18 @@
 // MINC path: convert as a MINC map is converted (a Part2 map offered as base).
 
 import { runDcm2niix } from "./dcm2niix_custom";
-import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer } from "./dmi";
 import { mincToNifti } from "./map";
-
-const COMPLEX_DATATYPES = new Set([32, 1792]);
+import {
+  COMPLEX_DATATYPES,
+  float32At,
+  isGzip,
+  NIFTI_HEADER_BYTES,
+  parseNifti1Header,
+  readNiftiBuffer,
+  readNiftiHeadBuffer,
+  voxelCount,
+  withFloat32Data,
+} from "./nifti";
 
 export interface AnatomicalVolume {
   name: string;
@@ -71,30 +79,19 @@ export async function loadAnatomical(
 export function complexToMagnitude(buf: ArrayBuffer): ArrayBuffer | null {
   const h = parseNifti1Header(buf);
   if (!COMPLEX_DATATYPES.has(h.datatype)) return null;
-  const nd = Math.max(1, Math.min(7, h.dims[0]));
-  let n = 1;
-  for (let i = 1; i <= nd; i++) n *= Math.max(1, h.dims[i]);
-  const out = new ArrayBuffer(352 + n * 4);
-  new Uint8Array(out).set(new Uint8Array(buf, 0, 348));
-  const dst = new DataView(out);
-  const src = new DataView(buf);
-  const le = h.little;
-  dst.setInt16(70, 16, le);
-  dst.setInt16(72, 32, le);
-  dst.setFloat32(108, 352, le);
-  // Scaling and display window described the complex data, not its magnitude.
-  dst.setFloat32(112, 1, le);
-  dst.setFloat32(116, 0, le);
-  dst.setFloat32(124, 0, le);
-  dst.setFloat32(128, 0, le);
-  const off = h.voxOffset || 352;
-  const wide = h.datatype === 1792;
-  for (let i = 0; i < n; i++) {
-    const re = wide ? src.getFloat64(off + 16 * i, le) : src.getFloat32(off + 8 * i, le);
-    const im = wide ? src.getFloat64(off + 16 * i + 8, le) : src.getFloat32(off + 8 * i + 4, le);
-    dst.setFloat32(352 + 4 * i, Math.hypot(re, im), le);
+  const n = voxelCount(h);
+  const off = h.voxOffset || NIFTI_HEADER_BYTES;
+  const mag = new Float32Array(n);
+  if (h.datatype === 1792) {
+    const dv = new DataView(buf);
+    for (let i = 0; i < n; i++) {
+      mag[i] = Math.hypot(dv.getFloat64(off + 16 * i, h.little), dv.getFloat64(off + 16 * i + 8, h.little));
+    }
+  } else {
+    const c = float32At(buf, off, 2 * n, h.little);
+    for (let i = 0; i < n; i++) mag[i] = Math.hypot(c[2 * i], c[2 * i + 1]);
   }
-  return out;
+  return withFloat32Data(buf, h, mag);
 }
 
 /** Whether a NIfTI volume holds only zeros. Streams the (inflated) file and
@@ -103,9 +100,8 @@ export function complexToMagnitude(buf: ArrayBuffer): ArrayBuffer | null {
 export async function isAllZeroNifti(file: File): Promise<boolean> {
   if (!file.name.endsWith(".nii") && !file.name.endsWith(".nii.gz")) return false;
   try {
-    const voxOffset = parseNifti1Header(await readNiftiHeadBuffer(file)).voxOffset || 352;
-    const magic = new Uint8Array(await file.slice(0, 2).arrayBuffer());
-    const gzipped = magic[0] === 0x1f && magic[1] === 0x8b;
+    const voxOffset = parseNifti1Header(await readNiftiHeadBuffer(file)).voxOffset || NIFTI_HEADER_BYTES;
+    const gzipped = isGzip(new Uint8Array(await file.slice(0, 2).arrayBuffer()));
     const stream = gzipped ? file.stream().pipeThrough(new DecompressionStream("gzip")) : file.stream();
     const reader = stream.getReader();
     let seen = 0;

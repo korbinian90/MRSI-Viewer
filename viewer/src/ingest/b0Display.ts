@@ -8,8 +8,7 @@
 // plain NIfTI spectrum, the transform of the conjugate FID, takes
 // exp(+i 2π B0 t). Both move every peak by +B0 / f0 ppm.
 
-import { parseNifti1Header } from "./dmi";
-import { NIFTI_READERS } from "./map";
+import { firstScalarVolume, parseNifti1Header } from "./nifti";
 import { parseProcessingHistory } from "./processingHistory";
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
 import { cubeToWorldAffine, type GridGeometry, type SpectraCube } from "./spectra";
@@ -36,22 +35,8 @@ export interface FieldMap {
  *  stored Hz + 2048 with the -2048 intercept that dcm2niix carries into
  *  scl_inter. The first volume of a 4D file. */
 export function fieldMapFromNifti(buf: ArrayBuffer, name: string): FieldMap {
-  const h = parseNifti1Header(buf);
-  const reader = NIFTI_READERS[h.datatype];
-  if (!reader) throw new Error(`${name}: NIfTI datatype ${h.datatype} is not a scalar map`);
-  const [bytes, read] = reader;
-  const dims: Vec3 = [1, 2, 3].map((i) => (h.dims[0] >= i ? Math.max(1, h.dims[i]) : 1)) as Vec3;
-  const n = dims[0] * dims[1] * dims[2];
-  const off = h.voxOffset || 352;
-  if (off + n * bytes > buf.byteLength) throw new Error(`${name}: NIfTI data is truncated`);
-  const dv = new DataView(buf);
-  const slopeRaw = dv.getFloat32(112, h.little);
-  const slope = Number.isFinite(slopeRaw) && slopeRaw !== 0 ? slopeRaw : 1;
-  const interRaw = dv.getFloat32(116, h.little);
-  const inter = Number.isFinite(interRaw) ? interRaw : 0;
-  const hz = new Float32Array(n);
-  for (let i = 0; i < n; i++) hz[i] = read(dv, off + i * bytes, h.little) * slope + inter;
-  return { name, dims, hz, rasMmToVoxel: invertAffine4(h.affine) };
+  const { dims, data } = firstScalarVolume(buf, name);
+  return { name, dims, hz: data, rasMmToVoxel: invertAffine4(parseNifti1Header(buf).affine) };
 }
 
 /** World position of a spectrum voxel's centre, through the same geometry the

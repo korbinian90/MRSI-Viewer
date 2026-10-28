@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { complexToMagnitude, isAllZeroNifti, loadAnatomical } from "./anatomical";
-import { parseNifti1Header } from "./dmi";
+import { parseNifti1Header } from "./nifti";
 import floatSlices from "./fixtures/minc/float_slices.mnc?inline";
 import { loadMap } from "./map";
 
