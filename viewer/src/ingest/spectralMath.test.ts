@@ -60,6 +60,12 @@ describe("windowSupport", () => {
   it("is null for an empty window", () => {
     expect(windowSupport({ real: new Float32Array(8), imag: new Float32Array(8) })).toBeNull();
   });
+
+  it.each([NaN, Infinity])("is null for a window holding %s", (bad) => {
+    const v = { real: new Float32Array([0, 1, 2, 1, 0]), imag: new Float32Array(5) };
+    v.real[3] = bad;
+    expect(windowSupport(v)).toBeNull();
+  });
 });
 
 describe("windowScaleAt", () => {
@@ -97,6 +103,16 @@ describe("windowScaleAt", () => {
     const win = cube(207, { signal_length: 840, interval_a: 300, interval_b: 507 });
     const empty = { real: new Float32Array(207), imag: new Float32Array(207) };
     expect(windowScaleAt(sampled(full), full, empty, win)).toBeNull();
+  });
+
+  it("takes only the spectrum's samples within the window's span", () => {
+    const win = cube(207, { signal_length: 840, interval_a: 300, interval_b: 507 });
+    const inside = sampled(full);
+    inside.real[400] = Infinity;
+    expect(windowScaleAt(inside, full, windowed(win, 0.5), win)).toBeNull();
+    const outside = sampled(full);
+    outside.real[100] = NaN;
+    expect(windowScaleAt(outside, full, windowed(win, 0.5), win)).toBeCloseTo(2, 6);
   });
 });
 

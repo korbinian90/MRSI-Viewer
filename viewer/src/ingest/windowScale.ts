@@ -11,19 +11,52 @@ import { windowScaleAt } from "./spectralMath";
 type Complex = { real: Float32Array; imag: Float32Array };
 export type VoxelReader = (cube: SpectraCube, x: number, y: number, z: number) => Promise<Complex>;
 
-/** Voxels of the window read to find fitted ones, spread evenly over the cube. */
-const CANDIDATES = 512;
+/** Voxels of the window read to find fitted ones, on a lattice over the cube;
+ *  a second, denser lattice when the first misses a small fitted region. */
+const CANDIDATES = [512, 4096];
 /** Fitted voxels whose factors are combined. */
 const SAMPLE = 64;
 /** A voxel counts as fitted when its window peaks above this share of the
  *  highest peak among the candidates; the voxels a fitter skipped hold zeros
  *  or float round-off. */
 const FITTED = 1e-3;
+/** Factors a fitted window can have: its fitter's FFT normalisation keeps it
+ *  within two orders of magnitude of its spectrum. A voxel whose window holds
+ *  only float round-off gives one near 1e8 or beyond. */
+const PLAUSIBLE: [number, number] = [1e-4, 1e4];
 
+/** A voxel's largest magnitude; 0 for one holding a non-finite sample, which
+ *  no factor is taken from. */
 function peakOf(v: Complex): number {
   let m = 0;
-  for (let i = 0; i < v.real.length; i++) m = Math.max(m, Math.hypot(v.real[i], v.imag[i]));
+  for (let i = 0; i < v.real.length; i++) {
+    const h = Math.hypot(v.real[i], v.imag[i]);
+    if (!Number.isFinite(h)) return 0;
+    if (h > m) m = h;
+  }
   return m;
+}
+
+/** Up to `budget` voxels on an even lattice over a cube of `shape`, each at the
+ *  centre of its cell. Unlike a stride through the flat index, a lattice
+ *  cannot fall into a few columns or diagonal planes of the grid. */
+function lattice([X, Y, Z]: Vec3, budget: number): Vec3[] {
+  const n = [X, Y, Z];
+  while (n[0] * n[1] * n[2] > budget) {
+    const d = n.indexOf(Math.max(...n));
+    n[d] = Math.ceil(n[d] / 2);
+  }
+  const at: Vec3[] = [];
+  for (let k = 0; k < n[2]; k++)
+    for (let j = 0; j < n[1]; j++)
+      for (let i = 0; i < n[0]; i++) {
+        at.push([
+          Math.floor(((i + 0.5) * X) / n[0]),
+          Math.floor(((j + 0.5) * Y) / n[1]),
+          Math.floor(((k + 0.5) * Z) / n[2]),
+        ]);
+      }
+  return at;
 }
 
 function median(xs: number[]): number | null {
@@ -44,29 +77,30 @@ export async function studyWindowScale(
   window: SpectraCube,
   read: VoxelReader,
 ): Promise<number | null> {
-  const [X, Y, Z] = spatialShape(window);
-  const n = X * Y * Z;
-  const stride = Math.max(1, Math.floor(n / CANDIDATES));
-  const at: Vec3[] = [];
-  for (let i = Math.floor(stride / 2); i < n; i += stride) {
-    at.push([i % X, Math.floor(i / X) % Y, Math.floor(i / (X * Y))]);
+  const shape = spatialShape(window);
+  for (const budget of CANDIDATES) {
+    const at = lattice(shape, budget);
+    const wins = await Promise.all(at.map((p) => read(window, ...p)));
+    const peaks = wins.map(peakOf);
+    const top = peaks.reduce((a, b) => Math.max(a, b), 0);
+
+    const fitted = top > 0 ? peaks.flatMap((p, i) => (p > FITTED * top ? [i] : [])) : [];
+    const every = Math.max(1, fitted.length / SAMPLE);
+    const chosen: number[] = [];
+    for (let k = 0; k < fitted.length && chosen.length < SAMPLE; k += every) chosen.push(fitted[Math.floor(k)]);
+
+    const factors = await Promise.all(
+      chosen.map(async (i) => {
+        // A voxel found by position on another grid holds a different volume.
+        const r = voxelInSeries(window, at[i], full);
+        if (!r.ok || r.note) return null;
+        return windowScaleAt(await read(full, ...r.index), full, wins[i], window);
+      }),
+    );
+    const k = median(factors.filter((f): f is number => f !== null && f > PLAUSIBLE[0] && f < PLAUSIBLE[1]));
+    if (k !== null) return k;
+    // A lattice that held every voxel leaves nothing for a denser one.
+    if (at.length === shape[0] * shape[1] * shape[2]) break;
   }
-  const wins = await Promise.all(at.map((p) => read(window, ...p)));
-  const peaks = wins.map(peakOf);
-  const top = peaks.reduce((a, b) => Math.max(a, b), 0);
-  if (!(top > 0)) return null;
-
-  const fitted = peaks.flatMap((p, i) => (p > FITTED * top ? [i] : []));
-  const every = Math.max(1, fitted.length / SAMPLE);
-  const chosen: number[] = [];
-  for (let k = 0; k < fitted.length && chosen.length < SAMPLE; k += every) chosen.push(fitted[Math.floor(k)]);
-
-  const factors = await Promise.all(
-    chosen.map(async (i) => {
-      const r = voxelInSeries(window, at[i], full);
-      if (!r.ok) return null;
-      return windowScaleAt(await read(full, ...r.index), full, wins[i], window);
-    }),
-  );
-  return median(factors.filter((k): k is number => k !== null && Number.isFinite(k)));
+  return null;
 }

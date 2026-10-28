@@ -70,11 +70,15 @@ type Complex = { real: Float32Array; imag: Float32Array };
 const WINDOW_FLOOR = 1e-5;
 
 /** Index range `[first, last]` of the samples a fitted window holds at one
- *  voxel, or null when it holds none. */
+ *  voxel, or null when it holds none or a non-finite one. */
 export function windowSupport(v: Complex): [number, number] | null {
   const mag = (i: number) => Math.hypot(v.real[i], v.imag[i]);
   let peak = 0;
-  for (let i = 0; i < v.real.length; i++) peak = Math.max(peak, mag(i));
+  for (let i = 0; i < v.real.length; i++) {
+    const h = mag(i);
+    if (!Number.isFinite(h)) return null;
+    if (h > peak) peak = h;
+  }
   if (!(peak > 0)) return null;
   const floor = peak * WINDOW_FLOOR;
   let a = 0;
@@ -113,5 +117,5 @@ export function windowScaleAt(full: Complex, fullCube: SpectraCube, win: Complex
     // the axis must not count a sliver of the neighbour.
     if (overlap > stepF * 1e-3) a += Math.hypot(full.real[i], full.imag[i]) * overlap;
   }
-  return a > 0 && b > 0 ? a / b : null;
+  return a > 0 && b > 0 && Number.isFinite(a) ? a / b : null;
 }

@@ -561,19 +561,22 @@
     return v;
   }
 
-  /** Each fitted window's scale factor for the study, by full and window series. */
-  const windowScales = new Map<string, Promise<number | null>>();
+  /** Each fitted window's scale factor, by window and full cube. Keyed by the
+   *  cubes themselves, so a pick still running for a study left behind cannot
+   *  file its factor under the next study's series names. */
+  const windowScales = new WeakMap<SpectraCube, Map<SpectraCube, Promise<number | null>>>();
 
   function windowScaleOf(full: SpectraCube, window: SpectraCube): Promise<number | null> {
-    const key = `${full.name}|${window.name}`;
-    let hit = windowScales.get(key);
+    let byFull = windowScales.get(window);
+    if (!byFull) windowScales.set(window, (byFull = new Map()));
+    let hit = byFull.get(full);
     if (!hit) {
       // Read past the voxel cache, which the sample would flush.
       hit = studyWindowScale(full, window, voxelSpectrum).catch((e: unknown) => {
         console.warn(`[spectra] scale of ${window.name} failed:`, e);
         return null;
       });
-      windowScales.set(key, hit);
+      byFull.set(full, hit);
     }
     return hit;
   }
@@ -597,7 +600,6 @@
     spectraCubes = new Map();
     mapCache.clear();
     voxelCache.clear();
-    windowScales.clear();
     smooth = false;
     activePpmRange = null;
     addNote = null;
@@ -887,7 +889,6 @@
     lcmodelUnused = 0;
     mapCache.clear();
     voxelCache.clear();
-    windowScales.clear();
 
     (async () => {
       try {
