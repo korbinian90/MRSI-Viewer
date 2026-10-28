@@ -2,8 +2,8 @@
 // 1.2.840.10008.5.1.4.1.1.4.2) as written by a FIRE pipeline running a
 // CRT-MRSI sequence.
 //
-// Empirical reference: hand-inspected scanner exports.
-// FIRE-exported files use the standard XA Enhanced MR Spectroscopy layout:
+// Empirical reference: hand-inspected
+// scanner exports. FIRE-exported files use the standard XA Enhanced MR Spectroscopy layout:
 // the spec2nii path is `process_siemens_csi_xa` (no site-specific branch).
 //
 // Lazy I/O: the (5600,0020) SpectroscopyData blob is 1-3 GB per cube — we
