@@ -724,19 +724,18 @@ export interface GridGeometry {
 export async function loadGridGeometry(files: File[]): Promise<GridGeometry | null> {
   if (files.length === 0) return null;
 
-  // Single multi-frame Enhanced MR Image: geometry lives in the functional
-  // groups, identical to the XA spectroscopy path.
-  if (files.length === 1) {
-    const ds = await parseDicomHead(files[0], 8 * 1024 * 1024);
-    const cols = ds?.uint16("x00280011");
-    const rows = ds?.uint16("x00280010");
-    if (!ds || cols == null || rows == null) return null;
-    if (ds.elements["x52009230"]) {
-      const zStr = ds.string("x00280008");
-      const Z = zStr ? parseInt(zStr, 10) : 1;
-      const aff = multiFrameAffine(ds, Z);
-      return aff ? { inv: aff.inv, dims: [cols, rows, Z] } : null;
-    }
+  // Multi-frame Enhanced MR Image: geometry lives in the functional groups,
+  // identical to the XA spectroscopy path. A series of several such objects
+  // (repetitions) takes the grid of the first.
+  const ds = await parseDicomHead(files[0], 8 * 1024 * 1024);
+  if (ds?.elements["x52009230"]) {
+    const cols = ds.uint16("x00280011");
+    const rows = ds.uint16("x00280010");
+    if (cols == null || rows == null) return null;
+    const zStr = ds.string("x00280008");
+    const Z = zStr ? parseInt(zStr, 10) : 1;
+    const aff = multiFrameAffine(ds, Z);
+    return aff ? { inv: aff.inv, dims: [cols, rows, Z] } : null;
   }
 
   // Classic one-file-per-slice series, or a single classic slice.

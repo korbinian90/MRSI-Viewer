@@ -394,6 +394,12 @@ describe("loadGridGeometry", () => {
     expect(mmToCubeViaGrid(g!, c, [-10, -20, 40])).toEqual([0, 0, 2]);
   });
 
+  it("takes the first object's grid for a series of several Enhanced MR objects", async () => {
+    const g = await loadGridGeometry([enhancedMrFile(), enhancedMrFile()]);
+    expect(g!.dims).toEqual([5, 4, 3]);
+    expect(mmToCubeViaGrid(g!, cube({ shape: [5, 4, 3, 8] }), [-13, -22, 35])).toEqual([1, 1, 1]);
+  });
+
   it("orders a classic one-file-per-slice series along the slice normal", async () => {
     const g = await loadGridGeometry([imageSliceFile([10, 20, 35]), imageSliceFile([10, 20, 30])]);
     expect(g!.dims).toEqual([5, 4, 2]);

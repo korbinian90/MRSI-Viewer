@@ -213,6 +213,12 @@ export function shiftNifti(buf: ArrayBuffer, h: Nifti1Header, shift: readonly nu
   return out;
 }
 
+/** `file` moved by `shift` world mm, as an uncompressed NIfTI file. */
+export async function shiftNiftiFile(file: File, shift: readonly number[]): Promise<File> {
+  const buf = await readNiftiBuffer(file);
+  return new File([shiftNifti(buf, parseNifti1Header(buf), shift)], file.name.replace(/\.gz$/i, ""));
+}
+
 /**
  * Write the header of a volume of `dims` (x fastest) with `affine` (row-major,
  * voxel -> world RAS mm) as its sform, the data starting at byte 352.

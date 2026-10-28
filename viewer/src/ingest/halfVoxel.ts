@@ -3,8 +3,7 @@
 // the study's own spectroscopy grid, never inferred from a version string.
 
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
-import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, shiftNifti } from "./nifti";
-import type { GridGeometry, SpectraCube } from "./spectra";
+import { loadGridGeometry, type GridGeometry, type SpectraCube } from "./spectra";
 
 /** "corrected": moved half a voxel onto the spectra grid. "unconfirmed": the
  *  study holds no spectroscopy grid to check the image position against. */
@@ -44,29 +43,27 @@ export function halfVoxelShift(fwd: Float64Array, dims: readonly number[], centr
   return shift;
 }
 
+/** The half-voxel shift of a native image grid, or null. */
+function gridShift(grid: GridGeometry | null, centre: Vec3): Vec3 | null {
+  const fwd = grid && invertAffine4(grid.inv);
+  return fwd ? halfVoxelShift(fwd, grid!.dims, centre) : null;
+}
+
 /** The pick grid moved onto the spectra grid when it sits half a voxel off. */
 export function alignGrid(grid: GridGeometry, centre: Vec3 | null): { grid: GridGeometry; geometry?: ImageGeometry } {
   if (!centre) return { grid, geometry: "unconfirmed" };
-  const fwd = invertAffine4(grid.inv);
-  const shift = fwd && halfVoxelShift(fwd, grid.dims, centre);
-  if (!fwd || !shift) return { grid };
-  for (let r = 0; r < 3; r++) fwd[r * 4 + 3] += shift[r];
-  const inv = invertAffine4(fwd);
-  return inv ? { grid: { ...grid, inv }, geometry: "corrected" } : { grid };
+  const shift = gridShift(grid, centre);
+  if (!shift) return { grid };
+  // The world point p now sits where p - shift sat.
+  const inv = Float64Array.from(grid.inv);
+  for (let r = 0; r < 3; r++) inv[r * 4 + 3] -= inv[r * 4] * shift[0] + inv[r * 4 + 1] * shift[1] + inv[r * 4 + 2] * shift[2];
+  return { grid: { ...grid, inv }, geometry: "corrected" };
 }
 
-/** A NIfTI converted from an image DICOM, moved onto the spectra grid when
- *  it sits half a voxel off. */
-export async function alignToSpectra(file: File, centre: Vec3 | null): Promise<{ file: File; geometry?: ImageGeometry }> {
-  if (!centre) return { file, geometry: "unconfirmed" };
-  let h;
-  try {
-    h = parseNifti1Header(await readNiftiHeadBuffer(file));
-  } catch {
-    return { file };
-  }
-  const shift = halfVoxelShift(h.affine, h.dims.slice(1, 4), centre);
-  if (!shift) return { file };
-  const moved = shiftNifti(await readNiftiBuffer(file), h, shift);
-  return { file: new File([moved], file.name.replace(/\.gz$/i, "")), geometry: "corrected" };
+/** The world shift that moves an image DICOM series onto the spectra grid,
+ *  measured on its native geometry: a converter may reorder the axes. */
+export async function imageShift(files: File[], centre: Vec3 | null): Promise<{ shift?: Vec3; geometry?: ImageGeometry }> {
+  if (!centre) return { geometry: "unconfirmed" };
+  const shift = gridShift(await loadGridGeometry(files).catch(() => null), centre);
+  return shift ? { shift, geometry: "corrected" } : {};
 }

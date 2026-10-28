@@ -5,7 +5,8 @@
 import { mnc2nii } from "@niivue/minc-loader";
 import type { Vec3 } from "./affine";
 import { runDcm2niix } from "./dcm2niix_custom";
-import { alignToSpectra, type ImageGeometry } from "./halfVoxel";
+import { imageShift, type ImageGeometry } from "./halfVoxel";
+import { shiftNiftiFile } from "./nifti";
 
 export interface ImageNifti {
   file: File;
@@ -38,7 +39,8 @@ export async function imageToNifti(files: File[], name: string, spectraCentre: V
   const out = await runDcm2niix(others);
   if (out.length === 0) throw new Error(`${name}: dcm2niix produced no NIfTI output`);
   // A multi-series input gives several files; the series is the first.
-  return { ...(await alignToSpectra(out[0], spectraCentre)), given: false };
+  const { shift, geometry } = await imageShift(others, spectraCentre);
+  return { file: shift ? await shiftNiftiFile(out[0], shift) : out[0], given: false, geometry };
 }
 
 /** A MINC 1 or MINC 2 volume as an uncompressed NIfTI-1 File, by NiiVue's MINC loader. */

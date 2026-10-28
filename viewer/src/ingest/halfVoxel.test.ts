@@ -1,9 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
-import { alignGrid, alignToSpectra, gridCentre, halfVoxelShift, spectraCentre } from "./halfVoxel";
-import { float32NiftiFile, parseNifti1Header, readNiftiHeadBuffer } from "./nifti";
-import type { SpectraCube } from "./spectra";
+import { alignGrid, gridCentre, halfVoxelShift, imageShift, spectraCentre } from "./halfVoxel";
+import { float32NiftiFile, parseNifti1Header, readNiftiHeadBuffer, shiftNiftiFile } from "./nifti";
+import { loadGridGeometry, type SpectraCube } from "./spectra";
+
+vi.mock("./spectra", () => ({ loadGridGeometry: vi.fn() }));
 
 const D = 6.875;
 const N = 32;
@@ -67,22 +69,29 @@ describe("alignGrid", () => {
   });
 });
 
-describe("alignToSpectra", () => {
-  const nifti = (aff: Float64Array) => float32NiftiFile(new Float32Array(N * N), [N, N, 1], aff, "NAA");
+describe("imageShift", () => {
+  const dicom = [new File([], "IM0001.dcm")];
+  const native = (fwd: Float64Array) =>
+    vi.mocked(loadGridGeometry).mockResolvedValueOnce({ inv: invertAffine4(fwd)!, dims: [N, N, 1] });
 
-  it("moves a pre-fix NIfTI and keeps a post-fix one as it is", async () => {
-    const out = await alignToSpectra(nifti(preFix(N, D)), [0, 0, 0]);
-    expect(out.geometry).toBe("corrected");
-    const h = parseNifti1Header(await readNiftiHeadBuffer(out.file));
+  it("measures the native DICOM grid, and the shift moves its NIfTI onto the spectra centre", async () => {
+    native(preFix(N, D));
+    const { shift, geometry } = await imageShift(dicom, [0, 0, 0]);
+    expect(geometry).toBe("corrected");
+    // The converted file of the same grid, its rows flipped.
+    const flipped = preFix(N, D);
+    flipped[7] += flipped[5] * (N - 1);
+    flipped[5] = -flipped[5];
+    const moved = await shiftNiftiFile(float32NiftiFile(new Float32Array(N * N), [N, N, 1], flipped, "NAA"), shift!);
+    const h = parseNifti1Header(await readNiftiHeadBuffer(moved));
     close(gridCentre(h.affine, [N, N, 1]), [0, 0, 0]);
-    const post = nifti(grid(N, D));
-    expect(await alignToSpectra(post, [0, 0, 0])).toEqual({ file: post });
   });
 
-  it("marks a file it cannot check, and passes one it cannot read", async () => {
-    const f = nifti(preFix(N, D));
-    expect(await alignToSpectra(f, null)).toEqual({ file: f, geometry: "unconfirmed" });
-    const junk = new File([new Uint8Array(400)], "x.nii");
-    expect(await alignToSpectra(junk, [0, 0, 0])).toEqual({ file: junk });
+  it("keeps a post-fix series, and marks one it cannot check", async () => {
+    native(grid(N, D));
+    expect(await imageShift(dicom, [0, 0, 0])).toEqual({});
+    vi.mocked(loadGridGeometry).mockRejectedValueOnce(new Error("no geometry"));
+    expect(await imageShift(dicom, [0, 0, 0])).toEqual({});
+    expect(await imageShift(dicom, null)).toEqual({ geometry: "unconfirmed" });
   });
 });
