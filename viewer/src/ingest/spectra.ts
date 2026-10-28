@@ -12,6 +12,7 @@
 // 8 KB slab on demand via File.slice().
 
 import dicomParser, { type DataSet } from "dicom-parser";
+import { applyAffine, invertAffine4, nearestVoxel } from "./affine";
 import { extractSdiXml } from "./dicomHead";
 import { canonicalSpectraName, VARIANT_SUFFIX_PATTERN } from "./variants";
 
@@ -1046,40 +1047,6 @@ function crossProductStep(iop: number[], st: number): [number, number, number] {
   return [n[0] * st, n[1] * st, n[2] * st];
 }
 
-/** Invert a row-major affine 4x4 with [M | t; 0 0 0 1] structure. */
-export function invertAffine4(m: Float64Array): Float64Array | null {
-  const a = m[0], b = m[1], c = m[2];
-  const d = m[4], e = m[5], f = m[6];
-  const g = m[8], h = m[9], i = m[10];
-  const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return null;
-  const inv = 1 / det;
-  const A =  (e * i - f * h) * inv;
-  const B = -(b * i - c * h) * inv;
-  const C =  (b * f - c * e) * inv;
-  const D = -(d * i - f * g) * inv;
-  const E =  (a * i - c * g) * inv;
-  const F = -(a * f - c * d) * inv;
-  const G =  (d * h - e * g) * inv;
-  const H = -(a * h - b * g) * inv;
-  const I =  (a * e - b * d) * inv;
-  const tx = m[3], ty = m[7], tz = m[11];
-  return new Float64Array([
-    A, B, C, -(A * tx + B * ty + C * tz),
-    D, E, F, -(D * tx + E * ty + F * tz),
-    G, H, I, -(G * tx + H * ty + I * tz),
-    0, 0, 0, 1,
-  ]);
-}
-
-function applyAffine(m: Float64Array, p: [number, number, number]): [number, number, number] {
-  return [
-    m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
-    m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
-    m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
-  ];
-}
-
 // --- Companion-grid geometry (PatrefImage) -------------------------------
 
 /** Native voxel->RAS geometry of an image series that shares the spectra grid. */
@@ -1209,13 +1176,7 @@ export function mmToCubeViaGrid(
   cube: SpectraCube,
   mm_ras: [number, number, number],
 ): [number, number, number] | null {
-  const v = applyAffine(grid.inv, mm_ras);
-  const [X, Y, Z] = cube.shape;
-  const ix = Math.round(v[0]);
-  const iy = Math.round(v[1]);
-  const iz = Math.round(v[2]);
-  if (ix < 0 || ix >= X || iy < 0 || iy >= Y || iz < 0 || iz >= Z) return null;
-  return [ix, iy, iz];
+  return nearestVoxel(applyAffine(grid.inv, mm_ras), cube.shape.slice(0, 3));
 }
 
 // --- Voxel-coordinate mapping --------------------------------------------
@@ -1230,13 +1191,7 @@ export function mmToCube(
   mm_ras: [number, number, number],
 ): [number, number, number] | null {
   if (!cube.rasMmToVoxel) return null;
-  const v = applyAffine(cube.rasMmToVoxel, mm_ras);
-  const [X, Y, Z] = cube.shape;
-  const ix = Math.round(v[0]);
-  const iy = Math.round(v[1]);
-  const iz = Math.round(v[2]);
-  if (ix < 0 || ix >= X || iy < 0 || iy >= Y || iz < 0 || iz >= Z) return null;
-  return [ix, iy, iz];
+  return nearestVoxel(applyAffine(cube.rasMmToVoxel, mm_ras), cube.shape.slice(0, 3));
 }
 
 /**

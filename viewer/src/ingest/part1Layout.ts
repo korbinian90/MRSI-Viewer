@@ -15,7 +15,8 @@
 // The layout names no processing, so the WALRUS or L2 label comes from Parameters.mat.
 import { parseNifti1Header, readNiftiBuffer } from "./dmi";
 import { matPath, matScalar, readMatFile } from "./matfile";
-import { invertAffine4, type SpectraCube } from "./spectra";
+import { invertAffine4 } from "./affine";
+import type { SpectraCube } from "./spectra";
 import type { Fitter } from "./variants";
 
 export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb";

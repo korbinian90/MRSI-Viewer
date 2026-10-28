@@ -11,10 +11,10 @@
 import { parseNifti1Header } from "./dmi";
 import { NIFTI_READERS } from "./map";
 import { parseProcessingHistory } from "./processingHistory";
-import { cubeToWorldAffine, invertAffine4, type GridGeometry, type SpectraCube } from "./spectra";
+import { applyAffine, invertAffine4, type Vec3 } from "./affine";
+import { cubeToWorldAffine, type GridGeometry, type SpectraCube } from "./spectra";
 import { canonicalSpectraName, stripFitter, variantOf } from "./variants";
 
-type Vec3 = [number, number, number];
 type Complex = { real: Float32Array; imag: Float32Array };
 
 /** The field map the pipeline writes, `B0map_Hz`, under any protocol prefix.
@@ -54,14 +54,6 @@ export function fieldMapFromNifti(buf: ArrayBuffer, name: string): FieldMap {
   return { name, dims, hz, rasMmToVoxel: invertAffine4(h.affine) };
 }
 
-function apply(m: Float64Array, p: readonly number[]): Vec3 {
-  return [
-    m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
-    m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
-    m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
-  ];
-}
-
 /** World position of a spectrum voxel's centre, through the same geometry the
  *  pick used: the reference image grid when it is the cube's, else the cube's
  *  own affine. */
@@ -71,7 +63,7 @@ export function voxelCentreMm(
   index: Vec3,
 ): Vec3 | null {
   const fwd = cubeToWorldAffine(cube, grid);
-  return fwd ? apply(fwd, index) : null;
+  return fwd ? applyAffine(fwd, index) : null;
 }
 
 // A voxel centre of the same grid lands on an integer index up to rounding.
@@ -85,7 +77,7 @@ export function fieldAtMm(map: FieldMap, mm: Vec3 | null): FieldAt {
   if (!mm || !map.rasMmToVoxel) {
     return { ok: false, note: `${map.name} cannot be placed on the spectrum grid without geometry for both.` };
   }
-  const f = apply(map.rasMmToVoxel, mm);
+  const f = applyAffine(map.rasMmToVoxel, mm);
   const index = f.map((v) => Math.round(v) + 0) as Vec3;
   const off = Math.max(...f.map((v, i) => Math.abs(v - index[i])));
   if (off > MAX_OFF_GRID) {

@@ -12,7 +12,8 @@ import {
   type FieldMap,
 } from "./b0Display";
 import { buildNifti3dFloat32 } from "./dmi";
-import { invertAffine4, ppmAxis, type SpectraCube } from "./spectra";
+import { invertAffine4 } from "./affine";
+import { ppmAxis, type SpectraCube } from "./spectra";
 
 const DWELL_NS = 360000;
 const SW = 1e9 / DWELL_NS;

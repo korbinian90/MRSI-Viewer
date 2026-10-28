@@ -5,7 +5,8 @@
 // voxel would let noise and sampling move the window against the spectrum.
 
 import type { SpectraCube } from "./spectra";
-import { spatialShape, voxelInSeries, type Vec3 } from "./seriesVoxel";
+import type { Vec3 } from "./affine";
+import { spatialShape, voxelInSeries } from "./seriesVoxel";
 import { windowScaleAt } from "./spectralMath";
 
 type Complex = { real: Float32Array; imag: Float32Array };

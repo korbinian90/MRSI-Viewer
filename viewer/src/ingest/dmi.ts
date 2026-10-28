@@ -8,7 +8,8 @@
 // layout, and hand back a normal SpectraCube plus a 3D "total signal" volume
 // for the brain view to click on (2H has no separate anatomical).
 
-import { invertAffine4, type SpectraCube } from "./spectra";
+import { centredAffine, invertAffine4 } from "./affine";
+import type { SpectraCube } from "./spectra";
 import type { NiftiMrsProvenance } from "./provenance";
 
 /** Metadata the complex NIfTI can't carry — emitted by reconstruct_dmi.jl. */
@@ -213,32 +214,6 @@ function affineSpanMm(a: Float64Array, dims: [number, number, number]): number {
   return span;
 }
 
-/** Centred isotropic voxel->world (RAS) affine: `fovMm` across the largest
- *  matrix dimension, orientation signs from `orient` (the source affine's
- *  diagonal), volume centred on the origin. */
-function centredAffine(
-  X: number,
-  Y: number,
-  Z: number,
-  fovMm: number,
-  orient: Float64Array,
-): Float64Array {
-  const vox = fovMm / Math.max(X, Y, Z);
-  const dims = [X, Y, Z];
-  const signs = [
-    Math.sign(orient[0]) || -1,
-    Math.sign(orient[5]) || 1,
-    Math.sign(orient[10]) || 1,
-  ];
-  const a = new Float64Array(16);
-  a[15] = 1;
-  for (let i = 0; i < 3; i++) {
-    a[i * 4 + i] = signs[i] * vox;
-    a[i * 4 + 3] = (-signs[i] * vox * (dims[i] - 1)) / 2; // centre on origin
-  }
-  return a;
-}
-
 export interface DmiLoad {
   cube: SpectraCube;
   /** Synthesized 3D "total signal" NIfTI for the brain view (base image). */
@@ -355,7 +330,11 @@ export async function loadDmi(
   const aff =
     affineSpanMm(h.affine, [X, Y, Z]) >= PLACEHOLDER_FOV_MM
       ? h.affine
-      : centredAffine(X, Y, Z, meta.fovMm ?? 220, h.affine);
+      : centredAffine([X, Y, Z], Array(3).fill((meta.fovMm ?? 220) / Math.max(X, Y, Z)), [
+          Math.sign(h.affine[0]) || -1,
+          Math.sign(h.affine[5]) || 1,
+          Math.sign(h.affine[10]) || 1,
+        ]);
 
   const cube: SpectraCube = {
     name,

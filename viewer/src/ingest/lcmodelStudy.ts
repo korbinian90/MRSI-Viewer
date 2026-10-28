@@ -29,7 +29,8 @@ import {
   type LcmodelCoord,
 } from "./lcmodel";
 import { matScalar, readMatFile } from "./matfile";
-import { invertAffine4, type SpectraCube } from "./spectra";
+import { centredAffine, invertAffine4 } from "./affine";
+import type { SpectraCube } from "./spectra";
 
 /** The series names the spectrum panel reads for the "raw" variant. */
 const SERIES = ["Spectra", "Fits", "Baselines"] as const;
@@ -167,7 +168,7 @@ export async function loadLcmodelStudy(
   const geometry = await resolveGeometry(parameters, voxels, notes);
   const [X, Y, Z] = geometry.dims;
   const T = grid.length;
-  const aff = centredAffine3(geometry.dims, geometry.voxelMm ?? [1, 1, 1]);
+  const aff = centredAffine(geometry.dims, geometry.voxelMm ?? [1, 1, 1]);
 
   const cubes = new Map<string, SpectraCube>();
   for (const series of SERIES) {
@@ -378,24 +379,6 @@ async function readCsiGeometry(file: File): Promise<LcmodelGeometry | null> {
     voxelMm[i] = extent / count;
   }
   return { dims, voxelMm, source: file.name };
-}
-
-/** Centred affine with per-axis voxel sizes: voxel index -> RAS mm, the grid
- *  centred on the origin. The x flip matches the other volume this viewer
- *  synthesizes (the DMI collapse). Part1 writes no rotation or off-centre this
- *  reader can verify, so none is applied. */
-function centredAffine3(
-  dims: [number, number, number],
-  voxelMm: [number, number, number],
-): Float64Array {
-  const signs = [-1, 1, 1];
-  const a = new Float64Array(16);
-  a[15] = 1;
-  for (let i = 0; i < 3; i++) {
-    a[i * 4 + i] = signs[i] * voxelMm[i];
-    a[i * 4 + 3] = (-signs[i] * voxelMm[i] * (dims[i] - 1)) / 2;
-  }
-  return a;
 }
 
 function curvePicker(series: SeriesName): (c: LcmodelCoord) => Float64Array {
