@@ -4,7 +4,7 @@
 // left to right per MRS convention), colours and line styles.
 
 import { drawOrder, type PlotTrace } from "./plotData";
-import { formatSignal, METABOLITE_REFS, PLOT_COLOURS, scaledDash, strokeOf } from "./plotStyle";
+import { formatSignal, PLOT_COLOURS, scaledDash, strokeOf, type PeakMarker } from "./plotStyle";
 
 export interface SvgInput {
   ppm: Float32Array;
@@ -18,7 +18,7 @@ export interface SvgInput {
   height?: number;
   title?: string;
   showLegend?: boolean;
-  showRefs?: boolean;
+  refs?: readonly PeakMarker[];
   showZeroLine?: boolean;
   lineWidth?: number;
   fontSize?: number;
@@ -65,7 +65,7 @@ export function renderSpectrumSvg(input: SvgInput): string {
   const fs = input.fontSize ?? 11;
   const lwMul = input.lineWidth ?? 1;
   const showLegend = input.showLegend !== false;
-  const showRefs = !!input.showRefs;
+  const refs = input.refs ?? [];
   const showZero = input.showZeroLine !== false;
 
   // Margins scale a little with font size so labels never crowd the frame.
@@ -183,14 +183,14 @@ export function renderSpectrumSvg(input: SvgInput): string {
   }
 
   // ----- metabolite reference lines -------------------------------------
-  if (showRefs) {
+  if (refs.length > 0) {
     const refColor = p.ref;
     const refLabelColor = p.refLabel;
     const refFs = Math.max(9, fs - 1);
     // Alternate two label rows so close neighbours stay readable (mirrors
     // the canvas renderer).
     let col = 0;
-    for (const ref of METABOLITE_REFS) {
+    for (const ref of refs) {
       if (ref.ppm < xLo || ref.ppm > xHi) continue;
       const x = xPx(ref.ppm);
       annotations.push(

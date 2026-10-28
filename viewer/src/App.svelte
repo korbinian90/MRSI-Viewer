@@ -123,6 +123,11 @@
   import PhaseDial from "./ui/PhaseDial.svelte";
   import SeriesMenu from "./ui/SeriesMenu.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
+  import TimeCourse from "./ui/TimeCourse.svelte";
+  import { peakMarkers } from "./ui/plotStyle";
+  import { studyNucleus } from "./ingest/nucleus";
+  import { atRepetition, filesOfRepetition, repetitionFolder, splitRepetitions } from "./ingest/repetitions";
+  import { peakIntegrals } from "./ingest/timeCourse";
   import VersionBadge from "./ui/VersionBadge.svelte";
 
   let folderName = $state<string | null>(null);
@@ -273,8 +278,27 @@
   }
   let loading = $state(false);
 
-  // Loaded spectra cubes, keyed by canonical array name (Spectra_walrus, …).
+  // Loaded spectra cubes, keyed by canonical array name (Spectra_walrus, …):
+  // those of the repetition on screen.
   let spectraCubes = $state<Map<string, SpectraCube>>(new Map());
+  /** Every repetition of each series, in acquisition order (one for a static study). */
+  let seriesReps = $state.raw<Map<string, SpectraCube[]>>(new Map());
+  /** Seconds since the first repetition, per repetition, when the files say. */
+  let repTimes = $state.raw<(number | null)[]>([]);
+  let repWarnings = $state.raw<string[]>([]);
+  let repetition = $state(0);
+  const repCount = $derived(Math.max(1, ...[...seriesReps.values()].map((r) => r.length)));
+  const nucleus = $derived(studyNucleus(spectraCubes.values()));
+  /** True when the spectra record no chemical-shift reference (2H of the scanner reconstruction). */
+  const assumedReference = $derived([...spectraCubes.values()].some((c) => c.assumedReference));
+  /** "Repetition 3/8 · 13:54" for the slider. */
+  const repLabel = $derived.by(() => {
+    const t = repTimes[repetition];
+    const at = t == null ? "" : ` · ${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+    return `Repetition ${repetition + 1}/${repCount}${at}`;
+  });
+  /** The 2H peak integrals of the picked voxel in every repetition. */
+  let timeCourse = $state.raw<{ label: string; values: number[][] } | null>(null);
   // Native voxel->RAS geometry of the PatrefImage companion, which shares the
   // spectra cubes' acquisition grid. Crosshair picks are mapped through this
   // (world mm -> patref voxel == spectra voxel) instead of the spectroscopy
@@ -475,6 +499,14 @@
   // Keeps the crosshair smooth when the user re-visits nearby voxels.
   const VOXEL_CACHE_MAX = 256;
   const voxelCache = new Map<string, { real: Float32Array; imag: Float32Array }>();
+  /** A number per cube object: the repetitions of a series share its name. */
+  const cubeIds = new WeakMap<SpectraCube, number>();
+  let lastCubeId = 0;
+  function cubeId(c: SpectraCube): number {
+    let id = cubeIds.get(c);
+    if (id === undefined) cubeIds.set(c, (id = ++lastCubeId));
+    return id;
+  }
   /** Monotonic counter so older async voxel reads can be discarded if the
    *  user picked a newer voxel in the meantime. */
   let pickToken = 0;
@@ -485,7 +517,7 @@
     y: number,
     z: number,
   ): Promise<{ real: Float32Array; imag: Float32Array }> {
-    const key = `${cube.name}|${x}|${y}|${z}`;
+    const key = `${cubeId(cube)}|${x}|${y}|${z}`;
     const hit = voxelCache.get(key);
     if (hit) {
       // Refresh LRU position.
@@ -830,6 +862,11 @@
     synthBaseImage = null;
     lcmodelLoad = null;
     lcmodelUnused = 0;
+    seriesReps = new Map();
+    repTimes = [];
+    repWarnings = [];
+    repetition = 0;
+    timeCourse = null;
     mapCache.clear();
     voxelCache.clear();
 
@@ -850,19 +887,26 @@
 
         // Load all spectroscopy series first — they are the point of the viewer
         // and do not depend on the base image.
-        let { cubes: loaded, base: synthBase } = await loadSeriesCubes(studyGroup);
+        let { reps, times, warnings, base: synthBase } = await loadSeriesCubes(studyGroup);
         if (cancelled) return;
         const coords = studyGroup.lcmodelCoords.length;
-        if (chooseSpectralSource(loaded.size, coords) === "lcmodel") {
+        if (chooseSpectralSource(reps.size, coords) === "lcmodel") {
           const lc = await loadLcmodelCubes(studyGroup);
           if (cancelled) return;
-          ({ cubes: loaded, base: synthBase } = lc);
+          reps = new Map([...lc.cubes].map(([k, c]) => [k, [c]]));
+          synthBase = lc.base;
           lcmodelLoad = lc.lcmodel;
         } else if (coords > 0) {
           lcmodelUnused = coords;
         }
+        const loaded = atRepetition(reps, 0);
+        seriesReps = reps;
+        repTimes = times;
+        repWarnings = warnings;
         synthBaseImage = synthBase;
         spectraCubes = loaded;
+        // MATCH PEAKS is a 1H control; a 2H study does not offer it.
+        if (studyNucleus(loaded.values()) === "2H") matchPeaksOn = false;
         studyCentre = spectraCentre(loaded.values());
         const warning = await checkSpectralGrids(loaded).catch(() => null);
         if (cancelled) return;
@@ -946,7 +990,11 @@
     const centre = studyCentre;
     if (centre === undefined) return;
     let cancelled = false;
-    loadAnatomical(files.map((cf) => cf.file), name, centre)
+    // An offline run has one base image per rep_<n> folder; the reload key names the repetition.
+    const all = files.map((cf) => cf.file);
+    const perRep = new Set(all.map(repetitionFolder)).size > 1;
+    const shown = perRep ? filesOfRepetition(all, repetition) : all;
+    loadAnatomical(shown, perRep ? `${name} #${repetition + 1}` : name, centre)
       .then((a) => {
         if (cancelled) return;
         anatomical = a;
@@ -1581,7 +1629,7 @@
   });
 
   /** Spectra read voxel by voxel from their files (scanner DICOMs); slow over a network share. */
-  const cubesOnDisk = $derived([...spectraCubes.values()].filter((c) => !c.file.name.endsWith(".f32")));
+  const cubesOnDisk = $derived([...seriesReps.values()].flat().filter((c) => !c.file.name.endsWith(".f32")));
   const onDiskBytes = $derived(
     cubesOnDisk.reduce((n, c) => n + (c.files ? c.files.reduce((m, f) => m + f.size, 0) : c.file.size), 0),
   );
@@ -1597,16 +1645,14 @@
     try {
       // Named .f32 like the cubes the NIfTI loaders build in memory.
       const inMemory = async (f: File) => new File([await f.arrayBuffer()], `${f.name}.f32`);
-      const next = new Map(spectraCubes);
-      for (const [key, c] of next) {
-        if (c.file.name.endsWith(".f32")) continue;
-        next.set(key, {
-          ...c,
-          file: await inMemory(c.file),
-          files: c.files ? await Promise.all(c.files.map(inMemory)) : undefined,
-        });
-      }
-      spectraCubes = next;
+      const toMemory = async (c: SpectraCube): Promise<SpectraCube> =>
+        c.file.name.endsWith(".f32")
+          ? c
+          : { ...c, file: await inMemory(c.file), files: c.files ? await Promise.all(c.files.map(inMemory)) : undefined };
+      const next = new Map<string, SpectraCube[]>();
+      for (const [key, reps] of seriesReps) next.set(key, await Promise.all(reps.map(toMemory)));
+      seriesReps = next;
+      spectraCubes = atRepetition(next, repetition);
       voxelCache.clear();
     } catch (e: unknown) {
       error = `Loading the spectra into memory failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -1675,7 +1721,19 @@
     ppm = null;
     voxelTraces = [];
     b0Status = null;
+    timeCourse = null;
   }
+
+  // The repetition on screen shows its cubes, and the pick is read from them.
+  $effect(() => {
+    const k = repetition;
+    untrack(() => {
+      const next = atRepetition(seriesReps, k);
+      if (next.size === 0 || [...next].every(([n, c]) => spectraCubes.get(n) === c)) return;
+      spectraCubes = next;
+      if (lastPick) void updateSpectrumPanel(lastPick);
+    });
+  });
 
   async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
     const myToken = ++pickToken;
@@ -1808,6 +1866,14 @@
       });
       ppm = ax;
       voxelTraces = traces;
+      const reps = nucleus === "2H" ? (seriesReps.get(ref.cube) ?? []) : [];
+      if (reps.length > 1) {
+        const all = await Promise.all(reps.map((c) => getVoxel(c, ...idx)));
+        if (myToken !== pickToken) return;
+        timeCourse = { label: ref.label, values: all.map((v, i) => peakIntegrals(ppmAxis(reps[i]), v.real, v.imag)) };
+      } else {
+        timeCourse = null;
+      }
       // Auto-crop the x-axis to the reference's own non-zero extent (magnitude,
       // so it's phase-independent). The full Spectra is non-zero across the
       // whole acquired range, so auto shows the full spectrum and only trims
@@ -1824,17 +1890,21 @@
    *  (schema Form A / Form B). A complex NIfTI cube (2H DMI) goes through
    *  loadDmi, which also yields a collapsed 3D base image; DICOM series go
    *  through loadSpectraCube. */
-  async function loadSeriesCubes(
-    g: ClassifiedStudy,
-  ): Promise<{ cubes: Map<string, SpectraCube>; base: AnatomicalVolume | null }> {
+  async function loadSeriesCubes(g: ClassifiedStudy): Promise<{
+    reps: Map<string, SpectraCube[]>;
+    times: (number | null)[];
+    warnings: string[];
+    base: AnatomicalVolume | null;
+  }> {
     const entries = [...g.spectra.entries()];
     let base: AnatomicalVolume | null = null;
+    let times: (number | null)[] = [null];
+    const warnings: string[] = [];
     // Part1's spectral maps inflate to hundreds of MB each, so they load one at a time.
     let specMapTurn: Promise<unknown> = Promise.resolve();
     const results = await Promise.all(
       entries.map(
-        async ([sname, files]): Promise<[string, SpectraCube] | null> => {
-          const first = files[0].file;
+        async ([sname, files]): Promise<[string, SpectraCube[]] | null> => {
           try {
             // Part1's spectral maps: a real and an imaginary file with the ppm axis in the header.
             const real = files.find((cf) => cf.specmapPart === "real");
@@ -1842,37 +1912,19 @@
               const imag = files.find((cf) => cf.specmapPart === "imag")?.file ?? null;
               const turn = specMapTurn.then(() => loadSpecMap(real.file, imag, sname, real.larmorHz ?? null));
               specMapTurn = turn.catch(() => undefined);
-              return [sname, await turn];
+              return [sname, [await turn]];
             }
-            if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
-              let meta = await spectralMetaForSeries(g, sname);
-              let source = first;
-
-              // Prefer the NIfTI-MRS companion when the study ships one. It
-              // carries the FID plus its own spectral axis, so the standard
-              // transform gives the standard descending ppm axis and nothing
-              // has to know how the producer oriented its spectrum.
-              const mrs = g.niftiMrs.get(sname)?.[0]?.file;
-              if (mrs) {
-                const h = await readNiftiMrsHeader(mrs);
-                if (h) {
-                  source = mrs;
-                  meta = {
-                    ...meta,
-                    spectralWidthHz: 1e9 / h.dwelltimeNs,
-                    spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
-                    isTimeDomain: true,
-                    ppmIncreasesWithIndex: false,
-                  };
-                  console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
-                }
-              }
-              const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
-              base = { name: baseName, niftiFile: baseImage };
-              return [sname, cube];
+            const split = await splitRepetitions(files.map((cf) => cf.file));
+            const loads = await Promise.all(split.groups.map((group) => loadRepetition(g, sname, group)));
+            base ??= loads[0].base ?? null;
+            const cubes = loads.map((l) => l.cube);
+            if (split.warning) warnings.push(`${sname}: ${split.warning}`);
+            if (cubes.some((c) => c.shape.join() !== cubes[0].shape.join())) {
+              warnings.push(`${sname}: the repetitions differ in size; only the first is shown.`);
+              return [sname, [cubes[0]]];
             }
-            const cube = await loadSpectraCube(files.map((cf) => cf.file), sname);
-            return [sname, cube];
+            if (cubes.length > times.length) times = split.times;
+            return [sname, cubes];
           } catch (e: unknown) {
             console.warn(`spectra load failed for ${sname}:`, e);
             return null;
@@ -1880,9 +1932,48 @@
         },
       ),
     );
-    const cubes = new Map<string, SpectraCube>();
-    for (const r of results) if (r) cubes.set(r[0], r[1]);
-    return { cubes, base };
+    const reps = new Map<string, SpectraCube[]>();
+    for (const r of results) if (r) reps.set(r[0], r[1]);
+    return { reps, times, warnings, base };
+  }
+
+  /** One repetition of a spectra series: a NIfTI cube through loadDmi, which
+   *  also yields a collapsed 3D base image, or DICOM through loadSpectraCube. */
+  async function loadRepetition(
+    g: ClassifiedStudy,
+    sname: string,
+    files: File[],
+  ): Promise<{ cube: SpectraCube; base?: AnatomicalVolume }> {
+    const first = files[0];
+    if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
+      let meta = await spectralMetaForSeries(g, sname);
+      let source = first;
+
+      // Prefer the NIfTI-MRS companion when the study ships one. It
+      // carries the FID plus its own spectral axis, so the standard
+      // transform gives the standard descending ppm axis and nothing
+      // has to know how the producer oriented its spectrum.
+      const folder = repetitionFolder(first);
+      const mrs = g.niftiMrs.get(sname)?.find((cf) => repetitionFolder(cf.file) === folder)?.file;
+      if (mrs) {
+        const h = await readNiftiMrsHeader(mrs);
+        if (h) {
+          source = mrs;
+          meta = {
+            ...meta,
+            spectralWidthHz: 1e9 / h.dwelltimeNs,
+            spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
+            isTimeDomain: true,
+            ppmIncreasesWithIndex: false,
+            nucleus: h.nucleus ?? meta.nucleus,
+          };
+          console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
+        }
+      }
+      const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
+      return { cube, base: { name: baseName, niftiFile: baseImage } };
+    }
+    return { cube: await loadSpectraCube(files, sname) };
   }
 
   /** A Part1 / LCModel folder (schema Form C) has one .coord per fitted voxel
@@ -2119,6 +2210,10 @@
             {imageGeometry.unconfirmed.join(", ")} against. Images from older reconstruction builds can sit half a voxel off.
           </p>
         {/if}
+        {#each repWarnings as w}<p class="warn">⚠ {w}</p>{/each}
+        {#if assumedReference}
+          <p class="info">The 2H spectra record no chemical-shift reference: the ppm axis puts the carrier at 4.7 ppm (HDO).</p>
+        {/if}
         {#if pendingAdd}
           <div class="add-warn" role="alert">
             <p>⚠ This looks like a different acquisition.</p>
@@ -2184,6 +2279,9 @@
             {#if lcmodelLoad.notes.length > 0}
               <li class="alert">{summarise(lcmodelLoad.notes)}</li>
             {/if}
+          {/if}
+          {#if nucleus === "2H" || repCount > 1}
+            <li>{nucleus}{repCount > 1 ? `, ${repCount} repetitions` : ""}</li>
           {/if}
           {#if lcmodelUnused > 0}
             <li class="alert">
@@ -2367,6 +2465,12 @@
       </div>
 
       <div class="spectrum-side">
+      {#if repCount > 1}
+        <label class="rep-slider" title="The repetition whose spectra and image are shown; the time course below spans all of them.">
+          <span>{repLabel}</span>
+          <input type="range" min="0" max={repCount - 1} step="1" bind:value={repetition} />
+        </label>
+      {/if}
       <div class="spectrum-controls">
         {#if catalog.length > 1}
           <SeriesMenu {catalog} checked={checkedSeries} ontoggle={toggleSeries} onreset={resetSeries} />
@@ -2409,7 +2513,7 @@
           class:active={showRefs}
           aria-pressed={showRefs}
           onclick={() => (showRefs = !showRefs)}
-          title="Vertical reference lines at the fitted metabolite ppm positions (tNAA, GABA+, Glx, tCr, tCho, Tau, mIns)."
+          title={`Vertical reference lines at ${peakMarkers(nucleus).map((m) => `${m.label} ${m.ppm}`).join(", ")} ppm.`}
         >REFS</button>
         <button
           type="button"
@@ -2440,6 +2544,7 @@
           placeholder="auto"
         />
       </label>
+      {#if nucleus === "1H"}
       <button
         type="button"
         class="toggle-btn"
@@ -2472,6 +2577,7 @@
         }}
         title={b0ToggleTitle}
       >B0 correction (display)</button>
+      {/if}
       {#if cubesOnDisk.length > 0}
         <button
           type="button"
@@ -2540,6 +2646,7 @@
         onLoadError={(message) => (displayError = message)}
         onLoaded={() => (displayError = null)}
         volume={shownBase}
+        volumeFrame={repetition}
         overlay={shownOverlay}
         overlayFrame={spectralOn && spectralVolume && spectralFrame !== null ? spectralFrame - spectralVolume.frames[0] : 0}
         {overlayOpacity}
@@ -2628,12 +2735,22 @@
           theme={lightTheme ? "light" : "dark"}
           title={plotTitle}
           {showLegend}
-          {showRefs}
+          refs={showRefs ? peakMarkers(nucleus) : []}
           {showZeroLine}
           {lineWidth}
           {fontSize}
           {pngScale}
         />
+        {#if timeCourse}
+          <TimeCourse
+            times={repTimes.length === timeCourse.values.length ? repTimes : timeCourse.values.map(() => null)}
+            values={timeCourse.values}
+            label={timeCourse.label}
+            voxel={cubeVoxel}
+            {repetition}
+            theme={lightTheme ? "light" : "dark"}
+          />
+        {/if}
       </div>
     </div>
   </section>
@@ -2933,6 +3050,17 @@
     font-size: 0.85rem;
   }
   .mode-group .lbl { margin-right: 0.25rem; }
+  .rep-slider {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.8rem;
+    color: #bbb;
+    margin-bottom: 0.4rem;
+  }
+  .rep-slider input {
+    flex: 1;
+  }
   .spectrum-side {
     display: flex;
     flex-direction: column;

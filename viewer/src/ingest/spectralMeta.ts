@@ -1,4 +1,5 @@
 import type { DmiSidecar } from "./dmi";
+import { HDO_PPM, parseNucleus } from "./nucleus";
 
 type Json = Record<string, unknown>;
 
@@ -74,6 +75,12 @@ export function spectralMetaFrom(
   }
   if (m.imagSign === 1 || m.imagSign === -1) d.imagSign = m.imagSign;
   if (fov !== undefined) d.fovMm = fov;
+  const nucleus = parseNucleus(m.nucleus ?? m.ResonantNucleus);
+  if (nucleus) d.nucleus = nucleus;
+  if (nucleus === "2H" && peakPpm === undefined && refPpm === undefined) {
+    d.referencePpm = HDO_PPM;
+    d.assumedReference = true;
+  }
 
   if (
     !Number.isFinite(d.spectralWidthHz) ||

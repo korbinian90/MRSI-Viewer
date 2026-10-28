@@ -29,6 +29,7 @@
 
   let {
     volume = null,
+    volumeFrame = 0,
     overlay = null,
     overlayFrame = 0,
     overlayOpacity = 0.5,
@@ -51,6 +52,8 @@
     onLoaded = undefined,
   }: {
     volume: AnatomicalVolume | null;
+    /** Frame of a 4D base image to show (0-based); ignored for a 3D one. */
+    volumeFrame?: number;
     overlay: Pick<MetaboliteMap, "name" | "label" | "niftiFile"> | null;
     /** Frame of a 4D overlay to show (0-based); ignored for a 3D one. */
     overlayFrame?: number;
@@ -131,7 +134,8 @@
       onOverlayValue?.(overlayValue ?? null, loadedOverlayKey);
       // Re-emitted only to read the new overlay's value: the pick is unchanged.
       if (reportingOverlay) return;
-      if (changingFrame && lastPickMm && d.mm.every((v, i) => v === lastPickMm![i])) return;
+      // A frame change re-reports the crosshair; it is no pick, nor one before any.
+      if (changingFrame && (!lastPickMm || d.mm.every((v, i) => v === lastPickMm![i]))) return;
       lastPickMm = [d.mm[0], d.mm[1], d.mm[2]];
       const bg = ctx?.backgroundVolume;
       const dims: [number, number, number] = bg
@@ -212,26 +216,37 @@
     onOverlayRange?.(lo, hi, robust ? rlo : lo, robust ? rhi : hi, loadedOverlayKey);
   }
 
-  /** Bring the 4D overlay on screen to `overlayFrame`, one frame change at a
-   *  time: NiiVue's GPU update returns early while another runs. */
+  /** The 4D layer (0 base, 1 overlay) not on its asked-for frame, and that frame. */
+  function frameToChange(): { index: number; id: string; want: number } | null {
+    const asks: [number, string | null, string | null][] = [
+      [volumeFrame, volume?.name ?? null, loadedAnatomicalKey],
+      [overlayFrame, overlay?.name ?? null, loadedOverlayKey],
+    ];
+    for (let index = 0; index < asks.length; index++) {
+      const [frame, asked, loaded] = asks[index];
+      const layer = nv?.volumes[index];
+      // A layer being replaced keeps the frame it has.
+      if (!layer?.id || (layer.nFrame4D ?? 1) < 2 || asked !== loaded) continue;
+      const want = clampFrame(frame, layer.nFrame4D ?? 1);
+      if ((layer.frame4D ?? 0) !== want) return { index, id: layer.id, want };
+    }
+    return null;
+  }
+
+  /** Bring the 4D layers on screen to their asked-for frames, one frame change
+   *  at a time: NiiVue's GPU update returns early while another runs. */
   async function followFrame(): Promise<void> {
     if (frameLoopRunning) return;
     frameLoopRunning = true;
     try {
-      for (;;) {
-        const layer = nv?.volumes[1];
-        if (!nv || !layer?.id || (layer.nFrame4D ?? 1) < 2) return;
-        // An overlay being replaced keeps the frame it has.
-        if (loadedOverlayKey !== (overlay?.name ?? null)) return;
-        const want = clampFrame(overlayFrame, layer.nFrame4D ?? 1);
-        if ((layer.frame4D ?? 0) === want) return;
+      for (let next = frameToChange(); nv && next; next = frameToChange()) {
         changingFrame = true;
         try {
-          await nv.setFrame4D(layer.id, want);
+          await nv.setFrame4D(next.id, next.want);
         } finally {
           changingFrame = false;
         }
-        await reportOverlayRange();
+        if (next.index === 1) await reportOverlayRange();
       }
     } catch (err: unknown) {
       console.error("setFrame4D failed:", err);
@@ -242,6 +257,7 @@
 
   $effect(() => {
     void overlayFrame;
+    void volumeFrame;
     if (!nv || !ready) return;
     void followFrame();
   });
@@ -296,6 +312,8 @@
           }
           onLoaded?.();
           scaleCrosshairToFov();
+          // A 4D base image starts on frame 0.
+          void followFrame();
           // Shown by the range recalculation below, which updates the GPU.
           const layer = nv!.volumes[1];
           if (layer && (layer.nFrame4D ?? 1) > 1) layer.frame4D = clampFrame(overlayFrame, layer.nFrame4D ?? 1);

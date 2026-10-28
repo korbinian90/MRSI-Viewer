@@ -20,6 +20,7 @@ import {
   type Nifti1Header,
 } from "./nifti";
 import type { SpectraCube } from "./spectra";
+import { parseNucleus, type Nucleus } from "./nucleus";
 import type { NiftiMrsProvenance } from "./provenance";
 
 /** Metadata the complex NIfTI can't carry — emitted by reconstruct_dmi.jl. */
@@ -28,6 +29,10 @@ export interface DmiSidecar {
   spectrometerFrequencyMhz: number;
   /** ppm of the carrier / dominant water (HDO) line, e.g. 4.8 for 2H. */
   referencePpm: number;
+  /** See SpectraCube.assumedReference. */
+  assumedReference?: boolean;
+  /** The nucleus measured; absent means 1H. */
+  nucleus?: Nucleus;
   /** True if the cube is a time-domain FID (needs FFT). Default true. */
   isTimeDomain?: boolean;
   /** Imaginary-part sign for the FFT (see SpectraCube.imagSign). Default +1. */
@@ -95,6 +100,7 @@ export interface DmiLoad {
 export interface NiftiMrsHeader extends NiftiMrsProvenance {
   spectrometerFrequencyMhz: number;
   dwelltimeNs: number;
+  nucleus?: Nucleus;
 }
 
 export async function readNiftiMrsHeader(
@@ -122,6 +128,7 @@ export async function readNiftiMrsHeader(
         return {
           spectrometerFrequencyMhz: f,
           dwelltimeNs: dwell * 1e9,
+          nucleus: parseNucleus(j.ResonantNucleus),
           processingApplied: Array.isArray(j.ProcessingApplied) ? j.ProcessingApplied : undefined,
           conversionMethod: typeof j.ConversionMethod === "string" ? j.ConversionMethod : undefined,
           softwareVersions: typeof j.SoftwareVersions === "string" ? j.SoftwareVersions : undefined,
@@ -215,6 +222,8 @@ export async function loadDmi(
     },
     spectrometerFrequencyMhz: meta.spectrometerFrequencyMhz,
     referencePpm: meta.referencePpm,
+    assumedReference: meta.assumedReference,
+    nucleus: meta.nucleus,
     spectralWidthHz: meta.spectralWidthHz,
     isTimeDomain: meta.isTimeDomain ?? true,
     ppmIncreasesWithIndex: meta.ppmIncreasesWithIndex ?? false,

@@ -17,6 +17,7 @@ import { fftInPlace, fftshiftInPlace } from "./fft";
 import { gridAffine, multiFrameAffine, parseDS, readDS, sortAlongNormal } from "./dicomGeometry";
 import { firstFrameSdiXml, parseDicomBytes, parseDicomHead, parseIsmrmrdMeta } from "./dicomHead";
 import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN } from "./variants";
+import { HDO_PPM, parseNucleus, type Nucleus } from "./nucleus";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
 export interface SpectralGrid {
@@ -37,6 +38,11 @@ export interface SpectraCube {
   grid: SpectralGrid;
   spectrometerFrequencyMhz: number;
   referencePpm: number;
+  /** True when the series records no usable chemical-shift reference and the
+   *  axis puts the carrier at the nucleus's water line (HDO for 2H). */
+  assumedReference?: boolean;
+  /** The nucleus measured; absent means 1H. */
+  nucleus?: Nucleus;
   spectralWidthHz: number;
   /** True if the DICOM declared `SignalDomainColumns = "TIME"` (FID). */
   isTimeDomain: boolean;
@@ -213,6 +219,7 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
     const spectralWidthHz = 1e9 / dwelltime_ns;
     const spectrometerFrequencyMhz = parseFloat(csa.get("ImagingFrequency")?.items[0] || "297.143617");
     const referencePpm = 4.7;
+    const nucleus = parseNucleus(csa.get("ImagedNucleus")?.items[0]);
     const signalDomain = (csa.get("SignalDomainColumns")?.items[0] || "").trim().toUpperCase();
     const isTimeDomain = signalDomain === "TIME";
 
@@ -300,6 +307,7 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
       grid,
       spectrometerFrequencyMhz,
       referencePpm,
+      nucleus,
       spectralWidthHz,
       isTimeDomain,
       // DICOM stores the FFT of the FID as acquired: ppm falls as the index rises.
@@ -334,7 +342,11 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
 
     const spectralWidthHz = ds.double("x00189052") ?? NaN;
     const spectrometerFrequencyMhz = ds.double("x00189098") ?? NaN;
-    const referencePpm = ds.double("x00189053") ?? 4.7;
+    const nucleus = parseNucleus(ds.string("x00189100"));
+    // 2H series of the scanner reconstruction record a reference of 0: HDO sits on the carrier.
+    const recorded = ds.double("x00189053");
+    const assumedReference = nucleus === "2H" && !recorded;
+    const referencePpm = assumedReference ? HDO_PPM : (recorded ?? 4.7);
     const signalDomain = (ds.string("x00289003") ?? "").trim().toUpperCase();
     const isTimeDomain = signalDomain === "TIME";
 
@@ -367,6 +379,8 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
       grid,
       spectrometerFrequencyMhz,
       referencePpm,
+      assumedReference,
+      nucleus,
       spectralWidthHz,
       isTimeDomain,
       // DICOM stores the FFT of the FID as acquired: ppm falls as the index rises.
