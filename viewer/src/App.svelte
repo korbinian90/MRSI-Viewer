@@ -595,6 +595,8 @@
     cubeVoxel = null;
     voxelNotes = [];
     lastPick = null;
+    // A pick still reading the previous study must not fill the panel.
+    pickToken++;
     ppm = null;
     voxelTraces = [];
     spectraCubes = new Map();
@@ -868,6 +870,7 @@
     activeMapSource = null;
     activeMap = null;
     lastPick = null;
+    pickToken++;
     mapValue = null;
     ppm = null;
     voxelTraces = [];
