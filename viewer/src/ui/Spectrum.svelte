@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dataArrays, dragRanges, drawOrder, type PlotTrace } from "./plotData";
-  import { formatSignal, METABOLITE_REFS, PLOT_COLOURS, scaledDash, strokeOf } from "./plotStyle";
+  import { downloadBlob } from "./download";
+  import { formatSignal, PLOT_COLOURS, scaledDash, strokeOf, type PeakMarker } from "./plotStyle";
   // uPlot-backed spectrum panel. Renders raw / fit / baseline / residual
   // traces against a ppm axis. Inverted x-axis per MRS convention (high to low).
   import { onMount } from "svelte";
@@ -17,7 +18,7 @@
     theme = "dark",
     title = "",
     showLegend = true,
-    showRefs = false,
+    refs = [],
     showZeroLine = true,
     lineWidth = 1,
     fontSize = 11,
@@ -44,8 +45,8 @@
     title?: string;
     /** Show the in-plot legend swatches. */
     showLegend?: boolean;
-    /** Draw vertical reference lines at common 1H metabolite ppm shifts. */
-    showRefs?: boolean;
+    /** Vertical reference lines at these peaks; none when empty. */
+    refs?: readonly PeakMarker[];
     /** Draw a horizontal y = 0 reference line. */
     showZeroLine?: boolean;
     /** Multiplier on the base series stroke widths. */
@@ -248,7 +249,7 @@
       }
     }
 
-    if (showRefs) {
+    if (refs.length > 0) {
       const refFs = Math.max(9, fontSize - 1);
       ctx.strokeStyle = refColor;
       ctx.fillStyle = labelColor;
@@ -258,7 +259,7 @@
       // Alternate two label rows so close neighbours (Glx/GABA+, mIns/Tau)
       // stay readable. Works because the refs list is sorted by ppm.
       let col = 0;
-      for (const ref of METABOLITE_REFS) {
+      for (const ref of refs) {
         const xv = u.valToPos(ref.ppm, "x", true);
         if (xv < plotLeft || xv > plotLeft + plotW) continue;
         ctx.beginPath();
@@ -321,20 +322,6 @@
   function baseFilename(): string {
     const v = voxel ? `_x${voxel.x}_y${voxel.y}_z${voxel.z}` : "";
     return `spectrum${v}`;
-  }
-
-  function downloadBlob(data: Blob | string, filename: string, mime?: string): void {
-    const blob = typeof data === "string"
-      ? new Blob([data], { type: mime ?? "text/plain" })
-      : data;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
   }
 
   /** Snapshot the uPlot canvas as a PNG. Composites onto a solid theme
@@ -426,7 +413,7 @@
       theme,
       title,
       showLegend: actualShowLegend,
-      showRefs,
+      refs,
       showZeroLine,
       lineWidth,
       fontSize,
@@ -498,7 +485,7 @@
     void ppmRange[0]; void ppmRange[1];
     void (yRange && (yRange[0] + yRange[1]));
     void theme;
-    void showRefs; void showZeroLine;
+    void refs; void showZeroLine;
     void lineWidth; void fontSize;
     void traces;
     const drawn = drawnTraces();

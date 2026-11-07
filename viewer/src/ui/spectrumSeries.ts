@@ -50,7 +50,7 @@ export interface SeriesItem {
 }
 
 // The documented categorical palette, slots 1-8 (dark, light).
-const SLOT: ThemeColour[] = [
+export const SLOT: ThemeColour[] = [
   ["#3987e5", "#2a78d6"], // 1 blue
   ["#d95926", "#eb6834"], // 2 orange
   ["#199e70", "#1baf7a"], // 3 aqua

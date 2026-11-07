@@ -7,7 +7,16 @@
 // MRSI grid instead: each slice lies inside one MRSI slice, and the maps show
 // as the unrotated voxel blocks they are.
 
-import { firstScalarVolume, NIFTI_HEADER_BYTES, NIFTI_INT16, parseNifti1Header, readNiftiBuffer, writeNiftiHeader } from "./nifti";
+import {
+  firstScalarVolume,
+  NIFTI_HEADER_BYTES,
+  NIFTI_INT16,
+  parseNifti1Header,
+  readNiftiBuffer,
+  scalarValues,
+  spatialDims,
+  writeNiftiHeader,
+} from "./nifti";
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
 
 /** A voxel grid: voxel -> world RAS mm (row-major 4x4) and its dimensions. */
@@ -145,15 +154,22 @@ export function resample(data: Float32Array, from: Grid, to: Grid): Float32Array
   return out;
 }
 
-/** The first volume of a scalar NIfTI as float32 with its scaling applied, and its grid. */
-export async function readScalarNifti(file: File): Promise<{ data: Float32Array; grid: Grid }> {
+/** A scalar NIfTI as float32 with its scaling applied, its grid and its
+ *  volumes: the first, or with `allFrames` all of a 4D image. */
+export async function readScalarNifti(
+  file: File,
+  allFrames = false,
+): Promise<{ data: Float32Array; grid: Grid; frames: number }> {
   const buf = await readNiftiBuffer(file);
-  const { dims, data } = firstScalarVolume(buf, file.name);
-  return { data, grid: { affine: parseNifti1Header(buf).affine, dims } };
+  const h = parseNifti1Header(buf);
+  const grid = { affine: h.affine, dims: spatialDims(h) };
+  const frames = allFrames && h.dims[0] >= 4 ? Math.max(1, h.dims[4]) : 1;
+  const all = frames > 1 ? scalarValues(buf, h, grid.dims[0] * grid.dims[1] * grid.dims[2] * frames) : null;
+  return all ? { data: all, grid, frames } : { data: firstScalarVolume(buf, file.name).data, grid, frames: 1 };
 }
 
-/** A volume as an int16 NIfTI scaled to its largest magnitude: half the bytes of float32. */
-export function int16Nifti(data: Float32Array, grid: Grid, name: string): File {
+/** Volumes as an int16 NIfTI scaled to their largest magnitude: half the bytes of float32. */
+export function int16Nifti(data: Float32Array, grid: Grid, name: string, frames = 1): File {
   let max = 0;
   for (let i = 0; i < data.length; i++) {
     const a = Math.abs(data[i]);
@@ -161,7 +177,7 @@ export function int16Nifti(data: Float32Array, grid: Grid, name: string): File {
   }
   const slope = max > 0 ? max / 32767 : 1;
   const out = new ArrayBuffer(NIFTI_HEADER_BYTES + data.length * 2);
-  writeNiftiHeader(new DataView(out), [...grid.dims], grid.affine, NIFTI_INT16, slope);
+  writeNiftiHeader(new DataView(out), frames > 1 ? [...grid.dims, frames] : [...grid.dims], grid.affine, NIFTI_INT16, slope);
   const q = new Int16Array(out, NIFTI_HEADER_BYTES);
   for (let i = 0; i < data.length; i++) q[i] = Number.isFinite(data[i]) ? Math.round(data[i] / slope) : 0;
   return new File([out], name);
@@ -174,9 +190,14 @@ export class ResliceCancelled extends Error {
   }
 }
 
+// Resliced voxels of all volumes of a 4D base image at most.
+const MAX_FRAMED_VOXELS = 2 ** 26;
+
 /**
  * The base image `file` resliced onto the axes of `mrsi`, or null when it
  * already runs along them and NiiVue cuts it along the MRSI grid as it is.
+ * Its first volume, or with `allFrames` every one; null too when they would
+ * not fit, so the image is shown on its own axes with all of them.
  * `wanted` is checked once the file is read, before the resampling.
  */
 export async function resliceToMrsiFrame(
@@ -184,10 +205,16 @@ export async function resliceToMrsiFrame(
   mrsi: Grid,
   name: string,
   wanted: () => boolean = () => true,
+  allFrames = false,
 ): Promise<File | null> {
-  const { data, grid } = await readScalarNifti(file);
+  const { data, grid, frames } = await readScalarNifti(file, allFrames);
   if (!wanted()) throw new ResliceCancelled();
   if (sameAxes(grid.affine, mrsi.affine)) return null;
   const frame = frameGrid(mrsi, grid);
-  return int16Nifti(resample(data, grid, frame), frame, `${name}_mrsi_frame.nii`);
+  const n = grid.dims[0] * grid.dims[1] * grid.dims[2];
+  const m = frame.dims[0] * frame.dims[1] * frame.dims[2];
+  if (frames > 1 && m * frames > MAX_FRAMED_VOXELS) return null;
+  const out = new Float32Array(m * frames);
+  for (let t = 0; t < frames; t++) out.set(resample(data.subarray(t * n, (t + 1) * n), grid, frame), t * m);
+  return int16Nifti(out, frame, `${name}_mrsi_frame.nii`, frames);
 }
