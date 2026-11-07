@@ -103,6 +103,12 @@ describe("loadAnatomical (MINC)", () => {
     expect(base.niftiFile.name).toBe("1-converted.nii");
   });
 
+  it("marks a converted DICOM series unconfirmed without a spectra grid to check it against", async () => {
+    const dicom = new File([new Uint8Array(4)], "IM0001.dcm");
+    expect((await loadMap([dicom], "NAA")).geometry).toBe("unconfirmed");
+    expect((await loadAnatomical([dicom], "NAA", [0, 0, 0])).geometry).toBeUndefined();
+  });
+
   it("names a MINC file it cannot read", async () => {
     await expect(loadAnatomical([mnc(fixture.slice(0, 1000))], "NAA")).rejects.toThrow(
       "NAA_amp_map.mnc is not a readable MINC file",

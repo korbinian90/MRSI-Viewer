@@ -15,6 +15,8 @@
   } from "./ingest/classify";
   import { filesFromDataTransfer } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
+  import type { Vec3 } from "./ingest/affine";
+  import { alignGrid, spectraCentre, type ImageGeometry } from "./ingest/halfVoxel";
   import {
     anatomicalLabel,
     emptyGridAnatomicals,
@@ -261,6 +263,14 @@
   let error = $state<string | null>(null);
   /** Set when a loaded series' spectral grid is provably inconsistent. */
   let gridWarning = $state<string | null>(null);
+  /** Centre of the study's spectroscopy grid, which image DICOMs are checked
+   *  against: null when it has none, undefined while the study loads. */
+  let studyCentre = $state.raw<Vec3 | null | undefined>(undefined);
+  /** Image series moved half a voxel onto the spectra grid, and those with no grid to check against. */
+  let imageGeometry = $state<Record<ImageGeometry, string[]>>({ corrected: [], unconfirmed: [] });
+  function noteGeometry(label: string, geometry: ImageGeometry | undefined): void {
+    if (geometry && !imageGeometry[geometry].includes(label)) imageGeometry[geometry] = [...imageGeometry[geometry], label];
+  }
   let loading = $state(false);
 
   // Loaded spectra cubes, keyed by canonical array name (Spectra_walrus, …).
@@ -816,6 +826,8 @@
     spectralPpm = null;
     yZoom = null;
     gridGeom = null;
+    studyCentre = undefined;
+    imageGeometry = { corrected: [], unconfirmed: [] };
     displayError = null;
     emptyAnatomicals = new Set();
     synthBaseImage = null;
@@ -824,6 +836,8 @@
     mapCache.clear();
     voxelCache.clear();
 
+    // A study opened while this one loads cancels it.
+    let cancelled = false;
     (async () => {
       try {
         // Log what the ingest actually saw — invaluable when a folder loads
@@ -839,15 +853,23 @@
 
         // Load all spectroscopy series first — they are the point of the viewer
         // and do not depend on the base image.
-        let loaded = await loadSeriesCubes(studyGroup);
+        let { cubes: loaded, base: synthBase } = await loadSeriesCubes(studyGroup);
+        if (cancelled) return;
         const coords = studyGroup.lcmodelCoords.length;
         if (chooseSpectralSource(loaded.size, coords) === "lcmodel") {
-          loaded = await loadLcmodelCubes(studyGroup);
+          const lc = await loadLcmodelCubes(studyGroup);
+          if (cancelled) return;
+          ({ cubes: loaded, base: synthBase } = lc);
+          lcmodelLoad = lc.lcmodel;
         } else if (coords > 0) {
           lcmodelUnused = coords;
         }
+        synthBaseImage = synthBase;
         spectraCubes = loaded;
-        gridWarning = await checkSpectralGrids(loaded).catch(() => null);
+        studyCentre = spectraCentre(loaded.values());
+        const warning = await checkSpectralGrids(loaded).catch(() => null);
+        if (cancelled) return;
+        gridWarning = warning;
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         // Mis-scaled windowed series start hidden: the full spectrum alone.
         checkedSeries = startingSeries(spectrumCatalog(loaded.keys(), FITTER_LABELS), rememberedSeries);
@@ -855,16 +877,22 @@
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
         // is independent of the chosen base image.
-        const gridFiles = spectraGridAnatomical(studyGroup);
-        gridGeom = gridFiles
-          ? await loadGridGeometry(gridFiles).catch(() => null)
+        const gridSeries = spectraGridAnatomical(studyGroup);
+        const grid = gridSeries
+          ? await loadGridGeometry(gridSeries[1].map((cf) => cf.file)).catch(() => null)
           : null;
+        if (cancelled) return;
+        const aligned = grid && alignGrid(grid, studyCentre);
+        gridGeom = aligned?.grid ?? null;
+        if (gridSeries) noteGeometry(anatomicalLabel(gridSeries[0]), aligned?.geometry);
 
         // Choose a base image: a dedicated anatomical (PatrefImage / Prescan…)
         // if present, otherwise fall back to a metabolite map so a study with no
         // anatomical series is still viewable. The separate effect below loads
         // whatever we select (and reloads on base-picker change).
-        emptyAnatomicals = await emptyGridAnatomicals(studyGroup);
+        const empty = await emptyGridAnatomicals(studyGroup);
+        if (cancelled) return;
+        emptyAnatomicals = empty;
         const base =
           preferredAnatomical(studyGroup, emptyAnatomicals) ?? firstMap(studyGroup) ?? firstAnatomical(studyGroup);
         if (base) {
@@ -885,11 +913,17 @@
             `delivered only part of the selection — try selecting it again.`;
         }
       } catch (e: unknown) {
-        error = e instanceof Error ? e.message : String(e);
+        if (!cancelled) error = e instanceof Error ? e.message : String(e);
       } finally {
-        loading = false;
+        if (!cancelled) {
+          if (studyCentre === undefined) studyCentre = null;
+          loading = false;
+        }
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   });
 
   // Load the selected base anatomical (and reload when the dropdown changes).
@@ -912,10 +946,14 @@
       anatomical = null;
       return;
     }
+    const centre = studyCentre;
+    if (centre === undefined) return;
     let cancelled = false;
-    loadAnatomical(files.map((cf) => cf.file), name)
+    loadAnatomical(files.map((cf) => cf.file), name, centre)
       .then((a) => {
-        if (!cancelled) anatomical = a;
+        if (cancelled) return;
+        anatomical = a;
+        noteGeometry(anatomicalLabel(name), a.geometry);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
@@ -946,12 +984,15 @@
     // same short name as its layer label.
     const shortLabel = pickerLabels.get(name);
     const study = studyGroup;
+    const centre = studyCentre;
+    if (centre === undefined) return;
     let cancelled = false;
-    loadMap(cls.map((cf) => cf.file), name, shortLabel)
+    loadMap(cls.map((cf) => cf.file), name, centre, shortLabel)
       .then((m) => {
         // Another study can hold a map of the same name.
         if (studyGroup !== study) return;
         mapCache.set(name, m);
+        noteGeometry(m.label, m.geometry);
         if (selectedMapName === name) activeMap = m;
       })
       .catch((e: unknown) => {
@@ -1005,12 +1046,15 @@
   // cannot be read switches the option off again and says why.
   $effect(() => {
     const name = b0MapName;
-    if (!b0DisplayOn || fieldMap || !name || !studyGroup) return;
+    if (!b0DisplayOn || fieldMap || !name || !studyGroup || studyCentre === undefined) return;
     const files = studyGroup.maps.get(name);
     if (!files) return;
     let cancelled = false;
-    (mapCache.get(name) ? Promise.resolve(mapCache.get(name)!) : loadMap(files.map((cf) => cf.file), name))
-      .then(async (m) => fieldMapFromNifti(await readNiftiBuffer(m.niftiFile), name))
+    (mapCache.get(name) ? Promise.resolve(mapCache.get(name)!) : loadMap(files.map((cf) => cf.file), name, studyCentre))
+      .then(async (m) => {
+        if (!cancelled) noteGeometry(m.label, m.geometry);
+        return fieldMapFromNifti(await readNiftiBuffer(m.niftiFile), name);
+      })
       .then((map) => {
         if (!cancelled) fieldMap = map;
       })
@@ -1265,15 +1309,16 @@
     const affine = spectralAffine;
     const m = spectralMaskMap;
     const g = studyGroup;
-    if (shownMapSource !== SPECTRA_MASKED_SOURCE || !key || !cube || !affine || !m || !g) return;
+    if (shownMapSource !== SPECTRA_MASKED_SOURCE || !key || !cube || !affine || !m || !g || studyCentre === undefined) return;
     const done = untrack(() => spectralMask);
     if (done?.of === key && done.affine === affine) return;
     const files = g.maps.get(m.name);
     if (!files) return;
     let cancelled = false;
     const cached = mapCache.get(m.name);
-    (cached ? Promise.resolve(cached) : loadMap(files.map((cf) => cf.file), m.name))
+    (cached ? Promise.resolve(cached) : loadMap(files.map((cf) => cf.file), m.name, studyCentre))
       .then(async (map) => {
+        if (!cancelled) noteGeometry(map.label, map.geometry);
         const scalar = fieldMapFromNifti(await readNiftiBuffer(map.niftiFile), m.name);
         return maskFromMap(scalar, affine, [cube.shape[0], cube.shape[1], cube.shape[2]]);
       })
@@ -1784,8 +1829,9 @@
    *  through loadSpectraCube. */
   async function loadSeriesCubes(
     g: ClassifiedStudy,
-  ): Promise<Map<string, SpectraCube>> {
+  ): Promise<{ cubes: Map<string, SpectraCube>; base: AnatomicalVolume | null }> {
     const entries = [...g.spectra.entries()];
+    let base: AnatomicalVolume | null = null;
     // Part1's spectral maps inflate to hundreds of MB each, so they load one at a time.
     let specMapTurn: Promise<unknown> = Promise.resolve();
     const results = await Promise.all(
@@ -1825,7 +1871,7 @@
                 }
               }
               const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
-              synthBaseImage = { name: baseName, niftiFile: baseImage };
+              base = { name: baseName, niftiFile: baseImage };
               return [sname, cube];
             }
             const cube = await loadSpectraCube(files.map((cf) => cf.file), sname);
@@ -1837,9 +1883,9 @@
         },
       ),
     );
-    const loaded = new Map<string, SpectraCube>();
-    for (const r of results) if (r) loaded.set(r[0], r[1]);
-    return loaded;
+    const cubes = new Map<string, SpectraCube>();
+    for (const r of results) if (r) cubes.set(r[0], r[1]);
+    return { cubes, base };
   }
 
   /** A Part1 / LCModel folder (schema Form C) has one .coord per fitted voxel
@@ -1849,13 +1895,11 @@
    *  synthesized base image. */
   async function loadLcmodelCubes(
     g: ClassifiedStudy,
-  ): Promise<Map<string, SpectraCube>> {
+  ): Promise<{ cubes: Map<string, SpectraCube>; base: AnatomicalVolume; lcmodel: LcmodelStudyLoad }> {
     const lc = await loadLcmodelStudy(
       g.lcmodelCoords.map((cf) => cf.file),
       g.lcmodelParams?.file ?? null,
     );
-    synthBaseImage = { name: lc.baseName, niftiFile: lc.baseImage };
-    lcmodelLoad = lc;
     console.info("[lcmodel] loaded", {
       files: lc.files,
       voxels: lc.voxels,
@@ -1863,7 +1907,7 @@
     });
     for (const line of lc.notes) console.warn(`[lcmodel] ${line}`);
     for (const line of lc.skipped) console.warn(`[lcmodel] skipped ${line}`);
-    return lc.cubes;
+    return { cubes: lc.cubes, base: { name: lc.baseName, niftiFile: lc.baseImage }, lcmodel: lc };
   }
 
   /** Manifest text for a list of ingest complaints: the first few in full and
@@ -2067,6 +2111,17 @@
         {#if frameError}<p class="warn">⚠ {frameError}</p>{/if}
         {#if mrsiFrameOn && framing}<p class="info">Aligning {anatomical?.name ?? "the base image"} with the MRSI grid...</p>{/if}
         {#if gridWarning}<p class="warn" role="alert">⚠ {gridWarning}</p>{/if}
+        {#if imageGeometry.corrected.length > 0}
+          <p class="warn">
+            ⚠ Image geometry corrected by half a voxel (older reconstruction): {imageGeometry.corrected.join(", ")}
+          </p>
+        {/if}
+        {#if imageGeometry.unconfirmed.length > 0}
+          <p class="warn">
+            ⚠ Image position unconfirmed: no spectroscopy grid in this study to check
+            {imageGeometry.unconfirmed.join(", ")} against. Images from older reconstruction builds can sit half a voxel off.
+          </p>
+        {/if}
         {#if pendingAdd}
           <div class="add-warn" role="alert">
             <p>⚠ This looks like a different acquisition.</p>

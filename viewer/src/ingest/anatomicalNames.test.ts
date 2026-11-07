@@ -22,7 +22,7 @@ describe("anatomicalNames", () => {
   });
 
   it("maps picks through the PatrefImage, never the PrescanImage", () => {
-    expect(spectraGridAnatomical(study)?.[0].name).toBe("proto_PatrefImage.dcm");
+    expect(spectraGridAnatomical(study)?.[1][0].file.name).toBe("proto_PatrefImage.dcm");
     expect(spectraGridAnatomical(group([cf("proto_PrescanImage", "anatomical-dicom")]))).toBeNull();
   });
 
