@@ -21,7 +21,7 @@ import {
   type HistoryStep,
   type ParsedHistory,
 } from "./processingHistory";
-import type { Variant } from "./variants";
+import { FITTER_ORDER, FITTERS, type Variant } from "./variants";
 
 export type ProvenanceSource = "nifti-mrs" | "meta.json" | "dicom" | "name";
 
@@ -232,20 +232,6 @@ export function fromMetaJson(meta: unknown): SourceRecord {
   return { steps, flags };
 }
 
-/** Parse the ISMRMRD MetaAttributes XML FIRE attaches to each image:
- *  `<meta><name>K</name><value>v1</value><value>v2</value></meta>...`. */
-export function parseIsmrmrdMeta(xml: string): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  const metaRe = /<meta>([\s\S]*?)<\/meta>/g;
-  for (const m of xml.matchAll(metaRe)) {
-    const name = m[1].match(/<name>([^<]*)<\/name>/)?.[1]?.trim();
-    if (!name) continue;
-    const values = [...m[1].matchAll(/<value>([^<]*)<\/value>/g)].map((v) => v[1].trim());
-    out.set(name, values);
-  }
-  return out;
-}
-
 /** The pipeline version the ImageComments carry: "... | Deep-CRT-MRSI-<v>".
  *  The version runs to the next "|" and may hold spaces ("dev 1a2b3c4"). */
 export function versionFromImageComments(comments: string | undefined): string | undefined {
@@ -330,10 +316,10 @@ export function fromNames(names: string[] | undefined): SourceRecord {
   if (has(/_(?:walrus|walinet)(?:_|$)/)) flags.waterLipidRemoval = "WALRUS";
   else if (has(/_L2(?:_|$)/)) flags.waterLipidRemoval = "L2";
   else flags.waterLipidRemoval = "none";
-  if (has(/_phive(?:_|$)/)) flags.fitter = "dlfit";
-  else if (has(/_spreg(?:_|$)/)) flags.fitter = "gpufit";
-  // Only gpufit writes a posterior SD; a CRLB can come from either fitter.
-  else if (has(/_sd(?:_|$)/)) flags.fitter = "gpufit";
+  const fitter = FITTER_ORDER.find((f) => has(new RegExp(`_${f}(?:_|$)`)));
+  if (fitter) flags.fitter = FITTERS[fitter].internal;
+  // Only SpatialRegu writes a posterior SD; a CRLB can come from either fitter.
+  else if (has(/_sd(?:_|$)/)) flags.fitter = FITTERS.spreg.internal;
   return { steps: [], flags };
 }
 

@@ -8,8 +8,9 @@
 // be read: scanner exports carry no series name in the file name, and an offline
 // reconstruction turns the slash of a ratio map ("NAA/tCr") into a directory.
 
+import { COMPLEX_DATATYPES, parseNifti1Header, readNiftiHeadBuffer } from "./nifti";
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
-import { parseIsmrmrdMeta } from "./provenance";
+import { parseIsmrmrdMeta } from "./dicomHead";
 import {
   part1Fitters,
   part1Layout,
@@ -21,7 +22,7 @@ import {
   type Part1Role,
   type Part1Settings,
 } from "./part1Layout";
-import { canonicalSpectraName, DICOM_TWIN, VARIANT_SUFFIX_PATTERN, type Fitter } from "./variants";
+import { canonicalSpectraName, DICOM_TWIN, SERIES_NAME_PATTERN, type Fitter } from "./variants";
 
 export type FileCategory =
   | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
@@ -81,9 +82,7 @@ const SOP_SIEMENS_CSA_NON_IMAGE = "1.3.12.2.1107.5.9.1";
 const ENHANCED_PREFIX = /^EnhancedMRImage_/;
 const SPECTRO_PREFIX = /^MRSpectroscopy_/;
 const TRAILING_NUMBER = /_\d{1,6}\.dcm$/i;
-const SPECTRO_SUFFIX = new RegExp(
-  `(?:^|_)((?:Spectra(?:_window)?|Fits|Baselines)(?:${VARIANT_SUFFIX_PATTERN})?(?:_phive|_spreg)?)$`,
-);
+const SPECTRO_SUFFIX = new RegExp(`(?:^|_)(${SERIES_NAME_PATTERN})$`);
 
 const ANATOMICAL_NAME_TOKENS = [
   "PrescanImage",
@@ -297,64 +296,12 @@ async function classifyNifti(file: File): Promise<ClassifiedFile> {
   return { file, category: "map-nifti", arrayName: stem };
 }
 
-/** Peek a NIfTI-1 header's datatype field (offset 70) for a complex code
- *  (32 = complex64, 1792 = complex128).
- *
- *  Handles `.nii.gz` by inflating only the leading chunk: gzip cannot be seeked,
- *  but the header is in the first few hundred bytes, so a 64 kB slice is ample
- *  and a 26 MB cube is never fully decompressed just to read its datatype.
- *  Any failure falls back to the name-based path, which is what happened for
- *  every gzipped file before. */
-/** First 72 decompressed bytes of a NIfTI file, or null if unreadable. */
-async function niftiHeadBytes(file: File): Promise<Uint8Array | null> {
-  const raw = new Uint8Array(await file.slice(0, 2).arrayBuffer());
-  const gzipped = raw.length === 2 && raw[0] === 0x1f && raw[1] === 0x8b;
-  if (!gzipped) {
-    const head = new Uint8Array(await file.slice(0, 72).arrayBuffer());
-    return head.length < 72 ? null : head;
-  }
-  // Inflate the leading slice only. The stream ends mid-member, so the reader
-  // reports a truncation error after the chunks we want; take what arrived.
-  const stream = file
-    .slice(0, 64 * 1024)
-    .stream()
-    .pipeThrough(new DecompressionStream("gzip"));
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (total < 72) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        total += value.length;
-      }
-    }
-  } catch {
-    // truncated member — fine, we only need the head
-  } finally {
-    reader.cancel().catch(() => {});
-  }
-  if (total < 72) return null;
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.length;
-  }
-  return out.subarray(0, 72);
-}
-
+/** A complex datatype (complex64, complex128) in the header. Reads only the
+ *  header, inflating just the leading slice of a gzipped file. Any failure
+ *  falls back to the name-based path. */
 async function isComplexNifti(file: File): Promise<boolean> {
   try {
-    const head = await niftiHeadBytes(file);
-    if (!head) return false;
-    const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
-    let little = dv.getInt32(0, true) === 348;
-    if (!little && dv.getInt32(0, false) !== 348) return false;
-    const datatype = dv.getInt16(70, little);
-    return datatype === 32 || datatype === 1792;
+    return COMPLEX_DATATYPES.has(parseNifti1Header(await readNiftiHeadBuffer(file)).datatype);
   } catch {
     return false;
   }

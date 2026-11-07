@@ -14,7 +14,15 @@
     type StudyMatch,
   } from "./ingest/classify";
   import { filesFromDataTransfer } from "./ingest/dropFiles";
-  import { isAllZeroNifti, loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
+  import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
+  import {
+    anatomicalLabel,
+    emptyGridAnatomicals,
+    firstAnatomical,
+    firstMap,
+    preferredAnatomical,
+    spectraGridAnatomical,
+  } from "./ingest/anatomicalNames";
   import {
     b0ShiftPpm,
     fieldAtMm,
@@ -27,7 +35,8 @@
     voxelCentreMm,
     type FieldMap,
   } from "./ingest/b0Display";
-  import { loadDmi, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
   import { ResliceCancelled, resliceToMrsiFrame, type Grid } from "./ingest/mrsiFrame";
   import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
   import { maskFromMap, maskMapName } from "./ingest/spectralMask";
@@ -86,7 +95,7 @@
   import {
     entryForLabel,
     fitterOf,
-    FITTER_INTERNAL,
+    FITTER_LABELS,
     fullSpectrumKey,
     stripDicomTwin,
     variantOf,
@@ -94,9 +103,9 @@
     type Fitter,
     type Variant,
   } from "./ingest/variants";
-  import { OUTWARD_NAMES } from "./ui/outwardNames";
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
+  import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     defaultSelection,
     referenceSeries,
@@ -333,9 +342,7 @@
    *  amplitude scale of its suppression's full spectrum, one factor per study
    *  and fitter (studyWindowScale): a fitter may write its window on its own
    *  numeric scale (SpatialRegu's normalised FFT divides by sqrt(N)). */
-  let voxelTraces = $state<
-    { item: SeriesItem; re: Float32Array; im: Float32Array; fitRe?: Float32Array; fitIm?: Float32Array; calibration: number }[]
-  >([]);
+  let voxelTraces = $state<VoxelTrace[]>([]);
   /** The series checked for the plot, by catalog key. */
   let checkedSeries = $state<Set<string>>(new Set());
   /** The last selection, kept for the next study where its series exist. */
@@ -382,72 +389,17 @@
    *  resolution; 2-4 makes slide- and paper-suitable bitmaps. */
   let pngScale = $state(2);
 
-  /** Effective ppm window. Precedence: manual hi/lo numbers > the FIT-WINDOW
-   *  toggle (fixed model window) > the auto-cropped non-zero extent. Both
-   *  manual numbers must be finite for the override to apply. */
-  const effectivePpmRange = $derived.by<[number, number] | undefined>(() => {
-    if (
-      ppmHiInput != null && ppmLoInput != null &&
-      Number.isFinite(ppmHiInput) && Number.isFinite(ppmLoInput) &&
-      ppmHiInput !== ppmLoInput
-    ) {
-      const hi = Math.max(ppmHiInput, ppmLoInput);
-      const lo = Math.min(ppmHiInput, ppmLoInput);
-      return [hi, lo];
-    }
-    if (fitWindowOn) return FIT_WINDOW_PPM;
-    return activePpmRange ?? undefined;
-  });
-
-  const FITTER_LABELS = Object.fromEntries(
-    (Object.keys(FITTER_INTERNAL) as Fitter[]).map((f) => [f, OUTWARD_NAMES[FITTER_INTERNAL[f]] ?? f]),
-  ) as Record<Fitter, string>;
+  /** Effective ppm window: the manual hi/lo numbers, else the FIT-WINDOW
+   *  toggle, else the auto-cropped non-zero extent. */
+  const effectivePpmRange = $derived(
+    shownPpmRange(ppmHiInput, ppmLoInput, fitWindowOn ? FIT_WINDOW_PPM : null, activePpmRange),
+  );
 
   /** The series the study offers the plot, with their labels, colours and line styles. */
   const catalog = $derived(spectrumCatalog(spectraCubes.keys(), FITTER_LABELS));
 
-  /** MATCH PEAKS gains: for each drawn spectrum and fitted window, the ratio of
-   *  the main spectrum's peak |.| to its own within the visible ppm range (the
-   *  whole axis when that range holds no samples of one of them). */
-  const matchGains = $derived.by((): Map<string, number> => {
-    const out = new Map<string, number>();
-    const ax = ppm;
-    if (!matchPeaksOn || !ax) return out;
-    const range = effectivePpmRange;
-    const peak = (t: (typeof voxelTraces)[number], r: [number, number] | undefined) => {
-      let m = 0;
-      for (let i = 0; i < ax.length; i++) {
-        if (r && (ax[i] > r[0] || ax[i] < r[1])) continue;
-        const v = Math.hypot(t.re[i], t.im[i]) * t.calibration;
-        if (v > m) m = v;
-      }
-      return m;
-    };
-    const spectra = voxelTraces.filter((t) => t.item.kind === "spectrum" || t.item.kind === "window");
-    const main = spectra[0];
-    if (!main) return out;
-    for (const t of spectra) {
-      const ratio = (r: [number, number] | undefined) => {
-        const a = peak(main, r);
-        const b = peak(t, r);
-        return a > 0 && b > 0 ? a / b : 0;
-      };
-      out.set(t.item.key, ratio(range) || ratio(undefined) || 1);
-    }
-    return out;
-  });
-
-  /** The MATCH PEAKS gain of a drawn series: its own as a spectrum or fitted
-   *  window, else that of its fitted window, else of its suppression's full
-   *  spectrum. A fit is never matched to the data it fits. */
-  function matchGainOf(t: (typeof voxelTraces)[number]): number {
-    const g = matchGains;
-    if (g.size === 0) return 1;
-    if (g.has(t.item.key)) return g.get(t.item.key)!;
-    const win = catalog.find((s) => s.kind === "window" && s.variant === t.item.variant && s.fitter === t.item.fitter);
-    if (win && g.has(win.key)) return g.get(win.key)!;
-    return (t.item.full && g.get(t.item.full)) || 1;
-  }
+  const matchGains = $derived(matchPeaksOn && ppm ? peakGains(ppm, voxelTraces, effectivePpmRange) : new Map<string, number>());
+  const matchGainOf = (t: VoxelTrace) => gainOf(matchGains, t.item, catalog);
 
   function toggleSeries(key: string): void {
     const next = new Set(checkedSeries);
@@ -501,31 +453,10 @@
     });
   });
 
-  /** Y-range passed to Spectrum.svelte when stable-axis is on: the largest |.|
-   *  of the drawn series at their drawn gains within the visible ppm range
-   *  (the whole axis when that holds no samples), phase-invariant. Null lets
-   *  the spectrum component fall back to its autoscaling behaviour. */
-  const stableYRange = $derived.by<[number, number] | null>(() => {
-    const ax = ppm;
-    if (!stableAxis || !ax) return null;
-    const largest = (r: [number, number] | undefined) => {
-      let m = 0;
-      for (const t of voxelTraces) {
-        const k = t.calibration * matchGainOf(t);
-        for (let i = 0; i < ax.length; i++) {
-          if (r && (ax[i] > r[0] || ax[i] < r[1])) continue;
-          const re = t.fitRe ? t.re[i] - t.fitRe[i] : t.re[i];
-          const im = t.fitIm ? t.im[i] - t.fitIm[i] : t.im[i];
-          const v = Math.hypot(re, im) * k;
-          if (v > m) m = v;
-        }
-      }
-      return m;
-    };
-    const m = largest(effectivePpmRange) || largest(undefined);
-    if (!Number.isFinite(m) || m === 0) return null;
-    return [-m, m];
-  });
+  /** Y-range for STABLE-AXIS; null lets the plot autoscale. */
+  const stableYRange = $derived(
+    stableAxis && ppm ? symmetricYRange(ppm, voxelTraces, matchGainOf, effectivePpmRange) : null,
+  );
 
   const mapCache = new Map<string, MetaboliteMap>();
 
@@ -924,7 +855,7 @@
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
         // is independent of the chosen base image.
-        const gridFiles = pickGridAnatomical(studyGroup);
+        const gridFiles = spectraGridAnatomical(studyGroup);
         gridGeom = gridFiles
           ? await loadGridGeometry(gridFiles).catch(() => null)
           : null;
@@ -935,7 +866,7 @@
         // whatever we select (and reloads on base-picker change).
         emptyAnatomicals = await emptyGridAnatomicals(studyGroup);
         const base =
-          pickPreferredAnatomical(studyGroup) ?? firstBaseChoice(studyGroup) ?? firstAnatomical(studyGroup);
+          preferredAnatomical(studyGroup, emptyAnatomicals) ?? firstMap(studyGroup) ?? firstAnatomical(studyGroup);
         if (base) {
           selectedAnatomicalName = base[0];
         } else if (synthBaseImage) {
@@ -1535,8 +1466,7 @@
     readNiftiHeadBuffer(m.niftiFile)
       .then((buf) => {
         const h = parseNifti1Header(buf);
-        const dims = [1, 2, 3].map((i) => (h.dims[0] >= i ? Math.max(1, h.dims[i]) : 1)) as [number, number, number];
-        if (!cancelled) mapGrid = { affine: h.affine, dims };
+        if (!cancelled) mapGrid = { affine: h.affine, dims: spatialDims(h) };
       })
       .catch(() => {
         if (!cancelled) mapGrid = null;
@@ -1961,59 +1891,7 @@
     return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v) ? "outside the mask" : fmtMapValue(v);
   }
 
-  function pickPreferredAnatomical(
-    g: ClassifiedStudy,
-  ): [string, ClassifiedFile[]] | null {
-    const order = [
-      "PrescanImage_hom",
-      "PrescanImage",
-      "PatrefImage",
-      "musical",
-      "prescan",
-    ];
-    for (const name of order) {
-      for (const [k, v] of g.anatomicals.entries()) {
-        if (emptyAnatomicals.has(k)) continue;
-        if (k === name || k.endsWith("_" + name) || k.includes(name)) {
-          return [k, v];
-        }
-      }
-    }
-    const first = [...g.anatomicals.entries()].find(([k]) => !emptyAnatomicals.has(k));
-    return first ? [first[0], first[1]] : null;
-  }
-
-  /** The first base-image series, empty or not: the last resort. */
-  function firstAnatomical(g: ClassifiedStudy): [string, ClassifiedFile[]] | null {
-    const first = g.anatomicals.entries().next().value;
-    return first ? [first[0], first[1]] : null;
-  }
-
-  /** The acquisition-grid images (PrescanImage*, PatrefImage, musical) that hold only
-   *  zeros. They are on the MRSI grid and small; the anatomy proper is not read. */
-  async function emptyGridAnatomicals(g: ClassifiedStudy): Promise<Set<string>> {
-    const grid = /(^|_)(PrescanImage(_hom|_bet)?|PatrefImage|musical|prescan)$/;
-    const names = [...g.anatomicals.entries()].filter(([k, v]) => grid.test(k) && v.length === 1);
-    const empty = await Promise.all(names.map(([, v]) => isAllZeroNifti(v[0].file)));
-    return new Set(names.filter((_, i) => empty[i]).map(([k]) => k));
-  }
-
-  /** Fallback base image when a study carries no dedicated anatomical: the first
-   *  metabolite map series. A map is still a displayable image the user can
-   *  scroll and click, so the viewer stays usable (picks map through the same
-   *  grid / cube affine as always). */
-  function firstBaseChoice(
-    g: ClassifiedStudy,
-  ): [string, ClassifiedFile[]] | null {
-    const m = g.maps.entries().next().value;
-    return m ? [m[0], m[1]] : null;
-  }
-
-  /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's
-   *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
-   *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
-   *  so the reconstruction writes them alongside. */
-    async function readJson(f: File): Promise<unknown> {
+  async function readJson(f: File): Promise<unknown> {
     try {
       return JSON.parse(await f.text());
     } catch {
@@ -2021,6 +1899,10 @@
     }
   }
 
+  /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's
+   *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
+   *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
+   *  so the reconstruction writes them alongside. */
   async function spectralMetaForSeries(
     g: ClassifiedStudy,
     seriesName: string,
@@ -2031,37 +1913,6 @@
       g.metaJson ? await readJson(g.metaJson.file) : null,
       seriesName,
     );
-  }
-
-  /** Files of the anatomical that shares the spectra cubes' acquisition grid
-   *  (the PatrefImage, or the MUSICAL low-res anatomical). Returns null if none
-   *  is present, in which case the viewer falls back to the cube's own affine.
-   *  NB: the PrescanImage shares the FOV but NOT the voxel grid, so it must not
-   *  be used here. */
-  function pickGridAnatomical(g: ClassifiedStudy): File[] | null {
-    for (const name of ["PatrefImage", "musical", "Patref"]) {
-      for (const [k, v] of g.anatomicals.entries()) {
-        if (k.toLowerCase().includes(name.toLowerCase())) {
-          return v.map((cf) => cf.file);
-        }
-      }
-    }
-    return null;
-  }
-
-  /** Short label for an anatomical series in the base-image dropdown: drop the
-   *  sequence-name prefix, keeping the recognisable suffix (PrescanImage_hom,
-   *  PatrefImage, musical, MPRAGE, …). Falls back to the full key. */
-  function anatLabel(name: string): string {
-    const known = [
-      "PrescanImage_hom", "PrescanImage_bet", "PrescanImage",
-      "PatrefImage", "musical", "MPRAGE", "mprage", "prescan",
-    ];
-    for (const kw of known) {
-      const i = name.indexOf(kw);
-      if (i >= 0) return name.slice(i);
-    }
-    return name;
   }
 
   /** The map side's sources, and the source of each map. */
@@ -2318,7 +2169,7 @@
               <option value={null}>{synthBaseImage.name} (from the spectra)</option>
             {/if}
             {#each [...baseImageSeries.keys()] as name}
-              <option value={name}>{anatLabel(name)}{emptyAnatomicals.has(name) ? " (empty)" : ""}</option>
+              <option value={name}>{anatomicalLabel(name)}{emptyAnatomicals.has(name) ? " (empty)" : ""}</option>
             {/each}
           </select>
         </label>

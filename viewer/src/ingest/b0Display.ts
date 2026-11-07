@@ -8,13 +8,13 @@
 // plain NIfTI spectrum, the transform of the conjugate FID, takes
 // exp(+i 2π B0 t). Both move every peak by +B0 / f0 ppm.
 
-import { parseNifti1Header } from "./dmi";
-import { NIFTI_READERS } from "./map";
+import { fftInPlace } from "./fft";
+import { firstScalarVolume, parseNifti1Header } from "./nifti";
 import { parseProcessingHistory } from "./processingHistory";
-import { cubeToWorldAffine, invertAffine4, type GridGeometry, type SpectraCube } from "./spectra";
+import { applyAffine, invertAffine4, type Vec3 } from "./affine";
+import { cubeToWorldAffine, type GridGeometry, type SpectraCube } from "./spectra";
 import { canonicalSpectraName, stripFitter, variantOf } from "./variants";
 
-type Vec3 = [number, number, number];
 type Complex = { real: Float32Array; imag: Float32Array };
 
 /** The field map the pipeline writes, `B0map_Hz`, under any protocol prefix.
@@ -36,30 +36,8 @@ export interface FieldMap {
  *  stored Hz + 2048 with the -2048 intercept that dcm2niix carries into
  *  scl_inter. The first volume of a 4D file. */
 export function fieldMapFromNifti(buf: ArrayBuffer, name: string): FieldMap {
-  const h = parseNifti1Header(buf);
-  const reader = NIFTI_READERS[h.datatype];
-  if (!reader) throw new Error(`${name}: NIfTI datatype ${h.datatype} is not a scalar map`);
-  const [bytes, read] = reader;
-  const dims: Vec3 = [1, 2, 3].map((i) => (h.dims[0] >= i ? Math.max(1, h.dims[i]) : 1)) as Vec3;
-  const n = dims[0] * dims[1] * dims[2];
-  const off = h.voxOffset || 352;
-  if (off + n * bytes > buf.byteLength) throw new Error(`${name}: NIfTI data is truncated`);
-  const dv = new DataView(buf);
-  const slopeRaw = dv.getFloat32(112, h.little);
-  const slope = Number.isFinite(slopeRaw) && slopeRaw !== 0 ? slopeRaw : 1;
-  const interRaw = dv.getFloat32(116, h.little);
-  const inter = Number.isFinite(interRaw) ? interRaw : 0;
-  const hz = new Float32Array(n);
-  for (let i = 0; i < n; i++) hz[i] = read(dv, off + i * bytes, h.little) * slope + inter;
-  return { name, dims, hz, rasMmToVoxel: invertAffine4(h.affine) };
-}
-
-function apply(m: Float64Array, p: readonly number[]): Vec3 {
-  return [
-    m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
-    m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
-    m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
-  ];
+  const { dims, data } = firstScalarVolume(buf, name);
+  return { name, dims, hz: data, rasMmToVoxel: invertAffine4(parseNifti1Header(buf).affine) };
 }
 
 /** World position of a spectrum voxel's centre, through the same geometry the
@@ -71,7 +49,7 @@ export function voxelCentreMm(
   index: Vec3,
 ): Vec3 | null {
   const fwd = cubeToWorldAffine(cube, grid);
-  return fwd ? apply(fwd, index) : null;
+  return fwd ? applyAffine(fwd, index) : null;
 }
 
 // A voxel centre of the same grid lands on an integer index up to rounding.
@@ -85,7 +63,7 @@ export function fieldAtMm(map: FieldMap, mm: Vec3 | null): FieldAt {
   if (!mm || !map.rasMmToVoxel) {
     return { ok: false, note: `${map.name} cannot be placed on the spectrum grid without geometry for both.` };
   }
-  const f = apply(map.rasMmToVoxel, mm);
+  const f = applyAffine(map.rasMmToVoxel, mm);
   const index = f.map((v) => Math.round(v) + 0) as Vec3;
   const off = Math.max(...f.map((v, i) => Math.abs(v - index[i])));
   if (off > MAX_OFF_GRID) {
@@ -191,7 +169,7 @@ export function shiftSpectrum(v: Complex, cube: SpectraCube, hz: number): Comple
     re[i] = v.real[s];
     im[i] = v.imag[s];
   }
-  transform(re, im, +1);
+  fftInPlace(re, im, +1);
   const sign = cube.ppmIncreasesWithIndex ? 1 : -1;
   const step = (2 * Math.PI * sign * hz) / cube.spectralWidthHz;
   for (let i = 0; i < n; i++) {
@@ -201,7 +179,7 @@ export function shiftSpectrum(v: Complex, cube: SpectraCube, hz: number): Comple
     im[i] = (re[i] * s + im[i] * c) / n;
     re[i] = r;
   }
-  transform(re, im, -1);
+  fftInPlace(re, im, -1);
   const real = new Float32Array(n);
   const imag = new Float32Array(n);
   // fftshift: the carrier bin to index n/2.
@@ -213,59 +191,3 @@ export function shiftSpectrum(v: Complex, cube: SpectraCube, hz: number): Comple
   return { real, imag };
 }
 
-/** Unnormalised discrete Fourier transform in place, kernel exp(sign i 2π k m / n):
- *  sign -1 is numpy's fft, +1 its ifft without the 1/n. */
-function transform(re: Float64Array, im: Float64Array, sign: 1 | -1): void {
-  const n = re.length;
-  if (n < 2) return;
-  if ((n & (n - 1)) !== 0) {
-    const r0 = Float64Array.from(re);
-    const i0 = Float64Array.from(im);
-    for (let k = 0; k < n; k++) {
-      let sr = 0;
-      let si = 0;
-      for (let m = 0; m < n; m++) {
-        const a = (sign * 2 * Math.PI * k * m) / n;
-        const c = Math.cos(a);
-        const s = Math.sin(a);
-        sr += r0[m] * c - i0[m] * s;
-        si += r0[m] * s + i0[m] * c;
-      }
-      re[k] = sr;
-      im[k] = si;
-    }
-    return;
-  }
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
-      [im[i], im[j]] = [im[j], im[i]];
-    }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const a = (sign * 2 * Math.PI) / len;
-    const wr = Math.cos(a);
-    const wi = Math.sin(a);
-    const half = len >> 1;
-    for (let i = 0; i < n; i += len) {
-      let cr = 1;
-      let ci = 0;
-      for (let k = 0; k < half; k++) {
-        const p = i + k;
-        const q = p + half;
-        const tr = re[q] * cr - im[q] * ci;
-        const ti = re[q] * ci + im[q] * cr;
-        re[q] = re[p] - tr;
-        im[q] = im[p] - ti;
-        re[p] += tr;
-        im[p] += ti;
-        const nr = cr * wr - ci * wi;
-        ci = cr * wi + ci * wr;
-        cr = nr;
-      }
-    }
-  }
-}

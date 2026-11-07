@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { frameGrid, int16Nifti, nearestOdd, readScalarNifti, resample, sameAxes, type Grid } from "./mrsiFrame";
-import { invertAffine4 } from "./spectra";
+import { invertAffine4 } from "./affine";
 
 const affine = (rows: number[][]) => new Float64Array([...rows.flat(), 0, 0, 0, 1]);
 const apply = (m: Float64Array, p: number[]) => [0, 1, 2].map((r) => m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3]);

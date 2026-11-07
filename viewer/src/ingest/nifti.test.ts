@@ -1,0 +1,50 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { classify } from "./classify";
+import { float32NiftiFile, NIFTI_HEADER_BYTES, parseNifti1Header, readNiftiHeadBuffer, writeNiftiHeader } from "./nifti";
+
+const AFFINE = new Float64Array([0, -3, 0, 40, 2, 0, 0, -50, 0, 0, 4, -20, 0, 0, 0, 1]);
+
+async function gzip(bytes: ArrayBuffer): Promise<ArrayBuffer> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+describe("NIfTI-1 header", () => {
+  it("writes the voxel sizes into pixdim[1..3] and the affine into the sform", async () => {
+    const file = float32NiftiFile(Float32Array.from([1, 2, 3, 4, 5, 6]), [1, 2, 3], AFFINE, "vol");
+    const buf = await file.arrayBuffer();
+    const dv = new DataView(buf);
+    expect([80, 84, 88].map((o) => dv.getFloat32(o, true))).toEqual([2, 3, 4]);
+    const h = parseNifti1Header(buf);
+    expect(h.dims.slice(0, 4)).toEqual([3, 1, 2, 3]);
+    expect(Array.from(h.affine)).toEqual(Array.from(AFFINE));
+    expect(Array.from(new Float32Array(buf, NIFTI_HEADER_BYTES))).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("scales by pixdim[1..3] without an sform or a qform", () => {
+    const buf = new ArrayBuffer(NIFTI_HEADER_BYTES);
+    const dv = new DataView(buf);
+    writeNiftiHeader(dv, [2, 2, 2], AFFINE, { code: 16, bits: 32 });
+    dv.setInt16(254, 0, true); // no sform
+    expect(Array.from(parseNifti1Header(buf).affine)).toEqual([2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 0, 0, 0, 1]);
+  });
+
+  it("reads the header and its extensions from the start of a gzipped file", async () => {
+    const buf = new ArrayBuffer(NIFTI_HEADER_BYTES + 32 + 4000);
+    const dv = new DataView(buf);
+    writeNiftiHeader(dv, [10, 10, 10], AFFINE, { code: 32, bits: 64 });
+    dv.setFloat32(108, NIFTI_HEADER_BYTES + 32, true);
+    dv.setUint8(348, 1);
+    const head = await readNiftiHeadBuffer(new File([await gzip(buf)], "x.nii.gz"));
+    expect(head.byteLength).toBe(NIFTI_HEADER_BYTES + 32);
+    expect(parseNifti1Header(head).datatype).toBe(32);
+  });
+
+  it("files a gzipped complex NIfTI of any name as spectra", async () => {
+    const buf = new ArrayBuffer(NIFTI_HEADER_BYTES + 64);
+    writeNiftiHeader(new DataView(buf), [2, 2, 1, 2], AFFINE, { code: 32, bits: 64 });
+    const [r] = await classify([new File([await gzip(buf)], "reco_deuterium.nii.gz")]);
+    expect(r.category).toBe("spectra-nifti");
+  });
+});

@@ -7,9 +7,8 @@
 // looked up by position through its own geometry, or not shown: an index
 // reused across grids reads a different voxel and still looks plausible.
 
+import { applyAffine, nearestVoxel, type Vec3 } from "./affine";
 import { anatomicalVoxelToCube, mmToCube, mmToCubeViaGrid, type GridGeometry, type SpectraCube } from "./spectra";
-
-export type Vec3 = [number, number, number];
 
 export type SeriesVoxel =
   /** `note` is null when the series shares the spectrum's grid. */
@@ -28,23 +27,11 @@ export function sameShape(a: readonly number[], b: readonly number[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
-function apply(m: Float64Array, p: readonly number[]): Vec3 {
-  return [
-    m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
-    m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
-    m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
-  ];
-}
-
 /** The voxel of `other` whose centre holds the centre of `index` in `primary`,
  *  or null when either lacks geometry or the point lies outside `other`. */
 function byPosition(primary: SpectraCube, index: Vec3, other: SpectraCube): Vec3 | null {
   if (!primary.voxelToRasMm || !other.rasMmToVoxel) return null;
-  const v = apply(other.rasMmToVoxel, apply(primary.voxelToRasMm, index));
-  // "+ 0" turns a -0 from rounding a small negative into 0.
-  const out = v.map((x) => Math.round(x) + 0) as Vec3;
-  const shape = spatialShape(other);
-  return out.every((x, i) => x >= 0 && x < shape[i]) ? out : null;
+  return nearestVoxel(applyAffine(other.rasMmToVoxel, applyAffine(primary.voxelToRasMm, index)), spatialShape(other));
 }
 
 const fmtIndex = (i: Vec3) => `(${i.join(", ")})`;

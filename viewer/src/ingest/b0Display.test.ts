@@ -11,8 +11,9 @@ import {
   voxelCentreMm,
   type FieldMap,
 } from "./b0Display";
-import { buildNifti3dFloat32 } from "./dmi";
-import { invertAffine4, ppmAxis, type SpectraCube } from "./spectra";
+import { float32NiftiFile } from "./nifti";
+import { invertAffine4 } from "./affine";
+import { ppmAxis, type SpectraCube } from "./spectra";
 
 const DWELL_NS = 360000;
 const SW = 1e9 / DWELL_NS;
@@ -244,7 +245,7 @@ describe("fieldMapFromNifti", () => {
   });
 
   it("reads the offline float map as written", async () => {
-    const file = buildNifti3dFloat32(Float32Array.from(hz), DIMS, AFFINE, "B0map_Hz");
+    const file = float32NiftiFile(Float32Array.from(hz), DIMS, AFFINE, "B0map_Hz");
     const map = fieldMapFromNifti(await file.arrayBuffer(), "B0map_Hz");
     expect(Array.from(map.hz)).toEqual(hz);
     expect(map.rasMmToVoxel).not.toBeNull();

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { invertAffine4, type GridGeometry, type SpectraCube } from "./spectra";
-import { gridMatchesCube, gridMismatchNote, pickedCubeVoxel, voxelInSeries, type Vec3 } from "./seriesVoxel";
+import { invertAffine4, type Vec3 } from "./affine";
+import type { GridGeometry, SpectraCube } from "./spectra";
+import { gridMatchesCube, gridMismatchNote, pickedCubeVoxel, voxelInSeries } from "./seriesVoxel";
 
 /** An axial grid over one 220 mm FOV, as a 7T FIRE export writes it: `n`
  *  voxels in plane, the first voxel centre half a voxel in from the edge. */

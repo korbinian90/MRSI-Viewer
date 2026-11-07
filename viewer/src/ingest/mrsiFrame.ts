@@ -7,12 +7,8 @@
 // MRSI grid instead: each slice lies inside one MRSI slice, and the maps show
 // as the unrotated voxel blocks they are.
 
-import { parseNifti1Header, readNiftiBuffer } from "./dmi";
-import { NIFTI_HEADER_BYTES, NIFTI_INT16, writeNiftiHeader } from "./niftiWrite";
-import { NIFTI_READERS } from "./map";
-import { invertAffine4 } from "./spectra";
-
-type Vec3 = [number, number, number];
+import { firstScalarVolume, NIFTI_HEADER_BYTES, NIFTI_INT16, parseNifti1Header, readNiftiBuffer, writeNiftiHeader } from "./nifti";
+import { applyAffine, invertAffine4, type Vec3 } from "./affine";
 
 /** A voxel grid: voxel -> world RAS mm (row-major 4x4) and its dimensions. */
 export interface Grid {
@@ -22,14 +18,6 @@ export interface Grid {
 
 function column(a: Float64Array, c: number): Vec3 {
   return [a[c], a[4 + c], a[8 + c]];
-}
-
-function apply(m: Float64Array, p: readonly number[]): Vec3 {
-  return [
-    m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3],
-    m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7],
-    m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11],
-  ];
 }
 
 const norm = (v: Vec3) => Math.hypot(v[0], v[1], v[2]);
@@ -76,7 +64,7 @@ export function frameGrid(mrsi: Grid, base: Grid, maxVoxels = 32e6): Grid {
   for (let k = 0; k < 8; k++) {
     const corner = (dims: Vec3) => [0, 1, 2].map((i) => ((k >> i) & 1 ? dims[i] - 0.5 : -0.5));
     extend(corner(mrsi.dims) as Vec3);
-    extend(apply(inv, apply(base.affine, corner(base.dims))));
+    extend(applyAffine(inv, applyAffine(base.affine, corner(base.dims))));
   }
   const finest = Math.min(...[0, 1, 2].map((c) => norm(column(base.affine, c))));
   const split = [0, 1, 2].map((c) => nearestOdd(norm(column(mrsi.affine, c)) / finest)) as Vec3;
@@ -87,7 +75,7 @@ export function frameGrid(mrsi: Grid, base: Grid, maxVoxels = 32e6): Grid {
     if (dims[0] * dims[1] * dims[2] <= maxVoxels || split.every((f) => f === 1)) {
       const affine = new Float64Array(16);
       affine[15] = 1;
-      const origin = apply(mrsi.affine, split.map((f, i) => (first[i] + 0.5) / f - 0.5));
+      const origin = applyAffine(mrsi.affine, split.map((f, i) => (first[i] + 0.5) / f - 0.5));
       for (let r = 0; r < 3; r++) {
         for (let c = 0; c < 3; c++) affine[r * 4 + c] = mrsi.affine[r * 4 + c] / split[c];
         affine[r * 4 + 3] = origin[r];
@@ -160,22 +148,8 @@ export function resample(data: Float32Array, from: Grid, to: Grid): Float32Array
 /** The first volume of a scalar NIfTI as float32 with its scaling applied, and its grid. */
 export async function readScalarNifti(file: File): Promise<{ data: Float32Array; grid: Grid }> {
   const buf = await readNiftiBuffer(file);
-  const h = parseNifti1Header(buf);
-  const reader = NIFTI_READERS[h.datatype];
-  if (!reader) throw new Error(`${file.name}: NIfTI datatype ${h.datatype} is not a scalar image`);
-  const [bytes, read] = reader;
-  const dims = [1, 2, 3].map((i) => (h.dims[0] >= i ? Math.max(1, h.dims[i]) : 1)) as Vec3;
-  const n = dims[0] * dims[1] * dims[2];
-  const off = h.voxOffset || NIFTI_HEADER_BYTES;
-  if (off + n * bytes > buf.byteLength) throw new Error(`${file.name}: NIfTI data is truncated`);
-  const dv = new DataView(buf);
-  const slopeRaw = dv.getFloat32(112, h.little);
-  const slope = Number.isFinite(slopeRaw) && slopeRaw !== 0 ? slopeRaw : 1;
-  const interRaw = dv.getFloat32(116, h.little);
-  const inter = Number.isFinite(interRaw) ? interRaw : 0;
-  const data = new Float32Array(n);
-  for (let i = 0; i < n; i++) data[i] = read(dv, off + i * bytes, h.little) * slope + inter;
-  return { data, grid: { affine: h.affine, dims } };
+  const { dims, data } = firstScalarVolume(buf, file.name);
+  return { data, grid: { affine: parseNifti1Header(buf).affine, dims } };
 }
 
 /** A volume as an int16 NIfTI scaled to its largest magnitude: half the bytes of float32. */

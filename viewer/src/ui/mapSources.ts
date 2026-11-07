@@ -15,6 +15,7 @@ import {
   FITTER_ORDER,
   isMeasuredMap,
   stripDicomTwin,
+  stripFitter,
   stripVariant,
   variantIn,
   VARIANT_LABELS,
@@ -158,8 +159,7 @@ export function stripSequenceRun(name: string, run: string[]): string {
 }
 
 const cleanName = (n: string) =>
-  stripVariant(stripDicomTwin(n))
-    .replace(/_(phive|spreg)$/, "")
+  stripFitter(stripVariant(stripDicomTwin(n)))
     .replace(LCMODEL_TOKEN, "")
     .replace(/^_+|_+$/g, "");
 

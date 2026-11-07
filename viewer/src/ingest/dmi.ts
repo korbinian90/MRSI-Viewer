@@ -8,7 +8,18 @@
 // layout, and hand back a normal SpectraCube plus a 3D "total signal" volume
 // for the brain view to click on (2H has no separate anatomical).
 
-import { invertAffine4, type SpectraCube } from "./spectra";
+import { centredAffine, invertAffine4 } from "./affine";
+import {
+  float32At,
+  float32NiftiFile,
+  NIFTI_COMPLEX64,
+  NIFTI_HEADER_BYTES,
+  parseNifti1Header,
+  readNiftiBuffer,
+  readNiftiHeadBuffer,
+  type Nifti1Header,
+} from "./nifti";
+import type { SpectraCube } from "./spectra";
 import type { NiftiMrsProvenance } from "./provenance";
 
 /** Metadata the complex NIfTI can't carry — emitted by reconstruct_dmi.jl. */
@@ -36,163 +47,14 @@ export interface DmiSidecar {
   fovMm?: number;
 }
 
-interface Nifti1Header {
-  dims: number[]; // [ndim, d1..d7]
-  datatype: number;
-  bitpix: number;
-  voxOffset: number;
-  /** 4x4 row-major voxel->world (RAS) affine: the sform, else the qform, else a scale fallback. */
-  affine: Float64Array;
-  little: boolean;
-}
-
-const DT_FLOAT32 = 16;
-const DT_COMPLEX64 = 32; // 2 x float32
-
-/** Parse a NIfTI-1 (.nii, uncompressed) header. */
-/** Read a NIfTI file, transparently decompressing `.nii.gz`.
- *
- * The pipeline writes gzipped NIfTI, which is the only shape its offline
- * pipeline produces; parsing those bytes directly fails on the gzip magic with
- * "bad sizeof_hdr". DecompressionStream is native in Edge and Chrome, so this
- * costs no dependency and keeps the viewer a single self-contained file.
- *
- * Detection is by magic bytes rather than extension: a `.nii` that is really
- * gzipped is common enough, and the check is two bytes.
- */
-export async function readNiftiBuffer(file: File): Promise<ArrayBuffer> {
-  const buf = await file.arrayBuffer();
-  const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
-  if (head.length < 2 || head[0] !== 0x1f || head[1] !== 0x8b) return buf;
-  const stream = new Blob([buf])
-    .stream()
-    .pipeThrough(new DecompressionStream("gzip"));
-  return await new Response(stream).arrayBuffer();
-}
-
-/** The header and its extensions only: the bytes before vox_offset, inflating
- *  just the leading slice of a gzipped file. A full-grid companion is hundreds
- *  of MB, and inflating it whole to read a 1 kB header fails once the cube
- *  itself holds the memory. */
-export async function readNiftiHeadBuffer(file: File): Promise<ArrayBuffer> {
-  const magic = new Uint8Array(await file.slice(0, 2).arrayBuffer());
-  const gzipped = magic.length === 2 && magic[0] === 0x1f && magic[1] === 0x8b;
-  if (!gzipped) {
-    const head = await file.slice(0, 352).arrayBuffer();
-    if (head.byteLength < 352) return head;
-    const voxOffset = parseNifti1Header(head).voxOffset || 352;
-    return file.slice(0, Math.max(352, voxOffset)).arrayBuffer();
-  }
-  // The stream ends mid-member, so the reader reports a truncation error after
-  // the chunks we want; take what arrived.
-  const reader = file
-    .slice(0, 256 * 1024)
-    .stream()
-    .pipeThrough(new DecompressionStream("gzip"))
-    .getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let want = 352;
-  try {
-    while (total < want) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      chunks.push(value);
-      total += value.length;
-      if (want === 352 && total >= 352) {
-        want = Math.max(352, parseNifti1Header(concat(chunks)).voxOffset || 352);
-      }
-    }
-  } catch {
-    // truncated member, expected
-  } finally {
-    reader.cancel().catch(() => {});
-  }
-  return concat(chunks).slice(0, Math.min(total, want));
-}
-
-function concat(chunks: Uint8Array[]): ArrayBuffer {
-  const out = new Uint8Array(new ArrayBuffer(chunks.reduce((n, c) => n + c.length, 0)));
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.length;
-  }
-  return out.buffer;
-}
-
-export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
-  const dv = new DataView(buf);
-  // sizeof_hdr is 348; if it doesn't read as 348 either endianness is swapped.
-  let little = true;
-  let sizeof = dv.getInt32(0, true);
-  if (sizeof !== 348) {
-    sizeof = dv.getInt32(0, false);
-    if (sizeof !== 348) throw new Error("dmi: not a NIfTI-1 file (bad sizeof_hdr)");
-    little = false;
-  }
-  const i16 = (o: number) => dv.getInt16(o, little);
-  const f32 = (o: number) => dv.getFloat32(o, little);
-  const dims: number[] = [];
-  for (let i = 0; i < 8; i++) dims.push(i16(40 + i * 2));
-  const datatype = i16(70);
-  const bitpix = i16(72);
-  const voxOffset = f32(108);
-  // srow_x/y/z at 280/296/312 (4 floats each) give the voxel->world affine.
-  const affine = new Float64Array(16);
-  affine[15] = 1;
-  const sformCode = i16(254);
-  if (sformCode > 0) {
-    for (let r = 0; r < 3; r++)
-      for (let c = 0; c < 4; c++) affine[r * 4 + c] = f32(280 + r * 16 + c * 4);
-  } else if (i16(252) > 0) {
-    // Without an sform the qform holds it: a rotation as quaternion (b, c, d at
-    // 256), the voxel sizes (pixdim[1..3] at 80) and the offsets (at 268).
-    let [b, c, d] = [f32(256), f32(260), f32(264)];
-    let a = 1 - (b * b + c * c + d * d);
-    if (a < 1e-7) {
-      // A half turn: (b, c, d) is the whole unit quaternion.
-      const norm = Math.hypot(b, c, d);
-      [a, b, c, d] = [0, b / norm, c / norm, d / norm];
-    } else {
-      a = Math.sqrt(a);
-    }
-    const rot = [
-      a * a + b * b - c * c - d * d, 2 * (b * c - a * d), 2 * (b * d + a * c),
-      2 * (b * c + a * d), a * a + c * c - b * b - d * d, 2 * (c * d - a * b),
-      2 * (b * d - a * c), 2 * (c * d + a * b), a * a + d * d - b * b - c * c,
-    ];
-    // pixdim[0] (qfac) of -1 mirrors the third voxel axis.
-    const size = [f32(80), f32(84), f32(88) * (f32(76) < 0 ? -1 : 1)];
-    for (let r = 0; r < 3; r++) {
-      for (let col = 0; col < 3; col++) affine[r * 4 + col] = rot[r * 3 + col] * size[col];
-      affine[r * 4 + 3] = f32(268 + r * 4);
-    }
-  } else {
-    // Fall back to a pixdim scale (pixdim[1..3] at 80).
-    for (let i = 0; i < 3; i++) affine[i * 4 + i] = f32(80 + (i + 1) * 4) || 1;
-  }
-  return { dims, datatype, bitpix, voxOffset, affine, little };
-}
-
 /** Read the whole complex64 cube as interleaved [re, im] float32 in NIfTI
  *  (column-major, X fastest, T slowest) order. */
 function readComplexCube(buf: ArrayBuffer, h: Nifti1Header): Float32Array {
-  if (h.datatype !== DT_COMPLEX64) {
+  if (h.datatype !== NIFTI_COMPLEX64) {
     throw new Error(`dmi: expected complex64 NIfTI (datatype 32), got ${h.datatype}`);
   }
   const [, X, Y, Z, T] = h.dims;
-  const n = X * Y * Z * (T || 1);
-  const off = h.voxOffset || 352;
-  if (h.little) {
-    // Zero-copy view of the interleaved re/im float32 pairs.
-    return new Float32Array(buf, off, n * 2);
-  }
-  const out = new Float32Array(n * 2);
-  const dv = new DataView(buf);
-  for (let i = 0; i < n * 2; i++) out[i] = dv.getFloat32(off + i * 4, false);
-  return out;
+  return float32At(buf, h.voxOffset || NIFTI_HEADER_BYTES, X * Y * Z * (T || 1) * 2, h.little);
 }
 
 function nextPow2(n: number): number {
@@ -211,32 +73,6 @@ function affineSpanMm(a: Float64Array, dims: [number, number, number]): number {
     if (s > span) span = s;
   }
   return span;
-}
-
-/** Centred isotropic voxel->world (RAS) affine: `fovMm` across the largest
- *  matrix dimension, orientation signs from `orient` (the source affine's
- *  diagonal), volume centred on the origin. */
-function centredAffine(
-  X: number,
-  Y: number,
-  Z: number,
-  fovMm: number,
-  orient: Float64Array,
-): Float64Array {
-  const vox = fovMm / Math.max(X, Y, Z);
-  const dims = [X, Y, Z];
-  const signs = [
-    Math.sign(orient[0]) || -1,
-    Math.sign(orient[5]) || 1,
-    Math.sign(orient[10]) || 1,
-  ];
-  const a = new Float64Array(16);
-  a[15] = 1;
-  for (let i = 0; i < 3; i++) {
-    a[i * 4 + i] = signs[i] * vox;
-    a[i * 4 + 3] = (-signs[i] * vox * (dims[i] - 1)) / 2; // centre on origin
-  }
-  return a;
 }
 
 export interface DmiLoad {
@@ -355,7 +191,11 @@ export async function loadDmi(
   const aff =
     affineSpanMm(h.affine, [X, Y, Z]) >= PLACEHOLDER_FOV_MM
       ? h.affine
-      : centredAffine(X, Y, Z, meta.fovMm ?? 220, h.affine);
+      : centredAffine([X, Y, Z], Array(3).fill((meta.fovMm ?? 220) / Math.max(X, Y, Z)), [
+          Math.sign(h.affine[0]) || -1,
+          Math.sign(h.affine[5]) || 1,
+          Math.sign(h.affine[10]) || 1,
+        ]);
 
   const cube: SpectraCube = {
     name,
@@ -385,54 +225,7 @@ export async function loadDmi(
     dataOffset: 0,
   };
 
-  const baseImage = buildNifti3dFloat32(total, [X, Y, Z], aff, `${name}_signal`);
+  const baseImage = float32NiftiFile(total, [X, Y, Z], aff, `${name}_signal`);
   return { cube, baseImage, baseName: `${name}_signal` };
-}
-
-/** Synthesize a minimal NIfTI-1 (.nii) File from a 3D float32 volume in
- *  [Z,Y,X]-slowest order (NIfTI column-major X-fastest), for NiiVue. */
-export function buildNifti3dFloat32(
-  data: Float32Array, // indexed (z*Y+y)*X+x
-  [X, Y, Z]: [number, number, number],
-  affine: Float64Array,
-  descrip: string,
-): File {
-  const HDR = 352;
-  const out = new ArrayBuffer(HDR + data.length * 4);
-  const dv = new DataView(out);
-  dv.setInt32(0, 348, true); // sizeof_hdr
-  dv.setInt16(40, 3, true); // dim[0] = 3
-  dv.setInt16(42, X, true);
-  dv.setInt16(44, Y, true);
-  dv.setInt16(46, Z, true);
-  dv.setInt16(48, 1, true);
-  dv.setInt16(50, 1, true);
-  dv.setInt16(52, 1, true);
-  dv.setInt16(54, 1, true);
-  dv.setInt16(70, DT_FLOAT32, true); // datatype float32
-  dv.setInt16(72, 32, true); // bitpix
-  dv.setFloat32(76, 0, true); // slice_start
-  dv.setFloat32(80, 1, true); // pixdim[0]
-  // Column norms, not the diagonal: a rotated or transposed affine has zeros on
-  // the diagonal and would report a 1 mm voxel.
-  for (let c = 0; c < 3; c++) {
-    const mm = Math.hypot(affine[c], affine[4 + c], affine[8 + c]) || 1;
-    dv.setFloat32(84 + c * 4, mm, true); // pixdim[1..3]
-  }
-  dv.setFloat32(108, HDR, true); // vox_offset
-  dv.setFloat32(112, 1, true); // scl_slope
-  // sform: copy the source affine so the base image and cube share geometry.
-  dv.setInt16(254, 1, true); // sform_code = SCANNER_ANAT
-  for (let r = 0; r < 3; r++)
-    for (let c = 0; c < 4; c++) dv.setFloat32(280 + r * 16 + c * 4, affine[r * 4 + c], true);
-  // magic "n+1\0"
-  dv.setUint8(344, 0x6e);
-  dv.setUint8(345, 0x2b);
-  dv.setUint8(346, 0x31);
-  dv.setUint8(347, 0x00);
-  // data: NIfTI is X-fastest; our `data` is already (z*Y+y)*X+x = X-fastest.
-  new Float32Array(out, HDR).set(data);
-  void descrip;
-  return new File([out], `${descrip}.nii`);
 }
 

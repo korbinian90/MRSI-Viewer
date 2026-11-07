@@ -9,7 +9,8 @@
 // SequenceDescriptionAdditional, so that block is read as well.
 
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
-import { parseIsmrmrdMeta, type DicomProvenanceFields } from "./provenance";
+import { parseIsmrmrdMeta } from "./dicomHead";
+import type { DicomProvenanceFields } from "./provenance";
 
 // The functional groups precede the pixel or spectroscopy data, and a slice of
 // this size holds them for a multi-frame series of any practical frame count.

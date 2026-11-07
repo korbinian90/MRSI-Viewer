@@ -23,9 +23,14 @@ export async function parseDicomHead(file: File, maxBytes: number): Promise<Data
   } catch {
     return null;
   }
-  if (!isDicom(head)) return null;
+  return isDicom(head) ? parseDicomBytes(head) : null;
+}
+
+/** Parse DICOM bytes, up to `untilTag` when given. A cut inside the data set
+ *  yields the elements parsed before it; null when nothing could be parsed. */
+export function parseDicomBytes(bytes: Uint8Array, untilTag?: string): DataSet | null {
   try {
-    return dicomParser.parseDicom(head);
+    return dicomParser.parseDicom(bytes, untilTag ? { untilTag } : undefined);
   } catch (e: unknown) {
     return (e as { dataSet?: DataSet }).dataSet ?? null;
   }
@@ -78,4 +83,18 @@ export function extractSdiXml(inner: DataSet | undefined): string | null {
 /** The SDI XML of the first frame of a multi-frame object, or null. */
 export function firstFrameSdiXml(ds: DataSet): string | null {
   return extractSdiXml(ds.elements["x52009230"]?.items?.[0]?.dataSet);
+}
+
+/** Parse the ISMRMRD MetaAttributes XML FIRE attaches to each image:
+ *  `<meta><name>K</name><value>v1</value><value>v2</value></meta>...`. */
+export function parseIsmrmrdMeta(xml: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const metaRe = /<meta>([\s\S]*?)<\/meta>/g;
+  for (const m of xml.matchAll(metaRe)) {
+    const name = m[1].match(/<name>([^<]*)<\/name>/)?.[1]?.trim();
+    if (!name) continue;
+    const values = [...m[1].matchAll(/<value>([^<]*)<\/value>/g)].map((v) => v[1].trim());
+    out.set(name, values);
+  }
+  return out;
 }

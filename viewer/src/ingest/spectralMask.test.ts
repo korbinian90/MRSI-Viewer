@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { FieldMap } from "./b0Display";
-import { invertAffine4 } from "./spectra";
+import { invertAffine4 } from "./affine";
 import { maskFromMap, maskMapName } from "./spectralMask";
 import { mapLabels } from "../ui/mapSources";
 

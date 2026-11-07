@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { parseNifti1Header } from "./dmi";
+import { parseNifti1Header } from "./nifti";
 import { ppmAxis, voxelSpectrum, type SpectraCube } from "./spectra";
 import {
   buildSpectralVolume,

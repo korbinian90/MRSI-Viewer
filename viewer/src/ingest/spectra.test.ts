@@ -12,7 +12,7 @@ import {
   voxelSpectrum,
   type SpectraCube,
 } from "./spectra";
-import { ascii, bytes, el, elLong, sq1, sqItem, u16, u32 } from "./dicomFixture";
+import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem, u16, u32 } from "./dicomFixture";
 
 /** Minimal SpectraCube literal for the pure ppm / geometry helpers. */
 function cube(partial: Partial<SpectraCube>): SpectraCube {
@@ -190,7 +190,7 @@ describe("checkSpectralGrids", () => {
 // out of the shared group. Reading only the shared group yields a null grid,
 // which silently demotes voxel picking to the proportional fallback.
 
-function enhancedMrFile(): File {
+function enhancedMrFile(zs = [30, 35, 40]): File {
   const pixelMeasures = sq1(
     0x0028,
     0x9110,
@@ -209,7 +209,7 @@ function enhancedMrFile(): File {
 
   // Three frames, each carrying its own geometry. The shared group is present
   // but deliberately holds none of it.
-  const frames = [30, 35, 40].map((z) =>
+  const frames = zs.map((z) =>
     sqItem(bytes(planePos(z), planeOrient, pixelMeasures)),
   );
   const perFrame = elLong(0x5200, 0x9230, "SQ", bytes(...frames));
@@ -223,18 +223,22 @@ function enhancedMrFile(): File {
     perFrame,
   );
 
-  const ts = "1.2.840.10008.1.2.1\0"; // Explicit VR Little Endian
-  const tsEl = el(0x0002, 0x0010, "UI", ascii(ts));
-  const meta = bytes(el(0x0002, 0x0000, "UL", u32(tsEl.length)), tsEl);
-  const all = Uint8Array.from(bytes(new Array(128).fill(0), ascii("DICM"), meta, dataset));
-  // jsdom's Blob.slice() has no arrayBuffer(), so back the File structurally.
-  return {
-    name: "PatrefImage.dcm",
-    size: all.length,
-    slice: (start: number, end: number) => ({
-      arrayBuffer: async () => all.slice(start, end).buffer,
-    }),
-  } as unknown as File;
+  return fileFromBytes("PatrefImage.dcm", part10(dataset));
+}
+
+/** One slice of a classic MR Image series (VE): 5 columns, 4 rows, pixel
+ *  spacing 2 (rows) by 3 (columns), 5 mm slices, axial. */
+function imageSliceFile(ipp: number[]): File {
+  const dataset = bytes(
+    el(0x0008, 0x0016, "UI", ascii("1.2.840.10008.5.1.4.1.1.4\0")),
+    el(0x0018, 0x0050, "DS", ascii("5")),
+    el(0x0020, 0x0032, "DS", ascii(ipp.join("\\"))),
+    el(0x0020, 0x0037, "DS", ascii("1\\0\\0\\0\\1\\0")),
+    el(0x0028, 0x0010, "US", u16(4)),
+    el(0x0028, 0x0011, "US", u16(5)),
+    el(0x0028, 0x0030, "DS", ascii("2\\3")),
+  );
+  return fileFromBytes(`image_${ipp[2]}.IMA`, part10(dataset));
 }
 
 /**
@@ -275,19 +279,7 @@ function spectroscopyFile(): File {
     elLong(0x5600, 0x0020, "OF", data),
   );
 
-  const ts = "1.2.840.10008.1.2.1\0";
-  const tsEl = el(0x0002, 0x0010, "UI", ascii(ts));
-  const meta = bytes(el(0x0002, 0x0000, "UL", u32(tsEl.length)), tsEl);
-  const all = Uint8Array.from(
-    bytes(new Array(128).fill(0), ascii("DICM"), meta, dataset),
-  );
-  return {
-    name: "MRSpectroscopy_proto_Spectra_00001.dcm",
-    size: all.length,
-    slice: (start: number, end: number) => ({
-      arrayBuffer: async () => all.slice(start, end).buffer,
-    }),
-  } as unknown as File;
+  return fileFromBytes("MRSpectroscopy_proto_Spectra_00001.dcm", part10(dataset));
 }
 
 /** Siemens CSA header (SV10) holding string items. */
@@ -312,7 +304,7 @@ function csaHeader(items: Record<string, string[]>): number[] {
  * frequency-domain points, its position and orientation only in the CSA header
  * (0029,1110). Sample t of voxel v reads 100 * slice + 10 * v + t.
  */
-function csaSliceFile(slice: number, ipp: number[]): File {
+function csaSliceFile(slice: number, ipp: number[], stdTags = false): File {
   const f32 = (v: number) => {
     const b = new Uint8Array(4);
     new DataView(b.buffer).setFloat32(0, v, true);
@@ -326,25 +318,17 @@ function csaSliceFile(slice: number, ipp: number[]): File {
     DataPointColumns: ["4"],
     PixelSpacing: ["3", "2"],
     SliceThickness: ["5"],
-    ImagePositionPatient: ipp.map(String),
-    ImageOrientationPatient: ["1", "0", "0", "0", "1", "0"],
+    ...(stdTags ? {} : { ImagePositionPatient: ipp.map(String), ImageOrientationPatient: ["1", "0", "0", "0", "1", "0"] }),
   });
   const dataset = bytes(
     el(0x0008, 0x0016, "UI", ascii("1.3.12.2.1107.5.9.1\0")),
+    ...(stdTags ? [el(0x0020, 0x0032, "DS", ascii(ipp.join("\\"))), el(0x0020, 0x0037, "DS", ascii("1\\0\\0\\0\\1\\0"))] : []),
     elLong(0x0029, 0x1110, "OB", csa.length % 2 ? [...csa, 0] : csa),
     // Filler so the data tag sits past byte 4096; zeros never match the pattern.
     elLong(0x0029, 0x1220, "OB", new Array(4300).fill(0)),
     elLong(0x7fe1, 0x1010, "OB", data),
   );
-  const ts = "1.2.840.10008.1.2.1\0";
-  const tsEl = el(0x0002, 0x0010, "UI", ascii(ts));
-  const meta = bytes(el(0x0002, 0x0000, "UL", u32(tsEl.length)), tsEl);
-  const all = Uint8Array.from(bytes(new Array(128).fill(0), ascii("DICM"), meta, dataset));
-  return {
-    name: `slice${slice}.IMA`,
-    size: all.length,
-    slice: (start: number, end: number) => ({ arrayBuffer: async () => all.slice(start, end).buffer }),
-  } as unknown as File;
+  return fileFromBytes(`slice${slice}.IMA`, part10(dataset));
 }
 
 describe("classic CSA spectroscopy geometry", () => {
@@ -358,6 +342,21 @@ describe("classic CSA spectroscopy geometry", () => {
     expect(mmToCube(cube, [7, 15.5, 35])).toEqual([1, 1, 1]);
     const s = await voxelSpectrum(cube, 1, 1, 1);
     expect(Array.from(s.real)).toEqual([130, 131, 132, 133]);
+  });
+
+  it("takes the position and orientation from the standard tags when they are there", async () => {
+    const cube = await loadSpectraCube([csaSliceFile(1, [-10, -20, 35], true), csaSliceFile(0, [-10, -20, 30], true)], "Spectra");
+    expect(Array.from(cube.voxelToRasMm!, (v) => v + 0)).toEqual([-2, 0, 0, 9, 0, -3, 0, 18.5, 0, 0, 5, 30, 0, 0, 0, 1]);
+  });
+
+  it("steps one slice thickness along the normal for a single slice", async () => {
+    const cube = await loadSpectraCube([csaSliceFile(0, [-10, -20, 30])], "Spectra");
+    expect(cube.voxelToRasMm![10]).toBe(5);
+  });
+
+  it("steps one slice thickness along the normal when the slices share one position", async () => {
+    const cube = await loadSpectraCube([csaSliceFile(0, [-10, -20, 30]), csaSliceFile(1, [-10, -20, 30])], "Spectra");
+    expect(cube.voxelToRasMm![10]).toBe(5);
   });
 });
 
@@ -387,6 +386,27 @@ describe("loadGridGeometry", () => {
     const c = cube({ shape: [5, 4, 3, 8] });
     expect(mmToCubeViaGrid(g!, c, [-13, -22, 35])).toEqual([1, 1, 1]);
     expect(mmToCubeViaGrid(g!, c, [-10, -20, 30])).toEqual([0, 0, 0]);
+  });
+
+  it("steps one slice thickness along the normal when every frame repeats one position", async () => {
+    const g = await loadGridGeometry([enhancedMrFile([30, 30, 30])]);
+    const c = cube({ shape: [5, 4, 3, 8] });
+    expect(mmToCubeViaGrid(g!, c, [-10, -20, 40])).toEqual([0, 0, 2]);
+  });
+
+  it("orders a classic one-file-per-slice series along the slice normal", async () => {
+    const g = await loadGridGeometry([imageSliceFile([10, 20, 35]), imageSliceFile([10, 20, 30])]);
+    expect(g!.dims).toEqual([5, 4, 2]);
+    const c = cube({ shape: [5, 4, 2, 8] });
+    expect(mmToCubeViaGrid(g!, c, [-10, -20, 30])).toEqual([0, 0, 0]);
+    expect(mmToCubeViaGrid(g!, c, [-13, -22, 35])).toEqual([1, 1, 1]);
+  });
+
+  it("gives a single classic slice its slice thickness", async () => {
+    const g = await loadGridGeometry([imageSliceFile([10, 20, 30])]);
+    const c = cube({ shape: [5, 4, 1, 8] });
+    expect(mmToCubeViaGrid(g!, c, [-10, -20, 32])).toEqual([0, 0, 0]);
+    expect(mmToCubeViaGrid(g!, c, [-10, -20, 33])).toBeNull();
   });
 });
 

@@ -13,10 +13,11 @@
 //   <run>/Parameters.mat                             the run's settings: lipid removal, alignment
 //
 // The layout names no processing, so the WALRUS or L2 label comes from Parameters.mat.
-import { parseNifti1Header, readNiftiBuffer } from "./dmi";
+import { float32At, NIFTI_HEADER_BYTES, parseNifti1Header, readNiftiBuffer, type Nifti1Header } from "./nifti";
 import { matPath, matScalar, readMatFile } from "./matfile";
-import { invertAffine4, type SpectraCube } from "./spectra";
-import type { Fitter } from "./variants";
+import { invertAffine4 } from "./affine";
+import type { SpectraCube } from "./spectra";
+import { FITTER_ORDER, FITTERS, type Fitter } from "./variants";
 
 export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb";
 
@@ -35,7 +36,7 @@ export interface Part1Settings {
   b0Corrected: boolean;
 }
 
-const FITTER_OF_FOLDER: Record<string, Fitter> = { SpatialRegu: "spreg", PHIVE: "phive" };
+const FITTER_OF_FOLDER: Record<string, Fitter> = Object.fromEntries(FITTER_ORDER.map((f) => [FITTERS[f].outward, f]));
 
 const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd_clip|sd|crlb)_map\.(nii|nii\.gz|mnc)$/;
 /** Part2's quality- and outlier-clipped LCModel maps. */
@@ -225,16 +226,12 @@ export async function loadSpecMap(real: File, imag: File | null, name: string, l
   return cube;
 }
 
-function floatVolume(buf: ArrayBuffer, h: ReturnType<typeof parseNifti1Header>, name: string): Float32Array {
+function floatVolume(buf: ArrayBuffer, h: Nifti1Header, name: string): Float32Array {
   if (h.datatype !== 16) throw new Error(`${name}: expected float32 data (datatype 16), got ${h.datatype}`);
   const n = h.dims[1] * h.dims[2] * h.dims[3] * h.dims[4];
-  const off = h.voxOffset > 0 ? h.voxOffset : 352;
+  const off = h.voxOffset > 0 ? h.voxOffset : NIFTI_HEADER_BYTES;
   if (off + n * 4 > buf.byteLength) {
     throw new Error(`${name}: NIfTI data is truncated (${buf.byteLength - off} of ${n * 4} bytes)`);
   }
-  if (h.little) return off % 4 === 0 ? new Float32Array(buf, off, n) : new Float32Array(buf.slice(off, off + n * 4));
-  const dv = new DataView(buf);
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) out[i] = dv.getFloat32(off + i * 4, false);
-  return out;
+  return float32At(buf, off, n, h.little);
 }

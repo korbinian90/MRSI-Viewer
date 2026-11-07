@@ -12,8 +12,7 @@ import {
   DENOISED_SPECTRA,
   fitterOf,
   FITTER_ORDER,
-  stripFitter,
-  stripVariant,
+  seriesBase,
   variantOf,
   VARIANT_LABELS,
   VARIANT_ORDER,
@@ -94,14 +93,14 @@ const KIND_LABEL: Record<SeriesKind, string> = {
 };
 
 function kindOf(name: string): Exclude<SeriesKind, "residual"> {
-  const base = stripVariant(stripFitter(name));
+  const base = seriesBase(name);
   if (base === "Spectra_window") return "window";
   if (base === "Fits") return "fit";
   if (base === "Baselines") return "baseline";
   return "spectrum";
 }
 
-const isPlainSpectra = (name: string) => stripVariant(stripFitter(name)) === "Spectra";
+const isPlainSpectra = (name: string) => seriesBase(name) === "Spectra";
 
 /** Order of the spectra: the denoised DMI series, then the suppressed ones, the unsuppressed last. */
 function spectrumRank(name: string): number {
