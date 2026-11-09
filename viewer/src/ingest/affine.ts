@@ -11,6 +11,17 @@ export function applyAffine(m: Float64Array, p: readonly number[]): Vec3 {
   ];
 }
 
+/** The affine `a · b`: `b` first, then `a`. */
+export function multiplyAffine(a: Float64Array, b: Float64Array): Float64Array {
+  const out = new Float64Array(16);
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      out[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c];
+    }
+  }
+  return out;
+}
+
 /** The inverse affine, or null when M is singular. */
 export function invertAffine4(m: Float64Array): Float64Array | null {
   const a = m[0], b = m[1], c = m[2];

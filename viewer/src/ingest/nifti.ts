@@ -1,6 +1,8 @@
 // NIfTI-1: reading plain or gzipped files, the header, scalar volumes, and
 // writing the volumes the viewer builds in memory for NiiVue.
 
+import { multiplyAffine } from "./affine";
+
 export const NIFTI_HEADER_BYTES = 352;
 
 /** Datatypes the viewer writes: code and bits per voxel. */
@@ -211,6 +213,26 @@ export function shiftNifti(buf: ArrayBuffer, h: Nifti1Header, shift: readonly nu
     for (const o of [268 + r * 4, 292 + r * 16]) dv.setFloat32(o, dv.getFloat32(o, h.little) + shift[r], h.little);
   }
   return out;
+}
+
+/** `buf` with the affine `m · affine` as its sform; the qform is dropped, so
+ *  every reader takes the sform. */
+export function transformNifti(buf: ArrayBuffer, h: Nifti1Header, m: Float64Array): ArrayBuffer {
+  const out = buf.slice(0);
+  const dv = new DataView(out);
+  const affine = multiplyAffine(m, h.affine);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) dv.setFloat32(280 + r * 16 + c * 4, affine[r * 4 + c], h.little);
+  }
+  dv.setInt16(254, Math.max(1, dv.getInt16(254, h.little), dv.getInt16(252, h.little)), h.little); // sform_code
+  dv.setInt16(252, 0, h.little); // qform_code
+  return out;
+}
+
+/** `file` with its affine `m · affine`, as an uncompressed NIfTI file. */
+export async function transformNiftiFile(file: File, m: Float64Array): Promise<File> {
+  const buf = await readNiftiBuffer(file);
+  return new File([transformNifti(buf, parseNifti1Header(buf), m)], file.name.replace(/\.gz$/i, ""));
 }
 
 /** `file` moved by `shift` world mm, as an uncompressed NIfTI file. */

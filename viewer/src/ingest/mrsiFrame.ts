@@ -17,7 +17,7 @@ import {
   spatialDims,
   writeNiftiHeader,
 } from "./nifti";
-import { applyAffine, invertAffine4, type Vec3 } from "./affine";
+import { applyAffine, invertAffine4, multiplyAffine, type Vec3 } from "./affine";
 
 /** A voxel grid: voxel -> world RAS mm (row-major 4x4) and its dimensions. */
 export interface Grid {
@@ -45,6 +45,46 @@ export function sameAxes(a: Float64Array, b: Float64Array, tolerance = 1e-6): bo
     if (!found) return false;
   }
   return true;
+}
+
+const det3 = (m: number[]) =>
+  m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+
+/**
+ * The world transform that turns the MRSI grid onto the world axes nearest to
+ * its own, about the grid's centre: a rotation, applied to every image alike,
+ * that shows the MRSI slab unrotated. Each voxel axis keeps its size and goes
+ * to the world axis and direction closest to it.
+ */
+export function unrotation(mrsi: Grid): Float64Array {
+  const inv = invertAffine4(mrsi.affine);
+  if (!inv) throw new Error("the MRSI grid has no invertible geometry");
+  const unit = [0, 1, 2].map((c) => {
+    const v = column(mrsi.affine, c);
+    return v.map((x) => x / norm(v));
+  });
+  const handed = Math.sign(det3([0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => mrsi.affine[i])));
+  // The signed axis permutation closest to the grid's directions, of the same
+  // handedness, so the result is a rotation and never a mirror.
+  let best: { axis: number[]; sign: number[]; score: number } | null = null;
+  for (const axis of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+    for (let flips = 0; flips < 8; flips++) {
+      const sign = [0, 1, 2].map((c) => ((flips >> c) & 1 ? -1 : 1));
+      const p = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+      axis.forEach((r, c) => (p[r * 3 + c] = sign[c]));
+      if (Math.sign(det3(p)) !== handed) continue;
+      const score = axis.reduce((s, r, c) => s + sign[c] * unit[c][r], 0);
+      if (!best || score > best.score) best = { axis, sign, score };
+    }
+  }
+  const straight = new Float64Array(16);
+  straight[15] = 1;
+  best!.axis.forEach((r, c) => (straight[r * 4 + c] = best!.sign[c] * norm(column(mrsi.affine, c))));
+  const centre = mrsi.dims.map((n) => (n - 1) / 2);
+  const at = applyAffine(mrsi.affine, centre);
+  const moved = applyAffine(straight, centre);
+  for (let r = 0; r < 3; r++) straight[r * 4 + 3] = at[r] - moved[r];
+  return multiplyAffine(straight, inv);
 }
 
 /** The odd integer nearest to `x`, at least 1. */

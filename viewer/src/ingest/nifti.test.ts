@@ -1,7 +1,16 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { classify } from "./classify";
-import { float32NiftiFile, NIFTI_HEADER_BYTES, parseNifti1Header, readNiftiHeadBuffer, shiftNifti, writeNiftiHeader } from "./nifti";
+import {
+  float32NiftiFile,
+  NIFTI_HEADER_BYTES,
+  parseNifti1Header,
+  readNiftiHeadBuffer,
+  shiftNifti,
+  transformNifti,
+  writeNiftiHeader,
+} from "./nifti";
+import { multiplyAffine } from "./affine";
 
 const AFFINE = new Float64Array([0, -3, 0, 40, 2, 0, 0, -50, 0, 0, 4, -20, 0, 0, 0, 1]);
 
@@ -46,6 +55,21 @@ describe("NIfTI-1 header", () => {
     writeNiftiHeader(new DataView(buf), [2, 2, 1, 2], AFFINE, { code: 32, bits: 64 });
     const [r] = await classify([new File([await gzip(buf)], "reco_deuterium.nii.gz")]);
     expect(r.category).toBe("spectra-nifti");
+  });
+});
+
+describe("transformNifti", () => {
+  it("writes m . affine as the sform and drops the qform", async () => {
+    const buf = await float32NiftiFile(new Float32Array(8), [2, 2, 2], AFFINE, "v").arrayBuffer();
+    const dv = new DataView(buf);
+    dv.setInt16(252, 1, true); // a qform the transform would leave behind
+    dv.setInt16(254, 0, true); // and no sform yet
+    const m = new Float64Array([0, -1, 0, 5, 1, 0, 0, -2, 0, 0, 1, 3, 0, 0, 0, 1]);
+    const out = transformNifti(buf, parseNifti1Header(buf), m);
+    const h = parseNifti1Header(out);
+    expect(new DataView(out).getInt16(252, true)).toBe(0);
+    expect(Array.from(h.affine)).toEqual(Array.from(multiplyAffine(m, parseNifti1Header(buf).affine)));
+    expect(new Float32Array(out, NIFTI_HEADER_BYTES)).toEqual(new Float32Array(buf, NIFTI_HEADER_BYTES));
   });
 });
 
