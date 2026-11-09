@@ -143,7 +143,7 @@ describe("unrotation", () => {
 
   it("turns a tilted grid onto the nearest world axes about its centre, without mirroring", () => {
     const grid = tilted(20);
-    const r = unrotation(grid);
+    const r = unrotation(grid)!;
     const shown = multiplyAffine(r, grid.affine);
     // Each voxel axis along its nearest world axis and direction, sizes kept.
     const straight = affine([[-3, 0, 0, 0], [0, 3, 0, 0], [0, 0, 5, 0]]);
@@ -154,17 +154,29 @@ describe("unrotation", () => {
   });
 
   it("leaves a grid on the world axes as it is", () => {
-    const r = unrotation(MRSI);
+    const r = unrotation(MRSI)!;
     Array.from(r).forEach((v, i) => expect(v).toBeCloseTo([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1][i], 12));
   });
 
   it("takes the other axis past 45 degrees, still a rotation", () => {
     const grid = tilted(60);
-    const shown = multiplyAffine(unrotation(grid), grid.affine);
+    const shown = multiplyAffine(unrotation(grid)!, grid.affine);
     // The voxel y axis now runs along world z, the voxel z axis along -y.
     expect(shown[9]).toBeCloseTo(3, 9);
     expect(shown[6]).toBeCloseTo(-5, 9);
-    expect(det(unrotation(grid))).toBeCloseTo(1, 9);
+    expect(det(unrotation(grid)!)).toBeCloseTo(1, 9);
+  });
+
+  it("only turns a sheared grid, keeping distances", () => {
+    const r = unrotation({ affine: affine([[2, 1, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0]]), dims: [4, 4, 4] })!;
+    const a = applyAffine(r, [10, -3, 7]);
+    const b = applyAffine(r, [-2, 5, 1]);
+    expect(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])).toBeCloseTo(Math.hypot(12, -8, 6), 9);
+    expect(det(r)).toBeCloseTo(1, 9);
+  });
+
+  it("is null for a grid without invertible geometry", () => {
+    expect(unrotation({ affine: affine([[2, 0, 0, 0], [0, 0, 0, 0], [0, 0, 2, 0]]), dims: [4, 4, 4] })).toBeNull();
   });
 });
 

@@ -255,7 +255,7 @@
     else if (e.key.toUpperCase() === "V" && !e.repeat && !e.shiftKey) {
       viewMode = VIEW_CYCLE[(VIEW_CYCLE.indexOf(viewMode) + 1) % VIEW_CYCLE.length];
     } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid) {
-      const modes = FRAME_MODES.map(([m]) => m);
+      const modes = FRAME_MODES.map(([m]) => m).filter((m) => m !== "unrotated" || unrotated);
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
     }
   }
@@ -1651,7 +1651,8 @@
   });
 
   /** World to screen in the "unrotated" frame: the MRSI grid straightened. */
-  const displayTransform = $derived(frameMode === "unrotated" && mrsiGrid ? unrotation(mrsiGrid) : null);
+  const unrotated = $derived(mrsiGrid ? unrotation(mrsiGrid) : null);
+  const displayTransform = $derived(frameMode === "unrotated" ? unrotated : null);
 
   /** The base image on screen: resliced onto the MRSI axes once that is ready. */
   const shownBase = $derived.by((): AnatomicalVolume | null => {
@@ -2397,7 +2398,7 @@
           Frame
           <select bind:value={frameMode} disabled={!mrsiGrid}>
             {#each FRAME_MODES as [m, label]}
-              <option value={m}>{label}</option>
+              <option value={m} disabled={m === "unrotated" && !unrotated}>{label}</option>
             {/each}
           </select>
         </label>

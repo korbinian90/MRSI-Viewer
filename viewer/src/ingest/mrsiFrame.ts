@@ -17,7 +17,7 @@ import {
   spatialDims,
   writeNiftiHeader,
 } from "./nifti";
-import { applyAffine, invertAffine4, multiplyAffine, type Vec3 } from "./affine";
+import { applyAffine, invertAffine4, type Vec3 } from "./affine";
 
 /** A voxel grid: voxel -> world RAS mm (row-major 4x4) and its dimensions. */
 export interface Grid {
@@ -49,23 +49,27 @@ export function sameAxes(a: Float64Array, b: Float64Array, tolerance = 1e-6): bo
 
 const det3 = (m: number[]) =>
   m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /**
- * The world transform that turns the MRSI grid onto the world axes nearest to
- * its own, about the grid's centre: a rotation, applied to every image alike,
- * that shows the MRSI slab unrotated. Each voxel axis keeps its size and goes
- * to the world axis and direction closest to it.
+ * The world rotation, about the MRSI grid's centre, that turns the grid onto
+ * the world axes nearest to its own: applied to every image alike, it shows the
+ * MRSI slab unrotated. Each voxel axis goes to the world axis and direction
+ * closest to it, never mirrored; a sheared grid keeps its shear. Null for a
+ * grid without invertible geometry.
  */
-export function unrotation(mrsi: Grid): Float64Array {
-  const inv = invertAffine4(mrsi.affine);
-  if (!inv) throw new Error("the MRSI grid has no invertible geometry");
-  const unit = [0, 1, 2].map((c) => {
-    const v = column(mrsi.affine, c);
-    return v.map((x) => x / norm(v));
-  });
+export function unrotation(mrsi: Grid): Float64Array | null {
+  if (!invertAffine4(mrsi.affine)) return null;
   const handed = Math.sign(det3([0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => mrsi.affine[i])));
-  // The signed axis permutation closest to the grid's directions, of the same
-  // handedness, so the result is a rotation and never a mirror.
+  // The grid's own orthonormal axes, of its handedness.
+  const scaled = (v: Vec3, k: number) => v.map((x) => x * k) as Vec3;
+  const u0 = scaled(column(mrsi.affine, 0), 1 / norm(column(mrsi.affine, 0)));
+  const c1 = column(mrsi.affine, 1);
+  const r1 = c1.map((x, i) => x - dot(c1, u0) * u0[i]) as Vec3;
+  const u1 = scaled(r1, 1 / norm(r1));
+  const unit = [u0, u1, scaled(cross(u0, u1), handed)];
+  // The signed axis permutation closest to them, of the same handedness.
   let best: { axis: number[]; sign: number[]; score: number } | null = null;
   for (const axis of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
     for (let flips = 0; flips < 8; flips++) {
@@ -77,14 +81,16 @@ export function unrotation(mrsi: Grid): Float64Array {
       if (!best || score > best.score) best = { axis, sign, score };
     }
   }
-  const straight = new Float64Array(16);
-  straight[15] = 1;
-  best!.axis.forEach((r, c) => (straight[r * 4 + c] = best!.sign[c] * norm(column(mrsi.affine, c))));
-  const centre = mrsi.dims.map((n) => (n - 1) / 2);
-  const at = applyAffine(mrsi.affine, centre);
-  const moved = applyAffine(straight, centre);
-  for (let r = 0; r < 3; r++) straight[r * 4 + 3] = at[r] - moved[r];
-  return multiplyAffine(straight, inv);
+  // Rotation: each unit axis to its signed world axis.
+  const out = new Float64Array(16);
+  out[15] = 1;
+  best!.axis.forEach((r, c) => {
+    for (let k = 0; k < 3; k++) out[r * 4 + k] += best!.sign[c] * unit[c][k];
+  });
+  const centre = applyAffine(mrsi.affine, mrsi.dims.map((n) => (n - 1) / 2));
+  const turned = applyAffine(out, centre);
+  for (let r = 0; r < 3; r++) out[r * 4 + 3] = centre[r] - turned[r];
+  return out;
 }
 
 /** The odd integer nearest to `x`, at least 1. */

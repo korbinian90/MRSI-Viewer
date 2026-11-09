@@ -119,6 +119,9 @@
   /** Loads started so far, and the latest of them known to be on screen. */
   let loadsStarted = 0;
   let shownLoad = 0;
+  /** The load NiiVue works on: NiiVue keeps the volumes of the load that ends
+   *  last, so it is handed one at a time. */
+  let loadQueue: Promise<unknown> = Promise.resolve();
   /** Bumped to load again when a load settles on images no longer asked for. */
   let reloadTick = $state(0);
   /** What the newest load started was for. */
@@ -322,11 +325,19 @@
       startedAnatomicalKey = anatomicalKey;
       startedOverlayKey = overlayKey;
       startedDisplayKey = dk;
-      Promise.all(layers.map((l) => shownFile(l.url, transform, dk)))
-        .then((urls) => nv!.loadVolumes(layers.map((l, i) => ({ ...l, url: urls[i] }))))
-        .then(async () => {
-          // NiiVue can settle a later load first. Its volumes stay on screen,
-          // so an earlier load that settles after it changes nothing.
+      const files = Promise.all(layers.map((l) => shownFile(l.url, transform, dk)));
+      // A load overtaken before its turn is dropped.
+      const handed = loadQueue.then(async () => {
+        const urls = await files;
+        if (request !== loadsStarted) return false;
+        await nv!.loadVolumes(layers.map((l, i) => ({ ...l, url: urls[i] })));
+        return true;
+      });
+      loadQueue = handed.catch(() => undefined);
+      handed
+        .then(async (loaded) => {
+          if (!loaded) return;
+          // Loads end in the order they started; this guards the bookkeeping.
           if (request < shownLoad) return;
           shownLoad = request;
           loadedAnatomicalKey = anatomicalKey;
