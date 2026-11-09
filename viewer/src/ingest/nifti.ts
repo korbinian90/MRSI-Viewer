@@ -1,6 +1,8 @@
 // NIfTI-1: reading plain or gzipped files, the header, scalar volumes, and
 // writing the volumes the viewer builds in memory for NiiVue.
 
+import { multiplyAffine } from "./affine";
+
 export const NIFTI_HEADER_BYTES = 352;
 
 /** Datatypes the viewer writes: code and bits per voxel. */
@@ -83,6 +85,72 @@ function concat(chunks: Uint8Array[]): ArrayBuffer {
   return out.buffer;
 }
 
+/** Where a NIfTI-1 and a NIfTI-2 header keep their geometry: float and code
+ *  sizes, pixdim, the qform and sform codes, quatern_b..qoffset_z, srow_x. */
+interface FormLayout {
+  float: 4 | 8;
+  code: 2 | 4;
+  pixdim: number;
+  qcode: number;
+  scode: number;
+  quatern: number;
+  srow: number;
+}
+const NIFTI1_FORMS: FormLayout = { float: 4, code: 2, pixdim: 76, qcode: 252, scode: 254, quatern: 256, srow: 280 };
+const NIFTI2_FORMS: FormLayout = { float: 8, code: 4, pixdim: 104, qcode: 344, scode: 348, quatern: 352, srow: 400 };
+
+/** A header's form codes and its three affines: sform, qform and the voxel sizes alone. */
+function headerForms(dv: DataView, l: FormLayout, little: boolean) {
+  const f = (o: number) => (l.float === 4 ? dv.getFloat32(o, little) : dv.getFloat64(o, little));
+  const code = (o: number) => (l.code === 2 ? dv.getInt16(o, little) : dv.getInt32(o, little));
+  const pixdim = (i: number) => f(l.pixdim + i * l.float);
+  const blank = () => {
+    const a = new Float64Array(16);
+    a[15] = 1;
+    return a;
+  };
+  return {
+    qcode: code(l.qcode),
+    scode: code(l.scode),
+    sform(): Float64Array {
+      const a = blank();
+      for (let i = 0; i < 12; i++) a[i] = f(l.srow + i * l.float);
+      return a;
+    },
+    qform(): Float64Array {
+      // A rotation as quaternion (b, c, d), the voxel sizes and the offsets.
+      const q = (i: number) => f(l.quatern + i * l.float);
+      let [b, c, d] = [q(0), q(1), q(2)];
+      let a = 1 - (b * b + c * c + d * d);
+      if (a < 1e-7) {
+        // A half turn: (b, c, d) is the whole unit quaternion.
+        const norm = Math.hypot(b, c, d);
+        [a, b, c, d] = [0, b / norm, c / norm, d / norm];
+      } else {
+        a = Math.sqrt(a);
+      }
+      const rot = [
+        a * a + b * b - c * c - d * d, 2 * (b * c - a * d), 2 * (b * d + a * c),
+        2 * (b * c + a * d), a * a + c * c - b * b - d * d, 2 * (c * d - a * b),
+        2 * (b * d - a * c), 2 * (c * d + a * b), a * a + d * d - b * b - c * c,
+      ];
+      // A qfac of -1 mirrors the third voxel axis.
+      const size = [pixdim(1), pixdim(2), pixdim(3) * (pixdim(0) < 0 ? -1 : 1)];
+      const out = blank();
+      for (let r = 0; r < 3; r++) {
+        for (let col = 0; col < 3; col++) out[r * 4 + col] = rot[r * 3 + col] * size[col];
+        out[r * 4 + 3] = q(3 + r);
+      }
+      return out;
+    },
+    scale(): Float64Array {
+      const out = blank();
+      for (let i = 0; i < 3; i++) out[i * 4 + i] = pixdim(i + 1) || 1;
+      return out;
+    },
+  };
+}
+
 export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
   const dv = new DataView(buf);
   // sizeof_hdr is 348; if it doesn't read as 348 either endianness is swapped.
@@ -95,40 +163,8 @@ export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
   const f32 = (o: number) => dv.getFloat32(o, little);
   const dims: number[] = [];
   for (let i = 0; i < 8; i++) dims.push(i16(40 + i * 2));
-  // pixdim[0..7] start at 76: qfac, then the voxel sizes.
-  const pixdim = (i: number) => f32(76 + i * 4);
-  const affine = new Float64Array(16);
-  affine[15] = 1;
-  if (i16(254) > 0) {
-    // srow_x/y/z at 280/296/312.
-    for (let r = 0; r < 3; r++)
-      for (let c = 0; c < 4; c++) affine[r * 4 + c] = f32(280 + r * 16 + c * 4);
-  } else if (i16(252) > 0) {
-    // The qform: a rotation as quaternion (b, c, d at 256), the voxel sizes
-    // and the offsets (at 268).
-    let [b, c, d] = [f32(256), f32(260), f32(264)];
-    let a = 1 - (b * b + c * c + d * d);
-    if (a < 1e-7) {
-      // A half turn: (b, c, d) is the whole unit quaternion.
-      const norm = Math.hypot(b, c, d);
-      [a, b, c, d] = [0, b / norm, c / norm, d / norm];
-    } else {
-      a = Math.sqrt(a);
-    }
-    const rot = [
-      a * a + b * b - c * c - d * d, 2 * (b * c - a * d), 2 * (b * d + a * c),
-      2 * (b * c + a * d), a * a + c * c - b * b - d * d, 2 * (c * d - a * b),
-      2 * (b * d - a * c), 2 * (c * d + a * b), a * a + d * d - b * b - c * c,
-    ];
-    // A qfac of -1 mirrors the third voxel axis.
-    const size = [pixdim(1), pixdim(2), pixdim(3) * (pixdim(0) < 0 ? -1 : 1)];
-    for (let r = 0; r < 3; r++) {
-      for (let col = 0; col < 3; col++) affine[r * 4 + col] = rot[r * 3 + col] * size[col];
-      affine[r * 4 + 3] = f32(268 + r * 4);
-    }
-  } else {
-    for (let i = 0; i < 3; i++) affine[i * 4 + i] = pixdim(i + 1) || 1;
-  }
+  const forms = headerForms(dv, NIFTI1_FORMS, little);
+  const affine = forms.scode > 0 ? forms.sform() : forms.qcode > 0 ? forms.qform() : forms.scale();
   return { dims, datatype: i16(70), bitpix: i16(72), voxOffset: f32(108), affine, little };
 }
 
@@ -211,6 +247,43 @@ export function shiftNifti(buf: ArrayBuffer, h: Nifti1Header, shift: readonly nu
     for (const o of [268 + r * 4, 292 + r * 16]) dv.setFloat32(o, dv.getFloat32(o, h.little) + shift[r], h.little);
   }
   return out;
+}
+
+/**
+ * A NIfTI-1 or NIfTI-2 `buf` moved by the world transform `m`: the affine NiiVue
+ * draws it with becomes `m · affine`, written as the sform. For NIfTI-1 that is
+ * the qform when its code is the higher, else the sform, else the voxel sizes;
+ * for NIfTI-2 always the sform. The qform is dropped, so every reader takes the
+ * sform.
+ */
+export function transformNifti(buf: ArrayBuffer, m: Float64Array): ArrayBuffer {
+  const out = buf.slice(0);
+  const dv = new DataView(out);
+  const little = [348, 540].includes(dv.getInt32(0, true));
+  const size = dv.getInt32(0, little);
+  if (size !== 348 && size !== 540) throw new Error("not a NIfTI file (bad sizeof_hdr)");
+  const l = size === 348 ? NIFTI1_FORMS : NIFTI2_FORMS;
+  const forms = headerForms(dv, l, little);
+  const shown =
+    l === NIFTI2_FORMS || (forms.scode > 0 && forms.scode >= forms.qcode)
+      ? forms.sform()
+      : forms.qcode > 0
+        ? forms.qform()
+        : forms.scale();
+  const affine = multiplyAffine(m, shown);
+  for (let i = 0; i < 12; i++) {
+    if (l.float === 4) dv.setFloat32(l.srow + i * 4, affine[i], little);
+    else dv.setFloat64(l.srow + i * 8, affine[i], little);
+  }
+  const setCode = (o: number, v: number) => (l.code === 2 ? dv.setInt16(o, v, little) : dv.setInt32(o, v, little));
+  setCode(l.scode, Math.max(1, forms.qcode, forms.scode));
+  setCode(l.qcode, 0);
+  return out;
+}
+
+/** `file` moved by the world transform `m`, as an uncompressed NIfTI file. */
+export async function transformNiftiFile(file: File, m: Float64Array): Promise<File> {
+  return new File([transformNifti(await readNiftiBuffer(file), m)], file.name.replace(/\.gz$/i, ""));
 }
 
 /** `file` moved by `shift` world mm, as an uncompressed NIfTI file. */

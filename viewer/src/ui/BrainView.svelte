@@ -4,7 +4,9 @@
   // top with the given opacity + colormap. A 4D overlay shows its frame
   // `overlayFrame`. Reports voxel coordinates (in
   // *anatomical* RAS-voxel space and in *world* mm) back to the parent via
-  // an `onVoxelPick` callback whenever the user clicks on a slice.
+  // an `onVoxelPick` callback whenever the user clicks on a slice. A
+  // `display` transform moves every volume shown, by its header alone; picks
+  // are still reported in world mm.
   //
   // WebGL2 backend chosen explicitly for compatibility with
   // browsers without WebGPU.
@@ -14,6 +16,8 @@
   import type { AnatomicalVolume } from "../ingest/anatomical";
   import type { MetaboliteMap } from "../ingest/map";
   import { DEFAULT_MAP_COLORMAP } from "../ingest/map";
+  import { applyAffine, invertAffine4 } from "../ingest/affine";
+  import { transformNiftiFile } from "../ingest/nifti";
 
   /** "multi": the three planes and the 3D render; "planes": the three planes alone. */
   export type ViewMode = "multi" | "planes" | "axial" | "coronal" | "sagittal" | "render";
@@ -41,6 +45,7 @@
     smooth = false,
     /** Which views the canvas shows: the three planes and the 3D render, or one of them. */
     viewMode = "multi",
+    display = null,
     /** Intensity window for the overlay. Null keeps NiiVue's own full range. */
     calMin = null,
     calMax = null,
@@ -61,6 +66,8 @@
     colormap?: string;
     smooth?: boolean;
     viewMode?: ViewMode;
+    /** World mm to the mm shown, applied to every volume; null shows the world as it is. */
+    display?: Float64Array | null;
     calMin?: number | null;
     calMax?: number | null;
     onVoxelPick?: (v: PickedVoxel) => void;
@@ -93,9 +100,28 @@
 
   let loadedAnatomicalKey: string | null = null;
   let loadedOverlayKey: string | null = null;
+  const displayKey = $derived(display ? Array.from(display, (v) => v.toFixed(6)).join() : "");
+  let loadedDisplayKey = "";
+  let startedDisplayKey = "";
+  /** The mm shown back to world mm, for the volumes on screen. */
+  let shownToWorld: Float64Array | null = null;
+  /** Each file as shown under the latest display transform it was asked for. */
+  const displayed = new WeakMap<File, { key: string; file: Promise<File> }>();
+  function shownFile(file: File, transform: Float64Array | null, key: string): Promise<File> {
+    if (!transform) return Promise.resolve(file);
+    const done = displayed.get(file);
+    if (done?.key === key) return done.file;
+    const made = transformNiftiFile(file, transform);
+    displayed.set(file, { key, file: made });
+    made.catch(() => displayed.delete(file));
+    return made;
+  }
   /** Loads started so far, and the latest of them known to be on screen. */
   let loadsStarted = 0;
   let shownLoad = 0;
+  /** The load NiiVue works on: NiiVue keeps the volumes of the load that ends
+   *  last, so it is handed one at a time. */
+  let loadQueue: Promise<unknown> = Promise.resolve();
   /** Bumped to load again when a load settles on images no longer asked for. */
   let reloadTick = $state(0);
   /** What the newest load started was for. */
@@ -134,16 +160,17 @@
       onOverlayValue?.(overlayValue ?? null, loadedOverlayKey);
       // Re-emitted only to read the new overlay's value: the pick is unchanged.
       if (reportingOverlay) return;
+      const mm = shownToWorld ? applyAffine(shownToWorld, d.mm) : ([d.mm[0], d.mm[1], d.mm[2]] as [number, number, number]);
       // A frame change re-reports the crosshair; it is no pick, nor one before any.
-      if (changingFrame && (!lastPickMm || d.mm.every((v, i) => v === lastPickMm![i]))) return;
-      lastPickMm = [d.mm[0], d.mm[1], d.mm[2]];
+      if (changingFrame && (!lastPickMm || mm.every((v, i) => v === lastPickMm![i]))) return;
+      lastPickMm = mm;
       const bg = ctx?.backgroundVolume;
       const dims: [number, number, number] = bg
         ? [bg.dims.dimX, bg.dims.dimY, bg.dims.dimZ]
         : [0, 0, 0];
       onVoxelPick?.({
         voxel: [d.vox[0], d.vox[1], d.vox[2]],
-        mm: [d.mm[0], d.mm[1], d.mm[2]],
+        mm,
         dims,
       });
     };
@@ -269,9 +296,12 @@
     const anatomicalKey = volume?.name ?? null;
     const overlayKey = overlay?.name ?? null;
 
+    const transform = display;
+    const dk = displayKey;
     const needsReload =
       anatomicalKey !== loadedAnatomicalKey ||
-      overlayKey !== loadedOverlayKey;
+      overlayKey !== loadedOverlayKey ||
+      dk !== loadedDisplayKey;
 
     // What was asked for is on screen, so an earlier failure no longer applies.
     if (!needsReload) onLoaded?.();
@@ -294,20 +324,34 @@
       const request = ++loadsStarted;
       startedAnatomicalKey = anatomicalKey;
       startedOverlayKey = overlayKey;
-      nv.loadVolumes(layers)
-        .then(async () => {
-          // NiiVue can settle a later load first. Its volumes stay on screen,
-          // so an earlier load that settles after it changes nothing.
+      startedDisplayKey = dk;
+      const files = Promise.all(layers.map((l) => shownFile(l.url, transform, dk)));
+      // A load overtaken before its turn is dropped.
+      const handed = loadQueue.then(async () => {
+        const urls = await files;
+        if (request !== loadsStarted) return false;
+        await nv!.loadVolumes(layers.map((l, i) => ({ ...l, url: urls[i] })));
+        return true;
+      });
+      loadQueue = handed.catch(() => undefined);
+      handed
+        .then(async (loaded) => {
+          if (!loaded) return;
+          // Loads end in the order they started; this guards the bookkeeping.
           if (request < shownLoad) return;
           shownLoad = request;
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
+          loadedDisplayKey = dk;
+          shownToWorld = transform ? invertAffine4(transform) : null;
           // Not what is asked for now. Unless a newer load for it is under way,
           // the request was taken as on screen already while this load ran.
           const nowAnatomical = volume?.name ?? null;
           const nowOverlay = overlay?.name ?? null;
-          if (anatomicalKey !== nowAnatomical || overlayKey !== nowOverlay) {
-            if (startedAnatomicalKey !== nowAnatomical || startedOverlayKey !== nowOverlay) reloadTick++;
+          if (anatomicalKey !== nowAnatomical || overlayKey !== nowOverlay || dk !== displayKey) {
+            if (startedAnatomicalKey !== nowAnatomical || startedOverlayKey !== nowOverlay || startedDisplayKey !== displayKey) {
+              reloadTick++;
+            }
             return;
           }
           onLoaded?.();
@@ -322,7 +366,7 @@
             try {
               // NiiVue keeps the crosshair's fraction of the scene, which is
               // another place when the new volumes span another box.
-              const at = lastPickMm ? nv!.model.mm2scene(lastPickMm) : null;
+              const at = lastPickMm ? nv!.model.mm2scene(transform ? applyAffine(transform, lastPickMm) : lastPickMm) : null;
               if (at && Array.from(at).every((f) => f >= 0 && f <= 1)) nv!.crosshairPos = at;
               else nv!.createOnLocationChange();
             } finally {
@@ -346,7 +390,7 @@
           console.error("loadVolumes failed:", err);
           // A request that was left or overtaken says nothing about the image asked for now.
           if (request < shownLoad) return;
-          if (anatomicalKey !== (volume?.name ?? null) || overlayKey !== (overlay?.name ?? null)) return;
+          if (anatomicalKey !== (volume?.name ?? null) || overlayKey !== (overlay?.name ?? null) || dk !== displayKey) return;
           const what = overlay ? `${volume.name} with ${overlay.label}` : volume.name;
           onLoadError?.(`Could not display ${what}: ${err instanceof Error ? err.message : String(err)}`);
         });

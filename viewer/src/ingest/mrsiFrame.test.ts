@@ -1,7 +1,17 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { frameGrid, int16Nifti, nearestOdd, readScalarNifti, resample, resliceToMrsiFrame, sameAxes, type Grid } from "./mrsiFrame";
-import { invertAffine4 } from "./affine";
+import {
+  frameGrid,
+  int16Nifti,
+  nearestOdd,
+  readScalarNifti,
+  resample,
+  resliceToMrsiFrame,
+  sameAxes,
+  unrotation,
+  type Grid,
+} from "./mrsiFrame";
+import { applyAffine, invertAffine4, multiplyAffine } from "./affine";
 
 const affine = (rows: number[][]) => new Float64Array([...rows.flat(), 0, 0, 0, 1]);
 const apply = (m: Float64Array, p: number[]) => [0, 1, 2].map((r) => m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3]);
@@ -116,6 +126,57 @@ describe("int16Nifti", () => {
     expect(Array.from(back.grid.affine)).toEqual(Array.from(MRSI.affine));
     const step = 1000 / 32767;
     data.forEach((v, i) => expect(Math.abs(back.data[i] - v)).toBeLessThanOrEqual(step));
+  });
+});
+
+describe("unrotation", () => {
+  const det = (m: Float64Array) =>
+    m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+  /** A 10 x 12 x 4 MRSI grid of 3 x 3 x 5 mm with x towards -R, tilted `deg` about x. */
+  const tilted = (deg: number): Grid => {
+    const a = (deg * Math.PI) / 180;
+    return {
+      affine: affine([[-3, 0, 0, 20], [0, 3 * Math.cos(a), -5 * Math.sin(a), -15], [0, 3 * Math.sin(a), 5 * Math.cos(a), 10]]),
+      dims: [10, 12, 4],
+    };
+  };
+
+  it("turns a tilted grid onto the nearest world axes about its centre, without mirroring", () => {
+    const grid = tilted(20);
+    const r = unrotation(grid)!;
+    const shown = multiplyAffine(r, grid.affine);
+    // Each voxel axis along its nearest world axis and direction, sizes kept.
+    const straight = affine([[-3, 0, 0, 0], [0, 3, 0, 0], [0, 0, 5, 0]]);
+    [0, 1, 2, 4, 5, 6, 8, 9, 10].forEach((i) => expect(shown[i]).toBeCloseTo(straight[i], 9));
+    expect(det(r)).toBeCloseTo(1, 9);
+    const centre = [4.5, 5.5, 1.5];
+    applyAffine(shown, centre).forEach((v, i) => expect(v).toBeCloseTo(applyAffine(grid.affine, centre)[i], 9));
+  });
+
+  it("leaves a grid on the world axes as it is", () => {
+    const r = unrotation(MRSI)!;
+    Array.from(r).forEach((v, i) => expect(v).toBeCloseTo([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1][i], 12));
+  });
+
+  it("takes the other axis past 45 degrees, still a rotation", () => {
+    const grid = tilted(60);
+    const shown = multiplyAffine(unrotation(grid)!, grid.affine);
+    // The voxel y axis now runs along world z, the voxel z axis along -y.
+    expect(shown[9]).toBeCloseTo(3, 9);
+    expect(shown[6]).toBeCloseTo(-5, 9);
+    expect(det(unrotation(grid)!)).toBeCloseTo(1, 9);
+  });
+
+  it("only turns a sheared grid, keeping distances", () => {
+    const r = unrotation({ affine: affine([[2, 1, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0]]), dims: [4, 4, 4] })!;
+    const a = applyAffine(r, [10, -3, 7]);
+    const b = applyAffine(r, [-2, 5, 1]);
+    expect(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])).toBeCloseTo(Math.hypot(12, -8, 6), 9);
+    expect(det(r)).toBeCloseTo(1, 9);
+  });
+
+  it("is null for a grid without invertible geometry", () => {
+    expect(unrotation({ affine: affine([[2, 0, 0, 0], [0, 0, 0, 0], [0, 0, 2, 0]]), dims: [4, 4, 4] })).toBeNull();
   });
 });
 

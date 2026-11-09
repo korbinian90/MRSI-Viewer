@@ -39,7 +39,7 @@
   } from "./ingest/b0Display";
   import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
   import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
-  import { ResliceCancelled, resliceToMrsiFrame, type Grid } from "./ingest/mrsiFrame";
+  import { ResliceCancelled, resliceToMrsiFrame, unrotation, type Grid } from "./ingest/mrsiFrame";
   import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
   import { maskFromMap, maskMapName } from "./ingest/spectralMask";
   import {
@@ -254,10 +254,22 @@
     if (chosen) viewMode = chosen[0];
     else if (e.key.toUpperCase() === "V" && !e.repeat && !e.shiftKey) {
       viewMode = VIEW_CYCLE[(VIEW_CYCLE.indexOf(viewMode) + 1) % VIEW_CYCLE.length];
+    } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid) {
+      const modes = FRAME_MODES.map(([m]) => m).filter((m) => m !== "unrotated" || unrotated);
+      frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
     }
   }
-  /** Cut the image along the MRSI grid: the base image is resliced onto its axes. */
-  let mrsiFrameOn = $state(true);
+  /** The axes the slices are cut along. "mrsi" reslices the base image onto
+   *  the MRSI axes; "unrotated" also turns the whole scene so that the MRSI
+   *  grid runs along the screen. */
+  type FrameMode = "image" | "mrsi" | "unrotated";
+  const FRAME_MODES: [FrameMode, string][] = [
+    ["image", "Image axes"],
+    ["mrsi", "MRSI axes"],
+    ["unrotated", "MRSI unrotated"],
+  ];
+  let frameMode = $state<FrameMode>("mrsi");
+  const mrsiFrameOn = $derived(frameMode !== "image");
   /** The base image on the MRSI axes, and the base and grid it was made for; null
    *  volume when the base runs along the MRSI axes already, or when it could not
    *  be resliced (then `error` says why). */
@@ -1638,6 +1650,10 @@
       });
   });
 
+  /** World to screen in the "unrotated" frame: the MRSI grid straightened. */
+  const unrotated = $derived(mrsiGrid ? unrotation(mrsiGrid) : null);
+  const displayTransform = $derived(frameMode === "unrotated" ? unrotated : null);
+
   /** The base image on screen: resliced onto the MRSI axes once that is ready. */
   const shownBase = $derived.by((): AnatomicalVolume | null => {
     const base = anatomical;
@@ -2373,17 +2389,19 @@
           onclick={() => (showShortcuts = !showShortcuts)}
           title="Show / hide the NiiVue mouse + keyboard shortcuts"
         >KEYS</button>
-        <button
-          type="button"
-          class="toggle-btn"
-          class:active={mrsiFrameOn}
-          aria-pressed={mrsiFrameOn}
-          disabled={!mrsiGrid}
-          onclick={() => (mrsiFrameOn = !mrsiFrameOn)}
+        <label
+          class="cmap-picker"
           title={mrsiGrid
-            ? "Cut the slices along the MRSI grid, so maps and spectra show unrotated: the base image is resampled onto the MRSI axes. Off: along the base image's own axes."
+            ? "The axes the slices are cut along (M steps to the next). Image axes: the base image's own. MRSI axes: the MRSI grid's, the base image resampled onto them, so maps show as unrotated voxel blocks. MRSI unrotated: the same, with the whole scene turned so the MRSI grid runs along the screen; positions stay in scanner coordinates."
             : "No MRSI grid with geometry to align the slices with."}
-        >MRSI FRAME</button>
+        >
+          Frame
+          <select bind:value={frameMode} disabled={!mrsiGrid}>
+            {#each FRAME_MODES as [m, label]}
+              <option value={m} disabled={m === "unrotated" && !unrotated}>{label}</option>
+            {/each}
+          </select>
+        </label>
         <label class="cmap-picker" title="Keys 1 to 6 choose a view, V steps to the next">
           View
           <select bind:value={viewMode}>
@@ -2695,6 +2713,7 @@
         colormap={mapColormap}
         {smooth}
         {viewMode}
+        display={displayTransform}
         onVoxelPick={handleVoxelPick}
         onColormaps={(names) => {
           availableColormaps = [...names].sort();
@@ -2745,6 +2764,7 @@
               <tr><td><kbd>5</kbd></td><td>multiplanar + render view</td></tr>
               <tr><td><kbd>6</kbd></td><td>multiplanar view</td></tr>
               <tr><td><kbd>V</kbd></td><td>next view</td></tr>
+              <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated</td></tr>
             </tbody>
           </table>
         </div>
