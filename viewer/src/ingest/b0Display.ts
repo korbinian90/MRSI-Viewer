@@ -191,3 +191,28 @@ export function shiftSpectrum(v: Complex, cube: SpectraCube, hz: number): Comple
   return { real, imag };
 }
 
+/**
+ * Per voxel of `cube`, x fastest: how far (ppm) its peaks sit from where they
+ * belong, -B0 / f0 from the field map at the voxel's centre. Voxels the map
+ * gives no value for get 0, and are counted in `missing`. Null when the cube
+ * has no geometry to place the map with.
+ */
+export function voxelOffsetsPpm(
+  cube: SpectraCube,
+  grid: GridGeometry | null,
+  map: FieldMap,
+): { offset: Float32Array; missing: number } | null {
+  const fwd = cubeToWorldAffine(cube, grid);
+  if (!fwd) return null;
+  const [X, Y, Z] = cube.shape;
+  const offset = new Float32Array(X * Y * Z);
+  let missing = 0;
+  for (let z = 0; z < Z; z++)
+    for (let y = 0; y < Y; y++)
+      for (let x = 0; x < X; x++) {
+        const f = fieldAtMm(map, applyAffine(fwd, [x, y, z]));
+        if (f.ok) offset[(z * Y + y) * X + x] = -b0ShiftPpm(f.hz, cube);
+        else missing++;
+      }
+  return { offset, missing };
+}

@@ -35,8 +35,10 @@
     isWindowSlice,
     unshiftableReason,
     voxelCentreMm,
+    voxelOffsetsPpm,
     type FieldMap,
   } from "./ingest/b0Display";
+  import { buildBandMap, type PpmBand } from "./ingest/bandMap";
   import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
   import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
   import { ResliceCancelled, resliceToMrsiFrame, unrotation, type Grid } from "./ingest/mrsiFrame";
@@ -382,6 +384,16 @@
   /** The cube read as frames, and the overlay NiiVue loads from it. */
   let spectralVolume = $state<SpectralVolume | null>(null);
   let spectralOverlay = $state<{ name: string; label: string; niftiFile: File } | null>(null);
+  /** The band [hi, lo] ppm whose area the image shows in place of one point, or null. */
+  let spectralBand = $state<PpmBand | null>(null);
+  /** Take the straight line through the band's ends off its area. */
+  let bandBaseline = $state(false);
+  /** Show log10 of the area: sources outside the brain can be a hundred times the brain's level. */
+  let bandLog = $state(false);
+  /** The band image on screen, as read, and what it says about B0 and the axis. */
+  let bandShown = $state<{ band: PpmBand; log: boolean; note: string | null } | null>(null);
+  let bandHiInput = $state<number | null>(null);
+  let bandLoInput = $state<number | null>(null);
   /** Fraction of the cube read so far, while it is read. */
   let spectralProgress = $state<number | null>(null);
   let spectralError = $state<string | null>(null);
@@ -884,6 +896,7 @@
     spectralCubeName = null;
     spectralMask = null;
     spectralPpm = null;
+    spectralBand = null;
     yZoom = null;
     gridGeom = null;
     studyCentre = undefined;
@@ -1473,6 +1486,49 @@
     const cube = spectralVolume?.cube ?? spectralCube;
     if (!cube) return;
     spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
+    spectralBand = null;
+  }
+
+  /** Take the ppm typed into the readout; an entry that is not a number puts the shown one back. */
+  function commitPpmInput(input: HTMLInputElement): void {
+    const at = parseFloat(input.value.replace(",", "."));
+    if (Number.isFinite(at)) pickSpectralPpm(at);
+    if (spectralShownPpm !== null) input.value = spectralShownPpm.toFixed(3);
+  }
+
+  /** Arrow up / down in the readout step one point to higher / lower ppm. */
+  function stepPpmInput(e: KeyboardEvent): void {
+    const input = e.currentTarget as HTMLInputElement;
+    if (e.key === "Enter") {
+      commitPpmInput(input);
+      return;
+    }
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    const cube = spectralVolume?.cube;
+    if (!cube || spectralFrame === null) return;
+    e.preventDefault();
+    const T = cube.shape[3];
+    const up = e.key === "ArrowUp";
+    const next = [spectralFrame - 1, spectralFrame + 1].find(
+      (f) => f >= 0 && f < T && frameToPpm(cube, f) > frameToPpm(cube, spectralFrame) === up,
+    );
+    if (next !== undefined) pickSpectralPpm(frameToPpm(cube, next));
+  }
+
+  // The band fields follow the band, however it was chosen.
+  $effect(() => {
+    const b = spectralBand;
+    bandHiInput = b ? Math.round(b[0] * 100) / 100 : null;
+    bandLoInput = b ? Math.round(b[1] * 100) / 100 : null;
+  });
+
+  /** Take the band from its fields; two empty fields go back to one point. */
+  function applyBandInputs(): void {
+    const hi = bandHiInput;
+    const lo = bandLoInput;
+    if (typeof hi === "number" && typeof lo === "number" && Number.isFinite(hi) && Number.isFinite(lo) && hi !== lo) {
+      spectralBand = [Math.max(hi, lo), Math.min(hi, lo)];
+    } else if (hi == null && lo == null) spectralBand = null;
   }
 
   function stepSpectralPpm(side: "left" | "right"): void {
@@ -1498,15 +1554,27 @@
         : spectralMask && spectralMask.of === spectralMaskKey && spectralMask.affine === affine
           ? spectralMask.mask
           : null;
+    const band = spectralBand;
+    const baseline = bandBaseline;
+    const log = bandLog;
+    // The band follows B0 per voxel while the display correction is on.
+    const field = band && b0DisplayOn ? fieldMap : null;
     const read = ++spectralRead;
     if (!spectralOn || !cube || !affine || mask === null) {
       spectralVolume = null;
       spectralOverlay = null;
       spectralProgress = null;
       spectralDataRange = null;
+      bandShown = null;
       return;
     }
-    const timer = setTimeout(() => void readSpectralVolume(read, cube, affine, component, phase, mask), 150);
+    const timer = setTimeout(
+      () =>
+        void (band
+          ? readBandMap(read, cube, affine, component, phase, mask, { band, baseline, log, field })
+          : readSpectralVolume(read, cube, affine, component, phase, mask)),
+      150,
+    );
     return () => clearTimeout(timer);
   });
 
@@ -1545,6 +1613,7 @@
       });
       if (read !== spectralRead) return;
       spectralVolume = vol;
+      bandShown = null;
       const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
       spectralOverlay = { name: `spectral:${read}`, label: `${cube.name} (${what}${mask ? ", masked" : ""})`, niftiFile: vol.file };
     } catch (e: unknown) {
@@ -1554,6 +1623,75 @@
       if (read === spectralRead) spectralProgress = null;
     }
   }
+
+  async function readBandMap(
+    read: number,
+    cube: SpectraCube,
+    affine: Float64Array,
+    component: SpectralComponent,
+    phase: number,
+    mask: Uint8Array | undefined,
+    opts: { band: PpmBand; baseline: boolean; log: boolean; field: FieldMap | null },
+  ): Promise<void> {
+    spectralError = null;
+    spectralProgress = 0;
+    try {
+      const notes: string[] = [];
+      let offsetPpm: Float32Array | undefined;
+      if (opts.field) {
+        const { corrected } = await b0DecisionOf(cube);
+        if (read !== spectralRead) return;
+        const offsets = corrected === false ? voxelOffsetsPpm(cube, gridGeom, opts.field) : null;
+        if (corrected !== false) {
+          notes.push(
+            corrected
+              ? `${cube.name} is B0-corrected already, so the band stays where it is.`
+              : `Whether ${cube.name} is B0-corrected is not recorded, so the band stays where it is.`,
+          );
+        } else if (!offsets) {
+          notes.push(`${cube.name} has no geometry to place ${opts.field.name} with, so the band stays where it is.`);
+        } else {
+          offsetPpm = offsets.offset;
+          notes.push(`The band follows ${opts.field.name} per voxel.`);
+          if (offsets.missing > 0) {
+            notes.push(`${offsets.missing} voxels without a value there keep the band where it is.`);
+          }
+        }
+      }
+      const map = await buildBandMap(cube, {
+        affine,
+        band: opts.band,
+        component,
+        phase,
+        baseline: opts.baseline,
+        offsetPpm,
+        log: opts.log,
+        mask,
+        onProgress: (f) => {
+          if (read === spectralRead) spectralProgress = f;
+        },
+        cancelled: () => read !== spectralRead,
+      });
+      if (read !== spectralRead) return;
+      if (map.offAxis > 0) notes.push(`${map.offAxis} voxels whose band lies off the spectral axis read empty.`);
+      spectralVolume = null;
+      bandShown = { band: opts.band, log: opts.log, note: notes.length ? notes.join(" ") : null };
+      const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
+      const extras = [what, opts.baseline ? "baseline removed" : "", opts.log ? "log10" : "", mask ? "masked" : ""];
+      spectralOverlay = {
+        name: `spectral:${read}`,
+        label: `${cube.name} ${fmtBand(opts.band)} area (${extras.filter(Boolean).join(", ")})`,
+        niftiFile: map.file,
+      };
+    } catch (e: unknown) {
+      if (e instanceof SpectralVolumeCancelled || read !== spectralRead) return;
+      spectralError = `Reading ${cube.name} for the band image failed: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      if (read === spectralRead) spectralProgress = null;
+    }
+  }
+
+  const fmtBand = ([hi, lo]: PpmBand) => `${hi.toFixed(2)} to ${lo.toFixed(2)} ppm`;
 
   /** Which part of the spectral axis the view holds, when not all of it. */
   const spectralCropNote = $derived.by(() => {
@@ -2085,6 +2223,12 @@
     return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v) ? "outside the mask" : fmtMapValue(v);
   }
 
+  /** The band area at the crosshair; a log image shows its value back in linear terms. */
+  function fmtBandValue(v: number | null, log: boolean): string {
+    if (v === null || Number.isNaN(v)) return fmtSpectralValue(v);
+    return log ? `${fmtMapValue(10 ** v)} (log10 ${v.toFixed(2)})` : fmtMapValue(v);
+  }
+
   async function readJson(f: File): Promise<unknown> {
     try {
       return JSON.parse(await f.text());
@@ -2478,9 +2622,23 @@
           </select>
         </label>
         {#if spectralOn}
-          {#if spectralOverlay && spectralShownPpm !== null && lastPick}
+          {#if spectralOverlay && bandShown && lastPick}
+            <span class="map-value" title="Area of the band at the crosshair, in signal x ppm">
+              {fmtBand(bandShown.band)} at crosshair:
+              <code>{fmtBandValue(selectedMapValue(mapValue, spectralOverlay.name), bandShown.log)}</code>
+            </span>
+          {:else if spectralOverlay && spectralShownPpm !== null && lastPick}
             <span class="map-value" title="Value of the spectral-point image at the crosshair">
-              {spectralShownPpm.toFixed(3)} ppm at crosshair:
+              <input
+                class="ppm-input"
+                type="text"
+                inputmode="decimal"
+                value={spectralShownPpm.toFixed(3)}
+                onchange={(e) => commitPpmInput(e.currentTarget)}
+                onkeydown={stepPpmInput}
+                aria-label="ppm of the image"
+                title="Type a ppm and press Enter, or step one point with the arrow keys"
+              /> ppm at crosshair:
               <code>{fmtSpectralValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
             </span>
           {/if}
@@ -2519,9 +2677,42 @@
         {/if}
         {#if spectralOn}
           <div class="spectral-row">
+            <label
+              class="cmap-picker"
+              title="Show the area of a ppm band instead of one point: Shift-drag sideways on the plot, or type both ends. A click on the plot goes back to one point. Magnitude or real part as the plot's Display; with B0 correction (display) on, the band follows the B0 map per voxel in series not corrected for it."
+            >
+              Band
+              <input class="band-input" type="number" step="0.05" placeholder="hi" bind:value={bandHiInput} onchange={applyBandInputs} />
+              to
+              <input class="band-input" type="number" step="0.05" placeholder="lo" bind:value={bandLoInput} onchange={applyBandInputs} />
+              ppm
+            </label>
+            {#if spectralBand}
+              <button
+                type="button"
+                class="toggle-btn"
+                class:active={bandBaseline}
+                aria-pressed={bandBaseline}
+                onclick={() => (bandBaseline = !bandBaseline)}
+                title="Take the straight line through the band's two ends off its area"
+              >BASELINE</button>
+              <button
+                type="button"
+                class="toggle-btn"
+                class:active={bandLog}
+                aria-pressed={bandLog}
+                onclick={() => (bandLog = !bandLog)}
+                title="Show log10 of the area; areas that are not positive show empty"
+              >LOG</button>
+              <button type="button" class="toggle-btn" onclick={() => (spectralBand = null)} title="Back to the image at one point">
+                POINT
+              </button>
+            {/if}
+          </div>
+          <div class="spectral-row">
             {#if spectralProgress !== null}
               <span class="info">Reading {spectralCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %</span>
-            {:else if !spectralVolume && !spectralError}
+            {:else if !spectralVolume && !bandShown && !spectralError}
               <span class="info">Reading the spectra...</span>
             {/if}
             {#if spectralError}<span class="err">⚠ {spectralError}</span>{/if}
@@ -2529,7 +2720,9 @@
             {#if shownMapSource === SPECTRA_MASKED_SOURCE && spectralMaskMap && spectralMask?.of === spectralMaskKey}
               <span class="muted">Masked by {spectralMaskMap.label}: the {spectralMask.inside} voxels where it is non-zero.</span>
             {/if}
-            {#if b0DisplayOn}
+            {#if bandShown?.note}
+              <span class="muted">{bandShown.note}</span>
+            {:else if b0DisplayOn && !spectralBand}
               <span class="muted">The image shows the spectra as stored, without the B0 correction (display).</span>
             {/if}
           </div>
@@ -2804,8 +2997,10 @@
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}
           onYSelect={(r) => (yZoom = r)}
-          markerPpm={spectralOn ? spectralShownPpm : null}
-          onPpmClick={spectralOn && spectralVolume ? pickSpectralPpm : undefined}
+          markerPpm={spectralOn && !spectralBand ? spectralShownPpm : null}
+          bandPpm={spectralOn ? spectralBand : null}
+          onPpmBand={spectralOn ? (b) => (spectralBand = b) : undefined}
+          onPpmClick={spectralOn && (spectralVolume || spectralBand) ? pickSpectralPpm : undefined}
           onPpmStep={spectralOn && spectralVolume ? stepSpectralPpm : undefined}
           yRange={yZoom ?? stableYRange}
           theme={lightTheme ? "light" : "dark"}
@@ -3046,6 +3241,16 @@
   .map-value code {
     color: #eee;
   }
+  .ppm-input {
+    width: 4.5rem;
+    font: inherit;
+    color: #eee;
+    background: transparent;
+    border: 1px solid #555;
+    border-radius: 3px;
+    padding: 0 0.2rem;
+    text-align: right;
+  }
   .cmap-picker {
     display: inline-flex;
     align-items: center;
@@ -3077,6 +3282,9 @@
     align-items: center;
     font-size: 0.85rem;
     color: #aaa;
+  }
+  .band-input {
+    width: 4.5rem;
   }
   .spectral-row .info,
   .spectral-row .err {
