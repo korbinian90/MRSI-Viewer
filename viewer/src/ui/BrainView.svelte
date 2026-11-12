@@ -43,6 +43,8 @@
      *  default for MRSI grids), it uses nearest-neighbour — crisp per-voxel
      *  blocks that match the underlying spectroscopy grid 1:1. */
     smooth = false,
+    /** Radiological convention: the patient's left on the right of the screen, as on the scanner. */
+    radiological = true,
     /** Which views the canvas shows: the three planes and the 3D render, or one of them. */
     viewMode = "multi",
     display = null,
@@ -65,6 +67,7 @@
     overlayOpacity: number;
     colormap?: string;
     smooth?: boolean;
+    radiological?: boolean;
     viewMode?: ViewMode;
     /** World mm to the mm shown, applied to every volume; null shows the world as it is. */
     display?: Float64Array | null;
@@ -143,6 +146,7 @@
       crosshairColor: [1, 0, 0, 1],
       is3DCrosshairVisible: true,
       volumeIsNearestInterpolation: !smooth,
+      isRadiological: radiological,
     });
     // The spectrum always follows the CROSSHAIR. NiiVue emits `locationChange`
     // whenever the crosshair moves — left-click, left-drag, wheel scroll, and
@@ -418,6 +422,12 @@
     if (!nv || !ready) return;
     nv.showRender = render;
     nv.sliceType = type;
+  });
+
+  $effect(() => {
+    const r = radiological;
+    if (!nv || !ready) return;
+    nv.isRadiological = r;
   });
 
   // Toggle trilinear (smooth) / nearest interpolation when the prop changes.
