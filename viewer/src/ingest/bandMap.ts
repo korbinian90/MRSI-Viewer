@@ -26,6 +26,7 @@ export function bandPoints(cube: SpectraCube, [a, b]: PpmBand): FrameRange | nul
   const j = at(b);
   if (!Number.isFinite(i) || !Number.isFinite(j)) return null;
   const eps = 1e-6;
+  if (Math.max(i, j) < -eps || Math.min(i, j) > T - 1 + eps) return null;
   let first = Math.ceil(Math.min(i, j) - eps);
   let last = Math.floor(Math.max(i, j) + eps);
   if (last < first) first = last = Math.round((i + j) / 2);
@@ -55,8 +56,8 @@ export function bandArea(
   const value = (k: number) => (abs ? Math.sqrt(re[k] * re[k] + im[k] * im[k]) : re[k] * c - im[k] * s);
   let sum = 0;
   for (let k = first; k < end; k++) sum += value(k);
-  // The line's samples average to the mean of its two ends.
-  if (baseline && end - first > 1) sum -= ((end - first) * (value(first) + value(end - 1))) / 2;
+  // The line's samples average to the mean of its two ends; one point is its own baseline.
+  if (baseline) sum -= ((end - first) * (value(first) + value(end - 1))) / 2;
   return sum * stepPpm;
 }
 

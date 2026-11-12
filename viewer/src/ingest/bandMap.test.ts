@@ -33,6 +33,10 @@ describe("bandPoints", () => {
     expect(bandPoints(cube, [2.26, 2.24])).toEqual([52, 53]);
     expect(bandPoints(cube, [20, 8.0])).toEqual([0, 6]);
     expect(bandPoints(cube, [-10, -20])).toBeNull();
+    // A narrow band just past either end of the axis (8.7 .. -3.175 ppm) reads nothing.
+    expect(bandPoints(cube, [8.72, 8.71])).toBeNull();
+    expect(bandPoints(cube, [-3.2, -3.21])).toBeNull();
+    expect(bandPoints(cube, [8.7, 8.69])).toEqual([0, 1]);
     expect(bandPoints(cube, [NaN, 1])).toBeNull();
   });
 });
@@ -55,6 +59,9 @@ describe("bandArea", () => {
     const peaked = Float32Array.from(re);
     peaked[4] += 10;
     expect(bandArea(peaked, im, [1, 7], "real", 0, true, 1)).toBeCloseTo(10, 5);
+    // One point is its own baseline, as two points are: no contrast from the point count alone.
+    expect(bandArea(re, im, [3, 4], "real", 0, true, 1)).toBe(0);
+    expect(bandArea(re, im, [3, 5], "real", 0, true, 1)).toBe(0);
   });
 });
 
