@@ -79,6 +79,18 @@ describe("buildBandMap", () => {
     expect((await at([7.3, 7.1]))[0]).toBe(0);
   });
 
+  it("finds a peak at its ppm when ppm rises with the index, as the pipeline's NIfTI stores it", async () => {
+    // ppm[k] = 4.7 + (k - 32) * 0.125: 2.2 ppm is point 12, its mirror 7.2 ppm point 52.
+    const k = 32 - (4.7 - 2.2) / STEP;
+    expect(k).toBe(12);
+    const cube = { ...storedCube([1, 1, 1, T], (_x, _y, _z, t) => [t === k ? 8 : 0, 0]), ppmIncreasesWithIndex: true };
+    expect(bandPoints(cube, [2.3, 2.1])).toEqual([12, 13]);
+    const at = async (band: [number, number]) =>
+      (await mapData((await buildBandMap(cube, { affine: AFFINE, band, component: "real", phase: 0, baseline: false })).file)).data[0];
+    expect(await at([2.3, 2.1])).toBeCloseTo(8 * STEP, 6);
+    expect(await at([7.3, 7.1])).toBe(0);
+  });
+
   it("writes a 3D map with the cube's geometry, and honours mask and log", async () => {
     const cube = storedCube([3, 2, 2, T], (x, y, z) => [x + 10 * y + 100 * z - 1, 0]);
     const mask = Uint8Array.from({ length: 12 }, (_, i) => (i === 5 ? 0 : 1));
@@ -104,11 +116,14 @@ describe("buildBandMap", () => {
     expect(data[11]).toBeCloseTo(Math.log10((2 + 10 + 100 - 1) * 5 * STEP), 5);
   });
 
-  it("reads each voxel's band where B0 put it, as the display correction would", async () => {
+  it.each([false, true])("reads each voxel's band where B0 put it, as the display correction would (ppm rising: %s)", async (rising) => {
     // Voxel 0 sits 50 Hz (0.5 ppm, four points) low; its peak belongs at 2.7 ppm.
     const hz = 50;
-    const k = pointOf(2.2);
-    const cube = storedCube([2, 1, 1, T], (_x, _y, _z, t) => [t === k ? 8 : 0, t === k ? -3 : 0]);
+    const k = rising ? 64 - pointOf(2.2) : pointOf(2.2);
+    const cube = {
+      ...storedCube([2, 1, 1, T], (_x, _y, _z, t) => [t === k ? 8 : 0, t === k ? -3 : 0]),
+      ppmIncreasesWithIndex: rising,
+    };
     const off = -b0ShiftPpm(hz, cube);
     expect(off).toBeCloseTo(-0.5, 9);
     const { file, offAxis } = await buildBandMap(cube, {
@@ -125,7 +140,7 @@ describe("buildBandMap", () => {
     // The display correction moves the peak to 2.7 ppm, inside the fixed band.
     const corrected = shiftSpectrum(await voxelSpectrum(cube, 0, 0, 0), cube, hz);
     const fixed = bandPoints(cube, [2.8, 2.6])!;
-    expect(fixed).toEqual([48, 49]);
+    expect(fixed).toEqual(rising ? [16, 17] : [48, 49]);
     const want = bandArea(corrected.real, corrected.imag, fixed, "abs", 0, false, STEP);
     expect(want).toBeCloseTo(Math.hypot(8, 3) * STEP, 4);
     expect(data[0]).toBeCloseTo(want, 4);
