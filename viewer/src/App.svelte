@@ -230,6 +230,8 @@
    *  (the default — closer to the underlying-voxel ground truth), it uses
    *  nearest-neighbour, which is usually what you want for low-res MRSI grids. */
   let smooth = $state(false);
+  /** Patient left on screen right, as the scanner shows it; off: neurological. */
+  let radiological = $state(true);
   /** What the canvas shows: the three planes and the 3D render, or one of them. */
   let viewMode = $state<ViewMode>("multi");
   /** The View choices with their keys, as niivue-vscode offers them. */
@@ -257,6 +259,8 @@
     } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid) {
       const modes = FRAME_MODES.map(([m]) => m).filter((m) => m !== "unrotated" || unrotated);
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
+    } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
+      radiological = !radiological;
     }
   }
   /** The axes the slices are cut along. "mrsi" reslices the base image onto
@@ -2449,6 +2453,14 @@
           onclick={() => (smooth = !smooth)}
           title="Interpolate the images between their voxels (off: crisp per-voxel blocks). NiiVue places the map on the base image's grid first, so over a finer base image the map keeps its blocks and only their edges soften."
         >SMOOTH</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={radiological}
+          aria-pressed={radiological}
+          onclick={() => (radiological = !radiological)}
+          title="Radiological convention (R toggles): the patient's left on the right of the screen, as on the scanner. Off: neurological, the patient's left on the left."
+        >RADIOLOGICAL</button>
         <ProvenancePanel record={provenance} />
         <label class="cmap-picker">
           Colormap
@@ -2712,6 +2724,7 @@
         {overlayOpacity}
         colormap={mapColormap}
         {smooth}
+        {radiological}
         {viewMode}
         display={displayTransform}
         onVoxelPick={handleVoxelPick}
@@ -2765,6 +2778,7 @@
               <tr><td><kbd>6</kbd></td><td>multiplanar view</td></tr>
               <tr><td><kbd>V</kbd></td><td>next view</td></tr>
               <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated</td></tr>
+              <tr><td><kbd>R</kbd></td><td>radiological / neurological convention</td></tr>
             </tbody>
           </table>
         </div>
