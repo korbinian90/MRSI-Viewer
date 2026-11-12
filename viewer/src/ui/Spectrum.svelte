@@ -28,6 +28,8 @@
     markerPpm = null,
     onPpmClick = undefined,
     onPpmStep = undefined,
+    bandPpm = null,
+    onPpmBand = undefined,
   }: {
     ppm: Float32Array | null;
     /** The lines to draw, in legend order, each on the `ppm` axis. */
@@ -67,6 +69,10 @@
     onPpmClick?: (ppm: number) => void;
     /** Arrow keys on the focused plot: step the point one sample left or right. */
     onPpmStep?: (side: "left" | "right") => void;
+    /** ppm band [hi, lo] shaded on screen (not in exports), or null. */
+    bandPpm?: [number, number] | null;
+    /** Called with the [hi, lo] band of a Shift-drag sideways, which then does not zoom. */
+    onPpmBand?: (band: [number, number]) => void;
   } = $props();
 
   /** The traces that fit the axis, in drawing order. */
@@ -158,7 +164,7 @@
       legend: { show: false },
       padding: [12, 8, 8, 8],
       hooks: {
-        draw: [(u: uPlot) => drawAnnotations(u, t), (u: uPlot) => placeMarker(u)],
+        draw: [(u: uPlot) => drawAnnotations(u, t), (u: uPlot) => placeMarker(u), (u: uPlot) => placeBand(u)],
         setSelect: [(u: uPlot) => emitSelection(u)],
       },
     };
@@ -187,8 +193,32 @@
     el.dataset.ppm = markerPpm.toFixed(3);
   }
 
+  /** Shade the band of `bandPpm` in the live plot, like the marker a DOM element. */
+  function placeBand(u: uPlot): void {
+    if (u !== plot) return;
+    let el = u.over.querySelector<HTMLDivElement>(".ppm-band");
+    const w = u.over.clientWidth;
+    const a = bandPpm ? u.valToPos(bandPpm[0], "x") : NaN;
+    const b = bandPpm ? u.valToPos(bandPpm[1], "x") : NaN;
+    const left = Math.max(0, Math.min(a, b));
+    const right = Math.min(w, Math.max(a, b));
+    if (!bandPpm || !(right >= left)) {
+      el?.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "ppm-band";
+      u.over.appendChild(el);
+    }
+    el.style.left = `${left}px`;
+    el.style.width = `${Math.max(1, right - left)}px`;
+  }
+
   /** Pointer position where the last press began, to tell a click from a drag. */
   let pressAt: [number, number] | null = null;
+  /** Whether Shift was held when the last press began: the drag then chooses a band. */
+  let bandDrag = false;
 
   function onPlotClick(e: MouseEvent): void {
     const startedAt = pressAt;
@@ -215,6 +245,10 @@
     );
     if (!x && !signal) return;
     u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
+    if (bandDrag && onPpmBand) {
+      if (x) onPpmBand(x);
+      return;
+    }
     if (x) onPpmSelect?.(x);
     if (signal) onYSelect?.(signal);
   }
@@ -298,11 +332,17 @@
     );
     // The first draw ran inside the constructor, before `plot` was set.
     placeMarker(plot);
+    placeBand(plot);
   }
 
   $effect(() => {
     void markerPpm;
     if (plot) placeMarker(plot);
+  });
+
+  $effect(() => {
+    void bandPpm;
+    if (plot) placeBand(plot);
   });
 
   /** Legend entries, in the given order: the traces drawn. */
@@ -564,9 +604,13 @@
       onPpmSelect?.(null);
       onYSelect?.(null);
     }}
-    onpointerdown={(e) => (pressAt = [e.clientX, e.clientY])}
+    onpointerdown={(e) => {
+      pressAt = [e.clientX, e.clientY];
+      bandDrag = e.shiftKey;
+    }}
     onclick={onPlotClick}
     title={(onPpmClick ? "Click to show the image at that ppm; the arrow keys then step one point. " : "") +
+      (onPpmBand ? "Shift-drag sideways to show the area of that band as the image. " : "") +
       "Drag sideways to zoom the ppm range, up or down to zoom the signal axis; double-click to reset both."}
   ></div>
 </div>
@@ -706,6 +750,15 @@
     bottom: 0;
     width: 0;
     border-left: 1px solid #ff4fd8;
+    pointer-events: none;
+  }
+  .plot :global(.ppm-band) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: rgba(255, 79, 216, 0.14);
+    border-left: 1px solid rgba(255, 79, 216, 0.6);
+    border-right: 1px solid rgba(255, 79, 216, 0.6);
     pointer-events: none;
   }
   .plot :global(.ppm-marker)::after {

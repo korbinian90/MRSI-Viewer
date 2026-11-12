@@ -9,6 +9,7 @@ import {
   shiftSpectrum,
   unshiftableReason,
   voxelCentreMm,
+  voxelOffsetsPpm,
   type FieldMap,
 } from "./b0Display";
 import { float32NiftiFile } from "./nifti";
@@ -293,5 +294,28 @@ describe("voxelCentreMm", () => {
     expect(voxelCentreMm(spectra, other, [1, 0, 0])).toEqual([-8, 20, 30]);
     expect(voxelCentreMm(spectra, null, [1, 0, 0])).toEqual([-8, 20, 30]);
     expect(voxelCentreMm({ ...spectra, voxelToRasMm: null }, null, [1, 0, 0])).toBeNull();
+  });
+});
+
+describe("voxelOffsetsPpm", () => {
+  const spectra = { ...cube(64, false), shape: [4, 3, 2, 64], voxelToRasMm: new Float64Array(AFFINE) } as SpectraCube;
+  const hz = Float32Array.from({ length: 24 }, (_, i) => i * 10);
+  hz[7] = NaN;
+  const map: FieldMap = { name: "B0map_Hz", dims: DIMS, hz, rasMmToVoxel: invertAffine4(AFFINE) };
+
+  it("gives each voxel -B0 / f0 from the map at its centre, and 0 where the map has none", () => {
+    const r = voxelOffsetsPpm(spectra, null, map)!;
+    expect(r.missing).toBe(1);
+    expect(r.offset[5]).toBeCloseTo(-b0ShiftPpm(50, spectra), 6);
+    expect(r.offset[23]).toBeCloseTo(-230 / F0, 5);
+    expect(r.offset[7]).toBe(0);
+  });
+
+  it("counts every voxel missing when the map is on another grid, and needs geometry", () => {
+    const off = new Float64Array(AFFINE);
+    off[3] += 1;
+    const r = voxelOffsetsPpm(spectra, null, { ...map, rasMmToVoxel: invertAffine4(off) })!;
+    expect(r.missing).toBe(24);
+    expect(voxelOffsetsPpm({ ...spectra, voxelToRasMm: null }, null, map)).toBeNull();
   });
 });
