@@ -109,6 +109,7 @@
   } from "./ingest/variants";
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
+  import { nextWindow } from "./ui/overlayWindow";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     defaultSelection,
@@ -406,6 +407,8 @@
   let spectralAutoWindow: [number, number] | null = null;
   let spectralWinLo = $state(0);
   let spectralWinHi = $state(1);
+  /** Each new spectral point or band starts from its own robust window; off keeps the window. */
+  let spectralAutoScale = $state(true);
   /** The map whose window is left as it was when the map view returns. */
   let keepWindowOfMap: string | null = null;
 
@@ -2665,6 +2668,14 @@
               [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
             }}
           />
+          <button
+            type="button"
+            class="toggle-btn"
+            class:active={spectralAutoScale}
+            aria-pressed={spectralAutoScale}
+            onclick={() => (spectralAutoScale = !spectralAutoScale)}
+            title="On: each new ppm point or band starts from its own window (robust 2-98 % range). Off: the window stays as set, to compare points and bands on one scale."
+          >AUTO</button>
         {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
@@ -2941,11 +2952,14 @@
         onOverlayValue={(value, map) => (mapValue = { map, value })}
         onOverlayRange={(lo, hi, robustLo, robustHi, name) => {
           if (name !== null && name === spectralOverlay?.name) {
-            // Each spectral point starts from its own window: their ranges differ by orders of magnitude.
-            spectralDataRange = [lo, hi];
+            // Each spectral point starts from its own window (their ranges differ by orders
+            // of magnitude), unless automatic scaling is off.
+            const kept: [number, number] | null =
+              !spectralAutoScale && spectralDataRange ? [spectralWinLo, spectralWinHi] : null;
+            const next = nextWindow([lo, hi], [robustLo, robustHi], kept);
+            spectralDataRange = next.range;
             spectralAutoWindow = [robustLo, robustHi];
-            spectralWinLo = robustLo;
-            spectralWinHi = robustHi;
+            [spectralWinLo, spectralWinHi] = next.window;
             return;
           }
           // An overlay on its way out says nothing about the map's window.
