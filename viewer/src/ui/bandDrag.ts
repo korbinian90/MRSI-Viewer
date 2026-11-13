@@ -16,7 +16,8 @@ export function dragBandPx(
 ): [number, number] {
   const clamp = (v: number) => Math.min(width, Math.max(0, v));
   if (grip === "body") {
-    const shift = Math.min(width - right, Math.max(-left, dx));
+    // A band already past an end of the plot cannot move further out that way.
+    const shift = Math.min(Math.max(0, width - right), Math.max(Math.min(0, -left), dx));
     return [left + shift, right + shift];
   }
   const moved = clamp((grip === "left" ? left : right) + dx);

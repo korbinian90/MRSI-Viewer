@@ -21,4 +21,11 @@ describe("dragBandPx", () => {
     expect(dragBandPx([100, 200], "body", 400, 500)).toEqual([400, 500]);
     expect(dragBandPx([100, 200], "body", -400, 500)).toEqual([0, 100]);
   });
+
+  it("moves a band past one end of the plot only back in, and one wider than the plot not at all", () => {
+    expect(dragBandPx([-100, 300], "body", 50, 500)).toEqual([-50, 350]);
+    expect(dragBandPx([-100, 300], "body", -50, 500)).toEqual([-100, 300]);
+    expect(dragBandPx([-100, 600], "body", 10, 500)).toEqual([-100, 600]);
+    expect(dragBandPx([-100, 600], "body", -10, 500)).toEqual([-100, 600]);
+  });
 });

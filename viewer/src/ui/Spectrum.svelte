@@ -199,6 +199,11 @@
 
   /** The band's pixels while one of its edges or its middle is being dragged. */
   let bandDragPx: [number, number] | null = null;
+  /** Shift held: the band's middle lets presses through, so Shift-drag on it zooms as
+   *  anywhere else (uPlot only takes mouse events aimed at its own overlay). */
+  let shiftHeld = $state(false);
+  /** Ends a band drag without emitting it, when its plot is replaced or removed. */
+  let cancelBandDrag: (() => void) | null = null;
 
   /** Shade the band of `bandPpm` in the live plot, like the marker a DOM element.
    *  Its edges can be dragged to resize it, and in band mode its middle to move it. */
@@ -247,16 +252,22 @@
       bandDragPx = dragBandPx(start, grip, m.clientX - x0, u.over.clientWidth);
       placeBand(u);
     };
-    const up = () => {
+    const stop = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      const px = bandDragPx;
       bandDragPx = null;
+      cancelBandDrag = null;
+    };
+    const up = () => {
+      const px = bandDragPx;
+      stop();
       if (!px || u !== plot) return;
       const ends = px.map((v) => u.posToVal(v, "x"));
       if (ends.every(Number.isFinite) && ends[0] !== ends[1]) onPpmBand?.([Math.max(...ends), Math.min(...ends)]);
       placeBand(u);
     };
+    cancelBandDrag?.();
+    cancelBandDrag = stop;
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   }
@@ -369,6 +380,7 @@
   }
 
   function buildPlot(data: uPlot.AlignedData, drawn: PlotTrace[]) {
+    cancelBandDrag?.();
     plot?.destroy();
     const { clientWidth, clientHeight } = container;
     plot = new uPlot(
@@ -560,6 +572,7 @@
     buildPlot(placeholderData(), []);
     return () => {
       ro.disconnect();
+      cancelBandDrag?.();
       plot?.destroy();
       plot = null;
     };
@@ -641,6 +654,7 @@
     bind:this={container}
     class="plot"
     class:picking={!!onPpmClick || (bandMode && !!onPpmBand)}
+    class:shift-held={shiftHeld}
     tabindex={onPpmStep ? 0 : undefined}
     onkeydown={(e) => {
       if (!onPpmStep || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
@@ -667,7 +681,11 @@
 <!-- Close the menu when the user clicks anywhere else. Svelte 5 lets us
      attach this with a class:checked-style binding; using onclick on the
      wrapping div keeps the handler scope tight. -->
-<svelte:window onclick={(e) => {
+<svelte:window
+  onkeydown={(e) => (shiftHeld = e.shiftKey)}
+  onkeyup={(e) => (shiftHeld = e.shiftKey)}
+  onblur={() => (shiftHeld = false)}
+  onclick={(e) => {
   if (!menuOpen) return;
   const target = e.target as HTMLElement | null;
   if (target && target.closest('.save-wrap')) return;
@@ -813,6 +831,9 @@
   .plot :global(.ppm-band.movable) {
     pointer-events: auto;
     cursor: grab;
+  }
+  .plot.shift-held :global(.ppm-band.movable) {
+    pointer-events: none;
   }
   .plot :global(.band-edge) {
     position: absolute;
