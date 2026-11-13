@@ -110,6 +110,7 @@
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
   import { nextWindow } from "./ui/overlayWindow";
+  import { loadDevMode, saveDevMode } from "./ui/devMode";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     defaultSelection,
@@ -259,7 +260,9 @@
     if (chosen) viewMode = chosen[0];
     else if (e.key.toUpperCase() === "V" && !e.repeat && !e.shiftKey) {
       viewMode = VIEW_CYCLE[(VIEW_CYCLE.indexOf(viewMode) + 1) % VIEW_CYCLE.length];
-    } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid) {
+    } else if (e.key.toUpperCase() === "D" && !e.repeat && !e.shiftKey) {
+      devMode = !devMode;
+    } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid && devMode) {
       const modes = FRAME_MODES.map(([m]) => m).filter((m) => m !== "unrotated" || unrotated);
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
     } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
@@ -287,6 +290,9 @@
   let frameError = $state<string | null>(null);
   /** Grid of the map on screen, for a study without spectra. */
   let mapGrid = $state<Grid | null>(null);
+  /** Developer mode shows the controls for checking a pipeline (frame, phase,
+   *  axis, fit-window, peak matching, B0 display, band options, provenance). */
+  let devMode = $state(loadDevMode());
   /** Toggles the NiiVue keyboard/mouse shortcuts overlay on the brain view. */
   let showShortcuts = $state(false);
   /** The picked voxel expressed in the SPECTRAL grid (cube indices), which is
@@ -1472,6 +1478,30 @@
     }
   }
 
+  // Outside developer mode its controls are hidden, so each is put back to its
+  // default and nothing hidden changes what is shown.
+  function resetDevControls(): void {
+    frameMode = "mrsi";
+    setDisplayMode("abs");
+    phaseRad = 0;
+    showZeroLine = true;
+    fitWindowOn = hasFittedWindow && !gridWarning;
+    matchPeaksOn = false;
+    fieldMapError = null;
+    b0DisplayOn = false;
+    bandBaseline = false;
+    bandLog = false;
+    spectralAutoScale = true;
+    plotDrag = "zoom";
+  }
+  let devWasOn: boolean | null = null;
+  $effect(() => {
+    const on = devMode;
+    if (devWasOn !== null) saveDevMode(on);
+    if (!on && devWasOn !== false) untrack(resetDevControls);
+    devWasOn = on;
+  });
+
   // When the spectral-point view starts, the map's window is kept for its
   // return, and the image starts as magnitude; the plot shows the same, and
   // REAL / IMAG switch both.
@@ -2544,6 +2574,15 @@
           onclick={() => (showShortcuts = !showShortcuts)}
           title="Show / hide the NiiVue mouse + keyboard shortcuts"
         >KEYS</button>
+        <button
+          type="button"
+          class="toggle-btn"
+          class:active={devMode}
+          aria-pressed={devMode}
+          onclick={() => (devMode = !devMode)}
+          title="Developer mode (D toggles): the controls for checking a pipeline, such as frame, phase, fit window, peak matching, B0 display, band options and provenance. Off: they are hidden and back at their defaults."
+        >DEV</button>
+        {#if devMode}
         <label
           class="cmap-picker"
           title={mrsiGrid
@@ -2557,6 +2596,7 @@
             {/each}
           </select>
         </label>
+        {/if}
         <label class="cmap-picker" title="Keys 1 to 6 choose a view, V steps to the next">
           View
           <select bind:value={viewMode}>
@@ -2612,7 +2652,7 @@
           onclick={() => (radiological = !radiological)}
           title="Radiological convention (R toggles): the patient's left on the right of the screen, as on the scanner. Off: neurological, the patient's left on the left."
         >RADIOLOGICAL</button>
-        <ProvenancePanel record={provenance} />
+        {#if devMode}<ProvenancePanel record={provenance} />{/if}
         <label class="cmap-picker">
           Colormap
           <select
@@ -2668,6 +2708,7 @@
               [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
             }}
           />
+          {#if devMode}
           <button
             type="button"
             class="toggle-btn"
@@ -2676,6 +2717,7 @@
             onclick={() => (spectralAutoScale = !spectralAutoScale)}
             title="On: each new ppm point or band starts from its own window (robust 2-98 % range). Off: the window stays as set, to compare points and bands on one scale."
           >AUTO</button>
+          {/if}
         {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
@@ -2702,6 +2744,7 @@
               <input class="band-input" type="number" step="0.05" placeholder="lo" bind:value={bandLoInput} onchange={applyBandInputs} />
               ppm
             </label>
+            {#if devMode}
             <label class="cmap-picker" title="What a drag on the plot does; Shift-drag does the other. Key I switches.">
               Drag
               <select bind:value={plotDrag}>
@@ -2709,7 +2752,9 @@
                 <option value="band">band</option>
               </select>
             </label>
+            {/if}
             {#if spectralBand}
+              {#if devMode}
               <button
                 type="button"
                 class="toggle-btn"
@@ -2726,6 +2771,7 @@
                 onclick={() => (bandLog = !bandLog)}
                 title="Show log10 of the area; areas that are not positive show empty"
               >LOG</button>
+              {/if}
               <button type="button" class="toggle-btn" onclick={() => (spectralBand = null)} title="Back to the image at one point">
                 POINT
               </button>
@@ -2762,6 +2808,7 @@
         {#if catalog.length > 1}
           <SeriesMenu {catalog} checked={checkedSeries} ontoggle={toggleSeries} onreset={resetSeries} />
         {/if}
+        {#if devMode}
         <div class="mode-group" role="group" aria-label="Spectrum display mode">
           <span class="lbl">Display</span>
           {#each (["abs", "real", "imag"] as const) as m}
@@ -2786,6 +2833,7 @@
           }}
           title="Fix y-axis to [-max(|·|), +max(|·|)] over the visible ppm range: phase-invariant, so the axis doesn't jump while rotating phase."
         >STABLE-AXIS</button>
+        {/if}
         <button
           type="button"
           class="toggle-btn"
@@ -2802,6 +2850,7 @@
           onclick={() => (showRefs = !showRefs)}
           title={`Vertical reference lines at ${peakMarkers(nucleus).map((m) => `${m.label} ${m.ppm}`).join(", ")} ppm.`}
         >REFS</button>
+        {#if devMode}
         <button
           type="button"
           class="toggle-btn"
@@ -2810,6 +2859,7 @@
           onclick={() => (showZeroLine = !showZeroLine)}
           title="Horizontal line at y = 0 — useful when stable-axis is on."
         >ZERO</button>
+        {/if}
       </div>
 
       <div class="figure-row">
@@ -2831,7 +2881,7 @@
           placeholder="auto"
         />
       </label>
-      {#if nucleus === "1H"}
+      {#if nucleus === "1H" && devMode}
       <button
         type="button"
         class="toggle-btn"
@@ -2995,7 +3045,8 @@
               <tr><td><kbd>5</kbd></td><td>multiplanar + render view</td></tr>
               <tr><td><kbd>6</kbd></td><td>multiplanar view</td></tr>
               <tr><td><kbd>V</kbd></td><td>next view</td></tr>
-              <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated</td></tr>
+              <tr><td><kbd>D</kbd></td><td>developer mode: show / hide the controls for checking a pipeline</td></tr>
+              <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated (developer mode)</td></tr>
               <tr><td><kbd>R</kbd></td><td>radiological / neurological convention</td></tr>
               <tr><td><kbd>I</kbd></td><td>a drag on the spectrum zooms / chooses the band (From spectra)</td></tr>
             </tbody>
