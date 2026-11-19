@@ -40,7 +40,8 @@
   } from "./ingest/b0Display";
   import { buildBandMap, type PpmBand } from "./ingest/bandMap";
   import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
-  import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
+  import { firstScalarVolume, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
+  import { mapAgreementWarning, sameMatrix } from "./ingest/gridAgreement";
   import { ResliceCancelled, resliceToMrsiFrame, unrotation, type Grid } from "./ingest/mrsiFrame";
   import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
   import { maskFromMap, maskMapName } from "./ingest/spectralMask";
@@ -1755,6 +1756,31 @@
     return spectraCubes.size === 0 ? mapGrid : null;
   });
 
+  // The map on screen should sit where the spectra are picked; warn when it plainly does not.
+  let mapAgreement = $state<string | null>(null);
+  $effect(() => {
+    const m = activeMap;
+    const grid = spectraCubes.size > 0 ? mrsiGrid : null;
+    const spectraName = (referenceCube ?? spectraCubes.get(catalog[0]?.cube ?? ""))?.name ?? "the spectra";
+    mapAgreement = null;
+    if (!m || !grid) return;
+    let cancelled = false;
+    (async () => {
+      const h = parseNifti1Header(await readNiftiHeadBuffer(m.niftiFile));
+      const mg = { affine: h.affine, dims: spatialDims(h) };
+      // Values only for a map on another matrix, whose coverage is then counted.
+      const data = sameMatrix(grid.dims, mg.dims) ? null : firstScalarVolume(await readNiftiBuffer(m.niftiFile), m.label).data;
+      return mapAgreementWarning(spectraName, grid, m.label, mg, data);
+    })()
+      .then((w) => {
+        if (!cancelled) mapAgreement = w;
+      })
+      .catch((e: unknown) => console.warn(`[geometry] ${m.label} not checked against the spectra:`, e));
+    return () => {
+      cancelled = true;
+    };
+  });
+
   $effect(() => {
     const m = activeMap;
     if (spectraCubes.size > 0 || !m) {
@@ -2454,6 +2480,7 @@
           </p>
         {/if}
         {#each repWarnings as w}<p class="warn">⚠ {w}</p>{/each}
+        {#if mapAgreement}<p class="warn" role="alert">⚠ {mapAgreement}</p>{/if}
         {#if assumedReference}
           <p class="info">The 2H spectra record no chemical-shift reference: the ppm axis puts the carrier at 4.7 ppm (HDO).</p>
         {/if}
@@ -3055,6 +3082,9 @@
       {/if}
     </div>
     <div class="spectrum-column">
+      {#if mapAgreement}
+        <p class="warn voxel-note">⚠ {mapAgreement}</p>
+      {/if}
       {#each voxelNotes as note}
         <p class="warn voxel-note" role="alert">⚠ {note}</p>
       {/each}
