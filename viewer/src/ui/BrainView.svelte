@@ -247,6 +247,17 @@
     onOverlayRange?.(lo, hi, robust ? rlo : lo, robust ? rhi : hi, loadedOverlayKey);
   }
 
+  /** Put the parent's window back on the overlay: a load or frame change recomputes
+   *  NiiVue's own, and a window the parent kept does not change the props. */
+  async function applyWindow(): Promise<void> {
+    const lo = calMin;
+    const hi = calMax;
+    if (!nv || nv.volumes.length < 2 || lo === null || hi === null || !(hi > lo)) return;
+    await nv.setVolume(1, { calMin: lo, calMax: hi }).catch(
+      (err: unknown) => console.error("setVolume(window) failed:", err),
+    );
+  }
+
   /** The 4D layer (0 base, 1 overlay) not on its asked-for frame, and that frame. */
   function frameToChange(): { index: number; id: string; want: number } | null {
     const asks: [number, string | null, string | null][] = [
@@ -277,7 +288,10 @@
         } finally {
           changingFrame = false;
         }
-        if (next.index === 1) await reportOverlayRange();
+        if (next.index === 1) {
+          await reportOverlayRange();
+          await applyWindow();
+        }
       }
     } catch (err: unknown) {
       console.error("setFrame4D failed:", err);
@@ -381,14 +395,7 @@
           }
           if (nv!.volumes.length < 2) return;
           await reportOverlayRange();
-          // The parent may keep a window of its own for this overlay.
-          const wlo = calMin;
-          const whi = calMax;
-          if (wlo !== null && whi !== null && whi > wlo && request === shownLoad) {
-            await nv!.setVolume(1, { calMin: wlo, calMax: whi }).catch(
-              (err: unknown) => console.error("setVolume(window) failed:", err),
-            );
-          }
+          if (request === shownLoad) await applyWindow();
         })
         .catch((err: unknown) => {
           console.error("loadVolumes failed:", err);

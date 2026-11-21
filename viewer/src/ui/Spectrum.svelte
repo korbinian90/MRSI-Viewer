@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dataArrays, dragRanges, drawOrder, type PlotTrace } from "./plotData";
   import { downloadBlob } from "./download";
+  import { dragBandPx, type BandGrip } from "./bandDrag";
   import { formatSignal, PLOT_COLOURS, scaledDash, strokeOf, type PeakMarker } from "./plotStyle";
   // uPlot-backed spectrum panel. Renders raw / fit / baseline / residual
   // traces against a ppm axis. Inverted x-axis per MRS convention (high to low).
@@ -29,6 +30,7 @@
     onPpmClick = undefined,
     onPpmStep = undefined,
     bandPpm = null,
+    bandMode = false,
     onPpmBand = undefined,
   }: {
     ppm: Float32Array | null;
@@ -73,6 +75,8 @@
     bandPpm?: [number, number] | null;
     /** Called with the [hi, lo] band of a Shift-drag sideways, which then does not zoom. */
     onPpmBand?: (band: [number, number]) => void;
+    /** A plain drag chooses the band and Shift-drag zooms, rather than the other way round. */
+    bandMode?: boolean;
   } = $props();
 
   /** The traces that fit the axis, in drawing order. */
@@ -193,15 +197,23 @@
     el.dataset.ppm = markerPpm.toFixed(3);
   }
 
-  /** Shade the band of `bandPpm` in the live plot, like the marker a DOM element. */
+  /** The band's pixels while one of its edges or its middle is being dragged. */
+  let bandDragPx: [number, number] | null = null;
+  /** Shift held: the band's middle lets presses through, so Shift-drag on it zooms as
+   *  anywhere else (uPlot only takes mouse events aimed at its own overlay). */
+  let shiftHeld = $state(false);
+  /** Ends a band drag without emitting it, when its plot is replaced or removed. */
+  let cancelBandDrag: (() => void) | null = null;
+
+  /** Shade the band of `bandPpm` in the live plot, like the marker a DOM element.
+   *  Its edges can be dragged to resize it, and in band mode its middle to move it. */
   function placeBand(u: uPlot): void {
     if (u !== plot) return;
     let el = u.over.querySelector<HTMLDivElement>(".ppm-band");
     const w = u.over.clientWidth;
     const a = bandPpm ? u.valToPos(bandPpm[0], "x") : NaN;
     const b = bandPpm ? u.valToPos(bandPpm[1], "x") : NaN;
-    const left = Math.max(0, Math.min(a, b));
-    const right = Math.min(w, Math.max(a, b));
+    const [left, right] = bandDragPx ?? [Math.max(0, Math.min(a, b)), Math.min(w, Math.max(a, b))];
     if (!bandPpm || !(right >= left)) {
       el?.remove();
       return;
@@ -209,10 +221,55 @@
     if (!el) {
       el = document.createElement("div");
       el.className = "ppm-band";
+      for (const side of ["left", "right"]) {
+        const edge = document.createElement("div");
+        edge.className = `band-edge ${side}`;
+        edge.dataset.grip = side;
+        el.appendChild(edge);
+      }
+      el.addEventListener("pointerdown", (e) => e.stopPropagation());
+      el.addEventListener("mousedown", (e) => grabBand(u, e));
       u.over.appendChild(el);
     }
+    el.classList.toggle("movable", !!bandMode && !!onPpmBand);
     el.style.left = `${left}px`;
     el.style.width = `${Math.max(1, right - left)}px`;
+  }
+
+  /** Drag an edge or the middle of the band; the new band goes out when the button is released. */
+  function grabBand(u: uPlot, e: MouseEvent): void {
+    const grip = ((e.target as HTMLElement).dataset.grip ?? "body") as BandGrip;
+    if (e.button !== 0 || !onPpmBand || !bandPpm || (grip === "body" && !bandMode)) return;
+    // The band's own drag, not uPlot's zoom selection under it.
+    e.stopPropagation();
+    e.preventDefault();
+    pressAt = null;
+    const a = u.valToPos(bandPpm[0], "x");
+    const b = u.valToPos(bandPpm[1], "x");
+    const start: [number, number] = [Math.min(a, b), Math.max(a, b)];
+    const x0 = e.clientX;
+    const move = (m: MouseEvent) => {
+      bandDragPx = dragBandPx(start, grip, m.clientX - x0, u.over.clientWidth);
+      placeBand(u);
+    };
+    const stop = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      bandDragPx = null;
+      cancelBandDrag = null;
+    };
+    const up = () => {
+      const px = bandDragPx;
+      stop();
+      if (!px || u !== plot) return;
+      const ends = px.map((v) => u.posToVal(v, "x"));
+      if (ends.every(Number.isFinite) && ends[0] !== ends[1]) onPpmBand?.([Math.max(...ends), Math.min(...ends)]);
+      placeBand(u);
+    };
+    cancelBandDrag?.();
+    cancelBandDrag = stop;
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
   }
 
   /** Pointer position where the last press began, to tell a click from a drag. */
@@ -323,6 +380,7 @@
   }
 
   function buildPlot(data: uPlot.AlignedData, drawn: PlotTrace[]) {
+    cancelBandDrag?.();
     plot?.destroy();
     const { clientWidth, clientHeight } = container;
     plot = new uPlot(
@@ -342,6 +400,7 @@
 
   $effect(() => {
     void bandPpm;
+    void bandMode;
     if (plot) placeBand(plot);
   });
 
@@ -513,6 +572,7 @@
     buildPlot(placeholderData(), []);
     return () => {
       ro.disconnect();
+      cancelBandDrag?.();
       plot?.destroy();
       plot = null;
     };
@@ -593,7 +653,8 @@
   <div
     bind:this={container}
     class="plot"
-    class:picking={!!onPpmClick}
+    class:picking={!!onPpmClick || (bandMode && !!onPpmBand)}
+    class:shift-held={shiftHeld}
     tabindex={onPpmStep ? 0 : undefined}
     onkeydown={(e) => {
       if (!onPpmStep || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
@@ -606,19 +667,25 @@
     }}
     onpointerdown={(e) => {
       pressAt = [e.clientX, e.clientY];
-      bandDrag = e.shiftKey;
+      bandDrag = bandMode ? !e.shiftKey : e.shiftKey;
     }}
     onclick={onPlotClick}
     title={(onPpmClick ? "Click to show the image at that ppm; the arrow keys then step one point. " : "") +
-      (onPpmBand ? "Shift-drag sideways to show the area of that band as the image. " : "") +
-      "Drag sideways to zoom the ppm range, up or down to zoom the signal axis; double-click to reset both."}
+      (onPpmBand && bandMode
+        ? "Drag sideways to show the area of that band as the image; drag its edges to resize it, its middle to move it. Shift-drag zooms; double-click resets the zoom."
+        : (onPpmBand ? "Shift-drag sideways to show the area of that band as the image; drag its edges to resize it. " : "") +
+          "Drag sideways to zoom the ppm range, up or down to zoom the signal axis; double-click to reset both.")}
   ></div>
 </div>
 
 <!-- Close the menu when the user clicks anywhere else. Svelte 5 lets us
      attach this with a class:checked-style binding; using onclick on the
      wrapping div keeps the handler scope tight. -->
-<svelte:window onclick={(e) => {
+<svelte:window
+  onkeydown={(e) => (shiftHeld = e.shiftKey)}
+  onkeyup={(e) => (shiftHeld = e.shiftKey)}
+  onblur={() => (shiftHeld = false)}
+  onclick={(e) => {
   if (!menuOpen) return;
   const target = e.target as HTMLElement | null;
   if (target && target.closest('.save-wrap')) return;
@@ -760,6 +827,27 @@
     border-left: 1px solid rgba(255, 79, 216, 0.6);
     border-right: 1px solid rgba(255, 79, 216, 0.6);
     pointer-events: none;
+  }
+  .plot :global(.ppm-band.movable) {
+    pointer-events: auto;
+    cursor: grab;
+  }
+  .plot.shift-held :global(.ppm-band.movable) {
+    pointer-events: none;
+  }
+  .plot :global(.band-edge) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 9px;
+    pointer-events: auto;
+    cursor: ew-resize;
+  }
+  .plot :global(.band-edge.left) {
+    left: -5px;
+  }
+  .plot :global(.band-edge.right) {
+    right: -5px;
   }
   .plot :global(.ppm-marker)::after {
     content: attr(data-ppm) " ppm";

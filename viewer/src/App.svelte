@@ -109,6 +109,7 @@
   } from "./ingest/variants";
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
+  import { nextWindow } from "./ui/overlayWindow";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     defaultSelection,
@@ -263,6 +264,8 @@
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
     } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
       radiological = !radiological;
+    } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn) {
+      plotDrag = plotDrag === "band" ? "zoom" : "band";
     }
   }
   /** The axes the slices are cut along. "mrsi" reslices the base image onto
@@ -390,6 +393,8 @@
   let bandBaseline = $state(false);
   /** Show log10 of the area: sources outside the brain can be a hundred times the brain's level. */
   let bandLog = $state(false);
+  /** What a plain drag on the plot does: zoom, or choose the band (Shift-drag does the other). */
+  let plotDrag = $state<"zoom" | "band">("zoom");
   /** The band image on screen, as read, and what it says about B0 and the axis. */
   let bandShown = $state<{ band: PpmBand; log: boolean; note: string | null } | null>(null);
   let bandHiInput = $state<number | null>(null);
@@ -402,6 +407,8 @@
   let spectralAutoWindow: [number, number] | null = null;
   let spectralWinLo = $state(0);
   let spectralWinHi = $state(1);
+  /** Each new spectral point or band starts from its own robust window; off keeps the window. */
+  let spectralAutoScale = $state(true);
   /** The map whose window is left as it was when the map view returns. */
   let keepWindowOfMap: string | null = null;
 
@@ -2661,6 +2668,14 @@
               [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
             }}
           />
+          <button
+            type="button"
+            class="toggle-btn"
+            class:active={spectralAutoScale}
+            aria-pressed={spectralAutoScale}
+            onclick={() => (spectralAutoScale = !spectralAutoScale)}
+            title="On: each new ppm point or band starts from its own window (robust 2-98 % range). Off: the window stays as set, to compare points and bands on one scale."
+          >AUTO</button>
         {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
             label="Window"
@@ -2679,13 +2694,20 @@
           <div class="spectral-row">
             <label
               class="cmap-picker"
-              title="Show the area of a ppm band instead of one point: Shift-drag sideways on the plot, or type both ends. A click on the plot goes back to one point. Magnitude or real part as the plot's Display; with B0 correction (display) on, the band follows the B0 map per voxel in series not corrected for it."
+              title="Show the area of a ppm band instead of one point: drag on the plot with Drag set to band (or Shift-drag), or type both ends. Drag the band's edges to resize it, its middle to move it. Magnitude or real part as the plot's Display; with B0 correction (display) on, the band follows the B0 map per voxel in series not corrected for it."
             >
               Band
               <input class="band-input" type="number" step="0.05" placeholder="hi" bind:value={bandHiInput} onchange={applyBandInputs} />
               to
               <input class="band-input" type="number" step="0.05" placeholder="lo" bind:value={bandLoInput} onchange={applyBandInputs} />
               ppm
+            </label>
+            <label class="cmap-picker" title="What a drag on the plot does; Shift-drag does the other. Key I switches.">
+              Drag
+              <select bind:value={plotDrag}>
+                <option value="zoom">zoom</option>
+                <option value="band">band</option>
+              </select>
             </label>
             {#if spectralBand}
               <button
@@ -2930,11 +2952,14 @@
         onOverlayValue={(value, map) => (mapValue = { map, value })}
         onOverlayRange={(lo, hi, robustLo, robustHi, name) => {
           if (name !== null && name === spectralOverlay?.name) {
-            // Each spectral point starts from its own window: their ranges differ by orders of magnitude.
-            spectralDataRange = [lo, hi];
+            // Each spectral point starts from its own window (their ranges differ by orders
+            // of magnitude), unless automatic scaling is off.
+            const kept: [number, number] | null =
+              !spectralAutoScale && spectralDataRange ? [spectralWinLo, spectralWinHi] : null;
+            const next = nextWindow([lo, hi], [robustLo, robustHi], kept);
+            spectralDataRange = next.range;
             spectralAutoWindow = [robustLo, robustHi];
-            spectralWinLo = robustLo;
-            spectralWinHi = robustHi;
+            [spectralWinLo, spectralWinHi] = next.window;
             return;
           }
           // An overlay on its way out says nothing about the map's window.
@@ -2972,6 +2997,7 @@
               <tr><td><kbd>V</kbd></td><td>next view</td></tr>
               <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated</td></tr>
               <tr><td><kbd>R</kbd></td><td>radiological / neurological convention</td></tr>
+              <tr><td><kbd>I</kbd></td><td>a drag on the spectrum zooms / chooses the band (From spectra)</td></tr>
             </tbody>
           </table>
         </div>
@@ -2999,8 +3025,9 @@
           onYSelect={(r) => (yZoom = r)}
           markerPpm={spectralOn && !spectralBand ? spectralShownPpm : null}
           bandPpm={spectralOn ? spectralBand : null}
+          bandMode={spectralOn && plotDrag === "band"}
           onPpmBand={spectralOn ? (b) => (spectralBand = b) : undefined}
-          onPpmClick={spectralOn && (spectralVolume || spectralBand) ? pickSpectralPpm : undefined}
+          onPpmClick={spectralOn && plotDrag === "zoom" && (spectralVolume || spectralBand) ? pickSpectralPpm : undefined}
           onPpmStep={spectralOn && spectralVolume ? stepSpectralPpm : undefined}
           yRange={yZoom ?? stableYRange}
           theme={lightTheme ? "light" : "dark"}
