@@ -170,16 +170,9 @@
   );
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
-  /** Series offered as the base image in the picker: the dedicated anatomicals,
-   *  or, when a study has none, the metabolite maps (still displayable images)
-   *  so the study is usable without a PatrefImage / PrescanImage. */
-  // The maps join the anatomicals when no anatomical has anything to show.
-  const baseImageSeries = $derived<Map<string, ClassifiedFile[]>>(
-    !studyGroup
-      ? new Map()
-      : [...studyGroup.anatomicals.keys()].some((k) => !emptyAnatomicals.has(k))
-        ? studyGroup.anatomicals
-        : new Map([...studyGroup.anatomicals, ...studyGroup.maps]),
+  /** The base picker's second group: every map is a displayable image too. */
+  const baseMapNames = $derived(
+    studyGroup ? [...studyGroup.maps.keys()].filter((k) => !studyGroup.anatomicals.has(k)) : [],
   );
   let anatomical = $state<AnatomicalVolume | null>(null);
   /** What the Part1 / LCModel ingest placed, so the manifest can report the
@@ -2598,9 +2591,16 @@
             {#if synthBaseImage}
               <option value={null}>{synthBaseImage.name} (from the spectra)</option>
             {/if}
-            {#each [...baseImageSeries.keys()] as name}
+            {#each [...(studyGroup?.anatomicals.keys() ?? [])] as name}
               <option value={name}>{anatomicalLabel(name)}{emptyAnatomicals.has(name) ? " (empty)" : ""}</option>
             {/each}
+            {#if baseMapNames.length > 0}
+              <optgroup label="Metabolite maps">
+                {#each baseMapNames as name}
+                  <option value={name}>{anatomicalLabel(name)}</option>
+                {/each}
+              </optgroup>
+            {/if}
           </select>
         </label>
         <button

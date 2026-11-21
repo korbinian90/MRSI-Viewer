@@ -692,6 +692,67 @@ describe("FIRE DICOMs are classified by their tags", () => {
     expect(r.arrayName).toBe(`Spectra_window_${w}_spreg`);
   });
 
+  describe("structural images beside the MRSI series", () => {
+    const image = (seriesDescription: string, protocolName: string, sdiName?: string) =>
+      fireDicom({
+        name: `${seriesDescription}.dcm`,
+        relPath: `export/${seriesDescription}.dcm`,
+        sop: SOP_ENHANCED_MR,
+        seriesDescription,
+        protocolName,
+        sdiName,
+      });
+    const spectra = fireDicom({
+      name: "spectra.dcm",
+      relPath: "export/spectra.dcm",
+      sop: SOP_SPECTROSCOPY,
+      seriesDescription: "csi_fid_Spectra",
+      protocolName: "csi_fid",
+    });
+
+    it("files an MP2RAGE as anatomical and keeps the maps of the spectra's protocol", async () => {
+      const g = group(
+        await classify([
+          spectra,
+          image("sag_mp2rage_UNI_Images", "sag_mp2rage"),
+          image("sag_mp2rage_INV2", "sag_mp2rage"),
+          image("csi_fid_NAA", "csi_fid"),
+          image("csi_fid_Glu", "csi_fid", "Glu"),
+        ]),
+      );
+      expect([...g.anatomicals.keys()].sort()).toEqual(["INV2", "UNI_Images"]);
+      expect([...g.maps.keys()].sort()).toEqual(["Glu", "NAA"]);
+    });
+
+    it("files any image of another scan as anatomical, whatever its name", async () => {
+      const g = group(await classify([spectra, image("gre_3d_Images", "gre_3d")]));
+      expect([...g.anatomicals.keys()]).toEqual(["Images"]);
+      expect(g.maps.size).toBe(0);
+    });
+
+    it("keeps a map the pipeline named, whatever its protocol", async () => {
+      const g = group(await classify([spectra, image("other_csi_NAA", "other_csi", "NAA")]));
+      expect([...g.maps.keys()]).toEqual(["NAA"]);
+      expect(g.anatomicals.size).toBe(0);
+    });
+
+    it("goes by the name alone without spectroscopy DICOMs", async () => {
+      const g = group(await classify([image("sag_mp2rage_UNI_Images", "sag_mp2rage"), image("csi_fid_NAA", "csi_fid")]));
+      expect([...g.anatomicals.keys()]).toEqual(["UNI_Images"]);
+      expect([...g.maps.keys()]).toEqual(["NAA"]);
+    });
+
+    it("needs a whole word: a name that only contains one stays a map", async () => {
+      const g = group(await classify([image("csi_fid_Unit_map", "csi_fid"), image("csi_fid_Swiss", "csi_fid")]));
+      expect(g.anatomicals.size).toBe(0);
+    });
+
+    it("files a NIfTI UNI as anatomical", async () => {
+      const [r] = await classify([makeFile("UNI_Images.nii.gz")]);
+      expect(r.category).toBe("anatomical-nifti");
+    });
+  });
+
   it("uses the file-name rule only when the tags carry no name", async () => {
     const [r] = await classify([
       fireDicom({
