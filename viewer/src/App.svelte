@@ -40,7 +40,8 @@
   } from "./ingest/b0Display";
   import { buildBandMap, type PpmBand } from "./ingest/bandMap";
   import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
-  import { parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
+  import { drawnAffine, firstScalarVolume, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
+  import { mapAgreementWarning, sameMatrix } from "./ingest/gridAgreement";
   import { ResliceCancelled, resliceToMrsiFrame, unrotation, type Grid } from "./ingest/mrsiFrame";
   import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
   import { maskFromMap, maskMapName } from "./ingest/spectralMask";
@@ -169,16 +170,9 @@
   );
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
-  /** Series offered as the base image in the picker: the dedicated anatomicals,
-   *  or, when a study has none, the metabolite maps (still displayable images)
-   *  so the study is usable without a PatrefImage / PrescanImage. */
-  // The maps join the anatomicals when no anatomical has anything to show.
-  const baseImageSeries = $derived<Map<string, ClassifiedFile[]>>(
-    !studyGroup
-      ? new Map()
-      : [...studyGroup.anatomicals.keys()].some((k) => !emptyAnatomicals.has(k))
-        ? studyGroup.anatomicals
-        : new Map([...studyGroup.anatomicals, ...studyGroup.maps]),
+  /** The base picker's second group: every map is a displayable image too. */
+  const baseMapNames = $derived(
+    studyGroup ? [...studyGroup.maps.keys()].filter((k) => !studyGroup.anatomicals.has(k)) : [],
   );
   let anatomical = $state<AnatomicalVolume | null>(null);
   /** What the Part1 / LCModel ingest placed, so the manifest can report the
@@ -1054,7 +1048,14 @@
     const all = files.map((cf) => cf.file);
     const perRep = new Set(all.map(repetitionFolder)).size > 1;
     const shown = perRep ? filesOfRepetition(all, repKeys[repetition] ?? null) : all;
-    loadAnatomical(shown, perRep ? `${name} #${repetitionFolder(shown[0])}` : name, centre)
+    const loadName = perRep ? `${name} #${repetitionFolder(shown[0])}` : name;
+    // A map goes through the map loader, which masks undefined uncertainty values.
+    const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
+      ? loadAnatomical(shown, loadName, centre)
+      : loadMap(shown, name, centre)
+          .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
+          .catch(() => loadAnatomical(shown, loadName, centre)); // a header the masking cannot read
+    loaded
       .then((a) => {
         if (cancelled) return;
         anatomical = a;
@@ -1753,6 +1754,41 @@
     const affine = c ? cubeToWorldAffine(c, gridGeom) : null;
     if (c && affine) return { affine, dims: [c.shape[0], c.shape[1], c.shape[2]] };
     return spectraCubes.size === 0 ? mapGrid : null;
+  });
+
+  /** The metabolite map on screen: the overlay, else a map serving as the base image. */
+  const mapOnScreen = $derived.by((): { label: string; niftiFile: File } | null => {
+    if (!isSpectraSource(shownMapSource) && activeMap) return activeMap;
+    const base = selectedAnatomicalName;
+    if (!base || !anatomical || studyGroup?.anatomicals.has(base) || !studyGroup?.maps.has(base)) return null;
+    // A repetition's image is named "<series> #<folder>".
+    if (anatomical.name !== base && !anatomical.name.startsWith(`${base} #`)) return null;
+    return { label: anatomicalLabel(base), niftiFile: anatomical.niftiFile };
+  });
+
+  // The map on screen should sit where the spectra are picked; warn when it plainly does not.
+  let mapAgreement = $state<string | null>(null);
+  $effect(() => {
+    const m = mapOnScreen;
+    const grid = spectraCubes.size > 0 ? mrsiGrid : null;
+    const spectraName = (referenceCube ?? spectraCubes.get(catalog[0]?.cube ?? ""))?.name ?? "the spectra";
+    mapAgreement = null;
+    if (!m || !grid) return;
+    let cancelled = false;
+    (async () => {
+      const head = await readNiftiHeadBuffer(m.niftiFile);
+      const mg = { affine: drawnAffine(head), dims: spatialDims(parseNifti1Header(head)) };
+      // Values only for a map on another matrix, whose coverage is then counted.
+      const data = sameMatrix(grid.dims, mg.dims) ? null : firstScalarVolume(await readNiftiBuffer(m.niftiFile), m.label).data;
+      return mapAgreementWarning(spectraName, grid, m.label, mg, data);
+    })()
+      .then((w) => {
+        if (!cancelled) mapAgreement = w;
+      })
+      .catch((e: unknown) => console.warn(`[geometry] ${m.label} not checked against the spectra:`, e));
+    return () => {
+      cancelled = true;
+    };
   });
 
   $effect(() => {
@@ -2454,6 +2490,7 @@
           </p>
         {/if}
         {#each repWarnings as w}<p class="warn">⚠ {w}</p>{/each}
+        {#if mapAgreement}<p class="warn" role="alert">⚠ {mapAgreement}</p>{/if}
         {#if assumedReference}
           <p class="info">The 2H spectra record no chemical-shift reference: the ppm axis puts the carrier at 4.7 ppm (HDO).</p>
         {/if}
@@ -2561,9 +2598,16 @@
             {#if synthBaseImage}
               <option value={null}>{synthBaseImage.name} (from the spectra)</option>
             {/if}
-            {#each [...baseImageSeries.keys()] as name}
+            {#each [...(studyGroup?.anatomicals.keys() ?? [])] as name}
               <option value={name}>{anatomicalLabel(name)}{emptyAnatomicals.has(name) ? " (empty)" : ""}</option>
             {/each}
+            {#if baseMapNames.length > 0}
+              <optgroup label="Metabolite maps">
+                {#each baseMapNames as name}
+                  <option value={name}>{anatomicalLabel(name)}</option>
+                {/each}
+              </optgroup>
+            {/if}
           </select>
         </label>
         <button
@@ -3055,6 +3099,9 @@
       {/if}
     </div>
     <div class="spectrum-column">
+      {#if mapAgreement}
+        <p class="warn voxel-note">⚠ {mapAgreement}</p>
+      {/if}
       {#each voxelNotes as note}
         <p class="warn voxel-note" role="alert">⚠ {note}</p>
       {/each}

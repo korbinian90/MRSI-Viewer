@@ -22,7 +22,14 @@ import {
   type Part1Role,
   type Part1Settings,
 } from "./part1Layout";
-import { canonicalSpectraName, DICOM_TWIN, SERIES_NAME_PATTERN, type Fitter } from "./variants";
+import {
+  canonicalSpectraName,
+  DICOM_TWIN,
+  FITTER_SUFFIX_PATTERN,
+  SERIES_NAME_PATTERN,
+  VARIANT_SUFFIX_PATTERN,
+  type Fitter,
+} from "./variants";
 
 export type FileCategory =
   | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
@@ -50,6 +57,12 @@ export interface ClassifiedFile {
   sopClassUid?: string;
   /** Only populated for DICOMs when we needed to read the header. */
   seriesDescription?: string;
+  /** DICOM ProtocolName: the scan a series comes from. */
+  protocolName?: string;
+  /** The DICOM carries the pipeline's own series name. */
+  pipelineNamed?: boolean;
+  /** An image of another scan than the study's spectra: never their pick grid. */
+  otherScan?: boolean;
   studyInstanceUid?: string;
   seriesInstanceUid?: string;
   patientName?: string;
@@ -96,6 +109,13 @@ const ANATOMICAL_NAME_TOKENS = [
   // Part1's magnitude image on the spectroscopy grid.
   "magnitude",
 ];
+/** Structural contrasts, as a whole word of a series name ("UNI_Images", "INV2"). */
+const STRUCTURAL_WORD = /(?:^|[^a-z0-9])(?:uni|inv[12]|t2w?|flair|swi)(?:$|[^a-z0-9])/i;
+/** A series name of the pipeline: a metabolite or field map, or any name with its suffixes. */
+const PIPELINE_MAP_NAME = new RegExp(
+  "^(?:t?NAA|NAAG|t?Cr|PCr|t?Cho|GPC|PCh|m?Ins|Glu|Gln|Glx|GSH|GABA\\+?|Asp|Tau|Glc|Lac|Gly|Ser|MM\\w*|B0\\w*)(?:[/_]|$)" +
+    `|(?:_crlb|_sd|${VARIANT_SUFFIX_PATTERN}|${FITTER_SUFFIX_PATTERN})(?:_|$)`,
+);
 
 const IGNORED_EXTENSIONS = new Set([
   ".icehead",
@@ -293,6 +313,9 @@ async function classifyNifti(file: File): Promise<ClassifiedFile> {
   if (stem.startsWith("Spectra") || stem.startsWith("Fits") || stem.startsWith("Baselines")) {
     return { file, category: "spectra-nifti", arrayName: stem };
   }
+  if (STRUCTURAL_WORD.test(stem)) {
+    return { file, category: "anatomical-nifti", arrayName: stem };
+  }
   return { file, category: "map-nifti", arrayName: stem };
 }
 
@@ -362,6 +385,8 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
     file,
     sopClassUid,
     seriesDescription: seriesDescription || desc,
+    protocolName: protocolName || undefined,
+    pipelineNamed: !!sdiName,
     studyInstanceUid,
     seriesInstanceUid,
     patientName,
@@ -375,9 +400,9 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
     return { ...common, category: "spectroscopy-dicom", arrayName: shortName || undefined };
   }
   if (sopClassUid === SOP_ENHANCED_MR_IMAGE || sopClassUid === SOP_MR_IMAGE) {
-    const isAnatomical = ANATOMICAL_NAME_TOKENS.some((t) =>
-      lowDesc.includes(t.toLowerCase()),
-    );
+    const isAnatomical =
+      ANATOMICAL_NAME_TOKENS.some((t) => lowDesc.includes(t.toLowerCase())) ||
+      (!sdiName && STRUCTURAL_WORD.test(stripProtocol(seriesDescription, protocolName)));
     return {
       ...common,
       category: isAnatomical ? "anatomical-dicom" : "map-dicom",
@@ -461,6 +486,7 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
     metaJson: null,
     ignored: 0,
   };
+  const isOtherScan = otherScanTest(classified);
   for (const cf of classified) {
     switch (cf.category) {
       case "anatomical-dicom":
@@ -468,6 +494,12 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         pushTo(study.anatomicals, cf.arrayName ?? "anatomical", cf);
         break;
       case "map-dicom":
+        if (isOtherScan(cf)) {
+          pushTo(study.anatomicals, cf.arrayName ?? "anatomical", { ...cf, category: "anatomical-dicom", otherScan: true });
+          break;
+        }
+        pushTo(study.maps, cf.arrayName ?? "map", cf);
+        break;
       case "map-nifti":
         pushTo(study.maps, cf.arrayName ?? "map", cf);
         break;
@@ -505,6 +537,24 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
   study.anatomicals = splitFormats(study.anatomicals);
   study.maps = splitFormats(study.maps);
   return study;
+}
+
+/** Whether an image DICOM is structural because it comes from another scan: its
+ *  protocol holds no spectra and no series named like the pipeline's maps, and no
+ *  NIfTI map carries its name. Needs spectroscopy DICOMs to compare with. */
+function otherScanTest(classified: ClassifiedFile[]): (cf: ClassifiedFile) => boolean {
+  if (!classified.some((cf) => cf.category === "spectroscopy-dicom" && cf.protocolName)) return () => false;
+  const mrsiProtocols = new Set<string>();
+  const niftiMaps = new Set<string>();
+  for (const cf of classified) {
+    if (cf.category === "map-nifti" && cf.arrayName) niftiMaps.add(cf.arrayName);
+    const mrsi =
+      cf.category === "spectroscopy-dicom" ||
+      (cf.category === "map-dicom" && (cf.pipelineNamed || PIPELINE_MAP_NAME.test(cf.arrayName ?? "")));
+    if (mrsi && cf.protocolName) mrsiProtocols.add(cf.protocolName);
+  }
+  return (cf) =>
+    !cf.pipelineNamed && !!cf.protocolName && !mrsiProtocols.has(cf.protocolName) && !niftiMaps.has(cf.arrayName ?? "");
 }
 
 /** A name held both as DICOM and as NIfTI or MINC becomes two series, the DICOM

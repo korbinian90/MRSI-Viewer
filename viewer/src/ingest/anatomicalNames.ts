@@ -7,7 +7,7 @@ import type { ClassifiedFile, ClassifiedStudy } from "./classify";
 type Series = [name: string, files: ClassifiedFile[]];
 
 /** Base images in order of preference; the first one present wins. */
-const PREFERRED_BASE = ["PrescanImage_hom", "PrescanImage", "PatrefImage", "musical", "prescan"];
+const PREFERRED_BASE = ["PrescanImage_hom", "PrescanImage", "PatrefImage", "musical", "prescan", "UNI"];
 /** Images on the MRSI acquisition grid: small, and empty when the pipeline had nothing to write. */
 const GRID_IMAGE = /(^|_)(PrescanImage(_hom|_bet)?|PatrefImage|musical|prescan)$/;
 /** Images that share the spectra cubes' voxels. The PrescanImage shares the
@@ -49,7 +49,7 @@ export async function emptyGridAnatomicals(g: ClassifiedStudy): Promise<Set<stri
 export function spectraGridAnatomical(g: ClassifiedStudy): Series | null {
   for (const name of SPECTRA_GRID) {
     for (const series of g.anatomicals.entries()) {
-      if (series[0].toLowerCase().includes(name)) return series;
+      if (series[0].toLowerCase().includes(name) && !series[1].some((cf) => cf.otherScan)) return series;
     }
   }
   return null;

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { classify } from "./classify";
 import {
+  drawnAffine,
   float32NiftiFile,
   NIFTI_HEADER_BYTES,
   parseNifti1Header,
@@ -55,6 +56,18 @@ describe("NIfTI-1 header", () => {
     writeNiftiHeader(new DataView(buf), [2, 2, 1, 2], AFFINE, { code: 32, bits: 64 });
     const [r] = await classify([new File([await gzip(buf)], "reco_deuterium.nii.gz")]);
     expect(r.category).toBe("spectra-nifti");
+  });
+});
+
+describe("drawnAffine", () => {
+  it("takes the qform when its code is the higher, else the sform", async () => {
+    const buf = await float32NiftiFile(new Float32Array(8), [2, 2, 2], AFFINE, "v").arrayBuffer();
+    const dv = new DataView(buf);
+    dv.setFloat32(268, 100, true); // qoffset_x
+    dv.setInt16(252, 1, true); // qform_code equal to the sform's
+    expect(Array.from(drawnAffine(buf))).toEqual(Array.from(AFFINE));
+    dv.setInt16(252, 2, true);
+    expect(Array.from(drawnAffine(buf))).toEqual([2, 0, 0, 100, 0, 3, 0, 0, 0, 0, 4, 0, 0, 0, 0, 1]);
   });
 });
 
