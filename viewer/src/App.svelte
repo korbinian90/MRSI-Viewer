@@ -2416,6 +2416,7 @@
         </div>
       {/if}
     </div>
+    <p class="ruo-notice">Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.</p>
     <p class="tagline">
       {#if DRAG_DROP_ENABLED}Drag or choose an MRSI study folder to begin.
       {:else}Choose an MRSI study folder to begin.{/if}
@@ -3202,6 +3203,12 @@
   }
   .study-select-container select:focus {
     border-color: #5a86c2;
+  }
+  .ruo-notice {
+    margin: 0 0 0.35rem;
+    color: #f0c674;
+    font-size: 0.85rem;
+    font-weight: 600;
   }
   .tagline { color: #888; margin-top: 0; }
   /* Intake: chooser (+ add control) on the left, Manifest on the right. */
