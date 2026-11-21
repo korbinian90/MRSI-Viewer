@@ -267,7 +267,7 @@
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
     } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
       radiological = !radiological;
-    } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn) {
+    } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn && devMode) {
       plotDrag = plotDrag === "band" ? "zoom" : "band";
     }
   }
@@ -2736,7 +2736,7 @@
           <div class="spectral-row">
             <label
               class="cmap-picker"
-              title="Show the area of a ppm band instead of one point: drag on the plot with Drag set to band (or Shift-drag), or type both ends. Drag the band's edges to resize it, its middle to move it. Magnitude or real part as the plot's Display; with B0 correction (display) on, the band follows the B0 map per voxel in series not corrected for it."
+              title="Show the area of a ppm band instead of one point: Shift-drag on the plot (in developer mode also a plain drag with Drag set to band), or type both ends. Drag the band's edges to resize it, its middle to move it. Magnitude or real part as the plot's Display; with B0 correction (display) on, the band follows the B0 map per voxel in series not corrected for it."
             >
               Band
               <input class="band-input" type="number" step="0.05" placeholder="hi" bind:value={bandHiInput} onchange={applyBandInputs} />
