@@ -33,6 +33,15 @@ describe("anatomicalNames", () => {
     expect(spectraGridAnatomical(group([cf("proto_PrescanImage", "anatomical-dicom")]))).toBeNull();
   });
 
+  it("never maps picks through an image of another scan", () => {
+    const g = group([
+      { ...cf("Spectra", "spectroscopy-dicom"), protocolName: "csi" },
+      { ...cf("patref", "map-dicom"), protocolName: "other" },
+    ]);
+    expect([...g.anatomicals.keys()]).toEqual(["patref"]);
+    expect(spectraGridAnatomical(g)).toBeNull();
+  });
+
   it("falls back to the first map and labels by the recognisable tail", () => {
     expect(firstMap(study)?.[0]).toBe("proto_NAA");
     expect(anatomicalLabel("csi_fid_SampleCrt_PrescanImage_hom")).toBe("PrescanImage_hom");

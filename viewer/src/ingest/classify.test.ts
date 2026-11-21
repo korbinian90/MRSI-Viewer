@@ -736,6 +736,28 @@ describe("FIRE DICOMs are classified by their tags", () => {
       expect(g.anatomicals.size).toBe(0);
     });
 
+    it("keeps older maps of another MRSI scan, and the series beside them", async () => {
+      const g = group(
+        await classify([
+          spectra,
+          image("csi_b_NAA", "csi_b"),
+          image("csi_b_NewMet_crlb", "csi_b"),
+          image("csi_b_Unknown", "csi_b"),
+        ]),
+      );
+      expect([...g.maps.keys()].sort()).toEqual(["NAA", "NewMet_crlb", "Unknown"]);
+      expect(g.anatomicals.size).toBe(0);
+    });
+
+    it("keeps a DICOM map with a NIfTI twin of its name", async () => {
+      const g = group([
+        ...(await classify([spectra, image("csi_b_Foo", "csi_b")])),
+        { file: makeFile("Foo.nii.gz"), category: "map-nifti", arrayName: "Foo" },
+      ]);
+      expect([...g.maps.keys()].sort()).toEqual(["Foo", "Foo (DICOM)"]);
+      expect(g.anatomicals.size).toBe(0);
+    });
+
     it("goes by the name alone without spectroscopy DICOMs", async () => {
       const g = group(await classify([image("sag_mp2rage_UNI_Images", "sag_mp2rage"), image("csi_fid_NAA", "csi_fid")]));
       expect([...g.anatomicals.keys()]).toEqual(["UNI_Images"]);

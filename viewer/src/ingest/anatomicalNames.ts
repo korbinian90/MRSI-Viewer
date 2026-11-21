@@ -49,7 +49,7 @@ export async function emptyGridAnatomicals(g: ClassifiedStudy): Promise<Set<stri
 export function spectraGridAnatomical(g: ClassifiedStudy): Series | null {
   for (const name of SPECTRA_GRID) {
     for (const series of g.anatomicals.entries()) {
-      if (series[0].toLowerCase().includes(name)) return series;
+      if (series[0].toLowerCase().includes(name) && !series[1].some((cf) => cf.otherScan)) return series;
     }
   }
   return null;

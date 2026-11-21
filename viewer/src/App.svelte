@@ -1048,7 +1048,14 @@
     const all = files.map((cf) => cf.file);
     const perRep = new Set(all.map(repetitionFolder)).size > 1;
     const shown = perRep ? filesOfRepetition(all, repKeys[repetition] ?? null) : all;
-    loadAnatomical(shown, perRep ? `${name} #${repetitionFolder(shown[0])}` : name, centre)
+    const loadName = perRep ? `${name} #${repetitionFolder(shown[0])}` : name;
+    // A map goes through the map loader, which masks undefined uncertainty values.
+    const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
+      ? loadAnatomical(shown, loadName, centre)
+      : loadMap(shown, name, centre)
+          .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
+          .catch(() => loadAnatomical(shown, loadName, centre)); // a header the masking cannot read
+    loaded
       .then((a) => {
         if (cancelled) return;
         anatomical = a;
