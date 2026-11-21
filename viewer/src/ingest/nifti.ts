@@ -249,28 +249,39 @@ export function shiftNifti(buf: ArrayBuffer, h: Nifti1Header, shift: readonly nu
   return out;
 }
 
-/**
- * A NIfTI-1 or NIfTI-2 `buf` moved by the world transform `m`: the affine NiiVue
- * draws it with becomes `m · affine`, written as the sform. For NIfTI-1 that is
- * the qform when its code is the higher, else the sform, else the voxel sizes;
- * for NIfTI-2 always the sform. The qform is dropped, so every reader takes the
- * sform.
- */
-export function transformNifti(buf: ArrayBuffer, m: Float64Array): ArrayBuffer {
-  const out = buf.slice(0);
-  const dv = new DataView(out);
+/** The header's forms and the affine NiiVue draws it with. For NIfTI-1 that is
+ *  the qform when its code is the higher, else the sform, else the voxel sizes;
+ *  for NIfTI-2 always the sform. */
+function drawnForm(dv: DataView) {
   const little = [348, 540].includes(dv.getInt32(0, true));
   const size = dv.getInt32(0, little);
   if (size !== 348 && size !== 540) throw new Error("not a NIfTI file (bad sizeof_hdr)");
   const l = size === 348 ? NIFTI1_FORMS : NIFTI2_FORMS;
   const forms = headerForms(dv, l, little);
-  const shown =
+  const drawn =
     l === NIFTI2_FORMS || (forms.scode > 0 && forms.scode >= forms.qcode)
       ? forms.sform()
       : forms.qcode > 0
         ? forms.qform()
         : forms.scale();
-  const affine = multiplyAffine(m, shown);
+  return { l, little, forms, drawn };
+}
+
+/** The voxel-to-world affine NiiVue draws a NIfTI-1 or NIfTI-2 header with. */
+export function drawnAffine(buf: ArrayBuffer): Float64Array {
+  return drawnForm(new DataView(buf)).drawn;
+}
+
+/**
+ * A NIfTI-1 or NIfTI-2 `buf` moved by the world transform `m`: the affine NiiVue
+ * draws it with becomes `m · affine`, written as the sform. The qform is dropped,
+ * so every reader takes the sform.
+ */
+export function transformNifti(buf: ArrayBuffer, m: Float64Array): ArrayBuffer {
+  const out = buf.slice(0);
+  const dv = new DataView(out);
+  const { l, little, forms, drawn } = drawnForm(dv);
+  const affine = multiplyAffine(m, drawn);
   for (let i = 0; i < 12; i++) {
     if (l.float === 4) dv.setFloat32(l.srow + i * 4, affine[i], little);
     else dv.setFloat64(l.srow + i * 8, affine[i], little);

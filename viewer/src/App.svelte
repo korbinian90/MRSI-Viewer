@@ -40,7 +40,7 @@
   } from "./ingest/b0Display";
   import { buildBandMap, type PpmBand } from "./ingest/bandMap";
   import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
-  import { firstScalarVolume, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
+  import { drawnAffine, firstScalarVolume, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
   import { mapAgreementWarning, sameMatrix } from "./ingest/gridAgreement";
   import { ResliceCancelled, resliceToMrsiFrame, unrotation, type Grid } from "./ingest/mrsiFrame";
   import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
@@ -1756,18 +1756,28 @@
     return spectraCubes.size === 0 ? mapGrid : null;
   });
 
+  /** The metabolite map on screen: the overlay, else a map serving as the base image. */
+  const mapOnScreen = $derived.by((): { label: string; niftiFile: File } | null => {
+    if (!isSpectraSource(shownMapSource) && activeMap) return activeMap;
+    const base = selectedAnatomicalName;
+    if (!base || !anatomical || studyGroup?.anatomicals.has(base) || !studyGroup?.maps.has(base)) return null;
+    // A repetition's image is named "<series> #<folder>".
+    if (anatomical.name !== base && !anatomical.name.startsWith(`${base} #`)) return null;
+    return { label: anatomicalLabel(base), niftiFile: anatomical.niftiFile };
+  });
+
   // The map on screen should sit where the spectra are picked; warn when it plainly does not.
   let mapAgreement = $state<string | null>(null);
   $effect(() => {
-    const m = activeMap;
+    const m = mapOnScreen;
     const grid = spectraCubes.size > 0 ? mrsiGrid : null;
     const spectraName = (referenceCube ?? spectraCubes.get(catalog[0]?.cube ?? ""))?.name ?? "the spectra";
     mapAgreement = null;
     if (!m || !grid) return;
     let cancelled = false;
     (async () => {
-      const h = parseNifti1Header(await readNiftiHeadBuffer(m.niftiFile));
-      const mg = { affine: h.affine, dims: spatialDims(h) };
+      const head = await readNiftiHeadBuffer(m.niftiFile);
+      const mg = { affine: drawnAffine(head), dims: spatialDims(parseNifti1Header(head)) };
       // Values only for a map on another matrix, whose coverage is then counted.
       const data = sameMatrix(grid.dims, mg.dims) ? null : firstScalarVolume(await readNiftiBuffer(m.niftiFile), m.label).data;
       return mapAgreementWarning(spectraName, grid, m.label, mg, data);
