@@ -3068,7 +3068,7 @@
           const keep = name === keepWindowOfMap;
           keepWindowOfMap = null;
           if (keep) return;
-          const auto = autoMapWindow(name, [robustLo, robustHi], median, studyFieldT);
+          const auto = autoMapWindow(name, [robustLo, robustHi], median, studyFieldT, activeMap.source);
           mapDataRange = [Math.min(lo, auto[0]), Math.max(hi, auto[1])];
           mapAutoWindow = auto;
           [mapWinLo, mapWinHi] = auto;

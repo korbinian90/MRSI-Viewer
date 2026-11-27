@@ -4,6 +4,7 @@
 // the well-determined voxels end; any other map starts from its robust range.
 
 import { isB0MapName } from "../ingest/b0Display";
+import type { ImageSource } from "../ingest/imageNifti";
 import { inferVariant } from "../ingest/map";
 import { stripDicomTwin, stripFitter } from "../ingest/variants";
 
@@ -36,6 +37,13 @@ const FIELD_MATCH_T = 0.5;
 /** Units a ratio map is stored in: the ratio, percent (DICOM), thousandths (NIfTI). */
 const RATIO_SCALES = [1, 100, 1000];
 
+/** The units the pipeline stores a ratio map in, per format. */
+const RATIO_SCALE_OF: Partial<Record<ImageSource, number>> = { dicom: 100, nifti: 1000 };
+
+/** A median further than this factor from the expected one at the format's units
+ *  says the map is in other units (another producer or build). */
+const RATIO_SCALE_DOUBT = 5;
+
 /** The metabolite of an X/tCr ratio map name ("tNAA/tCr_walrus", "NAA_tCr_walrus"), else null. */
 export function ratioMetabolite(name: string): string | null {
   const m = stripFitter(stripDicomTwin(name)).match(/(?:^|[_/])([A-Za-z0-9+]+)[/_]tCr(?:_|$)/);
@@ -44,14 +52,16 @@ export function ratioMetabolite(name: string): string | null {
 
 /**
  * The fixed window of map `name`, in the units it is stored in, or null for a map
- * without one. `median` (of the map's non-zero voxels) tells which units a ratio
- * map is in: the table's window sits at twice the expected median. `fieldT` picks
- * the B0 window.
+ * without one. A ratio map is taken in its format's units (`source`) unless its
+ * `median` (of the non-zero voxels) sits far from the expected one there, half the
+ * table's window; then the units closest to the median are. `fieldT` picks the
+ * B0 window.
  */
 export function fixedMapWindow(
   name: string,
   median: number | null,
   fieldT: number | null,
+  source?: ImageSource,
 ): [number, number] | null {
   const n = stripFitter(stripDicomTwin(name));
   if (isB0MapName(n)) {
@@ -63,7 +73,11 @@ export function fixedMapWindow(
   const top = met === null ? undefined : RATIO_WINDOW_TOP[met];
   if (top === undefined || median === null || !(median > 0)) return null;
   const off = (s: number) => Math.abs(Math.log(median / ((s * top) / 2)));
-  const scale = RATIO_SCALES.reduce((a, b) => (off(b) < off(a) ? b : a));
+  const given = source === undefined ? undefined : RATIO_SCALE_OF[source];
+  const scale =
+    given !== undefined && off(given) <= Math.log(RATIO_SCALE_DOUBT)
+      ? given
+      : RATIO_SCALES.reduce((a, b) => (off(b) < off(a) ? b : a));
   return [0, top * scale];
 }
 
@@ -77,8 +91,9 @@ export function autoMapWindow(
   robust: [number, number],
   median: number | null,
   fieldT: number | null,
+  source?: ImageSource,
 ): [number, number] {
-  const fixed = fixedMapWindow(name, median, fieldT);
+  const fixed = fixedMapWindow(name, median, fieldT, source);
   if (fixed) return fixed;
   const variant = inferVariant(name);
   if ((variant === "sd" || variant === "crlb") && median !== null && median > 0) {

@@ -19,6 +19,15 @@ describe("fixedMapWindow", () => {
     expect(fixedMapWindow("NAA_tCr", 1.3, null)).toEqual([0, 2.9]);
   });
 
+  it("takes the format's units for a low ratio, the median's for another producer", () => {
+    // NAA/tCr 0.4 throughout: 400 in NIfTI thousandths, 40 in DICOM percent.
+    expect(fixedMapWindow("NAA_tCr_walrus", 400, 3, "nifti")).toEqual([0, 2900]);
+    expect(fixedMapWindow("NAA/tCr_walrus", 40, 3, "dicom")).toEqual([0, 290]);
+    // A DICOM map in thousandths sits ten times above percent.
+    expect(fixedMapWindow("NAA/tCr_walrus", 1400, 3, "dicom")).toEqual([0, 2900]);
+    expect(fixedMapWindow("NAA_tCr", 1.3, null, "minc")).toEqual([0, 2.9]);
+  });
+
   it("gives the B0 map its window by field strength", () => {
     expect(fixedMapWindow("B0map_Hz", null, 2.89)).toEqual([-60, 60]);
     expect(fixedMapWindow("csi_B0map_Hz (DICOM)", null, 6.98)).toEqual([-80, 80]);
