@@ -22,6 +22,10 @@ export type MapVariant = "raw" | "walrus" | "L2" | "crlb" | "sd" | "tCr";
  *  undefined, since the DICOM pixel data has no NaN. */
 export const UNCERTAINTY_UNDEFINED = 9999;
 
+/** The same marker in a map stored in percent (PHIVE CRLB reads 999.9, LCModel's
+ *  %SD 999). */
+export const UNCERTAINTY_UNDEFINED_PERCENT = 999;
+
 export interface MetaboliteMap {
   /** Full array name as stored on disk, e.g.
    *  "csi_fid_SampleCrt_proto_NAA_walrus_crlb". Used as the
@@ -64,7 +68,7 @@ export async function loadMap(
   let niftiFile = image.file;
   const variant = inferVariant(name);
   if (variant === "crlb" || variant === "sd") {
-    const masked = maskValue(await readNiftiBuffer(niftiFile), UNCERTAINTY_UNDEFINED);
+    const masked = maskUndefined(await readNiftiBuffer(niftiFile));
     if (masked) niftiFile = new File([masked], `${name.replace(/[\/]/g, "_")}.nii`);
   }
   return {
@@ -90,21 +94,24 @@ export function inferVariant(name: string): MapVariant {
  * out of the intensity range. Null when no voxel holds the value, or the
  * datatype is not a plain scalar one.
  */
-export function maskValue(buf: ArrayBuffer, value: number): ArrayBuffer | null {
+export function maskUndefined(buf: ArrayBuffer): ArrayBuffer | null {
   const h = parseNifti1Header(buf);
   const data = scalarValues(buf, h, voxelCount(h));
   if (!data) return null;
-  let hits = 0;
-  for (let i = 0; i < data.length; i++) {
-    // The marker is scaled into 16 bits with the rest of the map, so it comes
-    // back within a quantisation step (9999.25 is seen), not exactly. It is
-    // also the map's maximum, so everything from just below it is the marker.
-    if (data[i] >= value - 0.5) {
-      data[i] = NaN;
-      hits++;
-    }
-  }
-  return hits === 0 ? null : withFloat32Data(buf, h, data);
+  let max = -Infinity;
+  for (let i = 0; i < data.length; i++) if (data[i] > max) max = data[i];
+  // The marker is scaled into 16 bits with the rest of the map, so it comes
+  // back within a quantisation step (9999.25 and 999.93 are seen), not exactly.
+  // It is also the map's maximum, so everything from just below it is the
+  // marker. A map in absolute units without undefined voxels can reach past
+  // 999, so the percent marker counts only when it is the maximum.
+  let marker: number | null = null;
+  if (max >= UNCERTAINTY_UNDEFINED - 0.5) marker = UNCERTAINTY_UNDEFINED;
+  else if (max >= UNCERTAINTY_UNDEFINED_PERCENT - 0.5 && max < UNCERTAINTY_UNDEFINED_PERCENT + 1.5)
+    marker = UNCERTAINTY_UNDEFINED_PERCENT;
+  if (marker === null) return null;
+  for (let i = 0; i < data.length; i++) if (data[i] >= marker - 0.5) data[i] = NaN;
+  return withFloat32Data(buf, h, data);
 }
 
 /** Last-resort label derivation when the caller didn't pass one in. Takes

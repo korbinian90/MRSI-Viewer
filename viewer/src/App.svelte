@@ -111,6 +111,7 @@
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
   import { nextWindow } from "./ui/overlayWindow";
+  import { autoMapWindow } from "./ui/mapWindow";
   import { loadDevMode, saveDevMode } from "./ui/devMode";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
@@ -130,7 +131,7 @@
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
-  import { DEUTERIUM_PEAKS, studyNucleus } from "./ingest/nucleus";
+  import { DEUTERIUM_PEAKS, fieldStrengthT, studyNucleus } from "./ingest/nucleus";
   import {
     atRepetition,
     filesOfRepetition,
@@ -322,6 +323,11 @@
   const repCount = $derived(repKeys.length);
   const synthBaseImage = $derived(synthBases[repetition] ?? synthBases.find((b) => b) ?? null);
   const nucleus = $derived(studyNucleus(spectraCubes.values()));
+  /** Field strength in T from the spectra's Larmor frequency; null before they load. */
+  const studyFieldT = $derived.by(() => {
+    const cube = spectraCubes.values().next().value;
+    return cube ? fieldStrengthT(cube.spectrometerFrequencyMhz, nucleus) : null;
+  });
   /** True when the spectra record no chemical-shift reference (2H of the scanner reconstruction). */
   const assumedReference = $derived([...spectraCubes.values()].some((c) => c.assumedReference));
   /** "Repetition 3/8 · 13:54" for the slider. */
@@ -2771,7 +2777,7 @@
             step={(mapDataRange[1] - mapDataRange[0]) / 200}
             bind:lo={mapWinLo}
             bind:hi={mapWinHi}
-            resetTitle="Reset to the automatic window (robust 2-98 % range)"
+            resetTitle="Reset to the automatic window: the pipeline's fixed window for ratio and B0 maps, 0 to three medians at most for uncertainty maps, else the robust 2-98 % range"
             onreset={() => {
               [mapWinLo, mapWinHi] = mapAutoWindow ?? mapDataRange!;
             }}
@@ -3045,7 +3051,7 @@
         calMin={spectralOn ? (spectralDataRange ? spectralWinLo : null) : mapDataRange ? mapWinLo : null}
         calMax={spectralOn ? (spectralDataRange ? spectralWinHi : null) : mapDataRange ? mapWinHi : null}
         onOverlayValue={(value, map) => (mapValue = { map, value })}
-        onOverlayRange={(lo, hi, robustLo, robustHi, name) => {
+        onOverlayRange={(lo, hi, robustLo, robustHi, name, median) => {
           if (name !== null && name === spectralOverlay?.name) {
             // Each spectral point starts from its own window (their ranges differ by orders
             // of magnitude), unless automatic scaling is off.
@@ -3062,10 +3068,10 @@
           const keep = name === keepWindowOfMap;
           keepWindowOfMap = null;
           if (keep) return;
-          mapDataRange = [lo, hi];
-          mapAutoWindow = [robustLo, robustHi];
-          mapWinLo = robustLo;
-          mapWinHi = robustHi;
+          const auto = autoMapWindow(name, [robustLo, robustHi], median, studyFieldT);
+          mapDataRange = [Math.min(lo, auto[0]), Math.max(hi, auto[1])];
+          mapAutoWindow = auto;
+          [mapWinLo, mapWinHi] = auto;
         }}
       />
       {#if showShortcuts}

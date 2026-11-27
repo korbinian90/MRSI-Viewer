@@ -3,10 +3,9 @@ import {
   favouriteColormaps,
   inferVariant,
   loadMap,
-  maskValue,
+  maskUndefined,
   resolveColormap,
   selectedMapValue,
-  UNCERTAINTY_UNDEFINED,
 } from "./map";
 import { parseNifti1Header } from "./nifti";
 // libminc output (rawtominc, then mincmath -mult): MINC 2, chunked and deflated, float
@@ -57,12 +56,12 @@ describe("inferVariant", () => {
   });
 });
 
-describe("maskValue", () => {
+describe("maskUndefined", () => {
   // 16383 * 0.610328 is the pipeline's 9999 after 16-bit scaling.
   const SLOPE = 0.610328;
 
   it("turns the undefined marker into NaN and keeps the other voxels scaled", () => {
-    const out = maskValue(int16Nifti([0, 100, 16383, 200], SLOPE), UNCERTAINTY_UNDEFINED)!;
+    const out = maskUndefined(int16Nifti([0, 100, 16383, 200], SLOPE))!;
     const h = parseNifti1Header(out);
     expect(h.datatype).toBe(16);
     const v = new Float32Array(out, 352, 4);
@@ -75,12 +74,30 @@ describe("maskValue", () => {
 
   it("recognises the marker when scaling reads it back above 9999", () => {
     // Stored 14894 at slope 0.671361 is 9999.25.
-    const out = maskValue(int16Nifti([14894, 10], 0.671361), UNCERTAINTY_UNDEFINED)!;
+    const out = maskUndefined(int16Nifti([14894, 10], 0.671361))!;
     expect(new Float32Array(out, 352, 2)[0]).toBeNaN();
   });
 
   it("leaves a map without the marker alone", () => {
-    expect(maskValue(int16Nifti([0, 100, 9872], SLOPE), UNCERTAINTY_UNDEFINED)).toBeNull();
+    expect(maskUndefined(int16Nifti([0, 100, 9872], SLOPE))).toBeNull();
+  });
+
+  it("masks the percent marker of a PHIVE CRLB map", () => {
+    // Stored 14894 at slope 0.0671361 is 999.93; 300 is 20.1 %.
+    const out = maskUndefined(int16Nifti([14894, 300, 0], 0.0671361))!;
+    const v = new Float32Array(out, 352, 3);
+    expect(v[0]).toBeNaN();
+    expect(v[1]).toBeCloseTo(300 * 0.0671361, 3);
+    expect(v[2]).toBe(0);
+  });
+
+  it("masks LCModel's 999 %SD", () => {
+    const out = maskUndefined(int16Nifti([999, 640, 12], 1))!;
+    expect(Array.from(new Float32Array(out, 352, 3)).map(Number.isNaN)).toEqual([true, false, false]);
+  });
+
+  it("keeps a map in absolute units that only passes 999 on its way up", () => {
+    expect(maskUndefined(int16Nifti([999, 4000, 12], 1))).toBeNull();
   });
 });
 
