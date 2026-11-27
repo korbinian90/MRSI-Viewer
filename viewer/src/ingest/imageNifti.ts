@@ -8,8 +8,12 @@ import { runDcm2niix } from "./dcm2niix_custom";
 import { imageShift, type ImageGeometry } from "./halfVoxel";
 import { shiftNiftiFile } from "./nifti";
 
+/** The format a series was stored in. */
+export type ImageSource = "nifti" | "minc" | "dicom";
+
 export interface ImageNifti {
   file: File;
+  source: ImageSource;
   /** True when the series already was NIfTI and `file` is that file. */
   given: boolean;
   geometry?: ImageGeometry;
@@ -23,13 +27,13 @@ export interface ImageNifti {
 export async function imageToNifti(files: File[], name: string, spectraCentre: Vec3 | null): Promise<ImageNifti> {
   if (files.length === 0) throw new Error(`${name}: no files provided`);
   const nifti = files.find((f) => /\.nii(\.gz)?$/.test(f.name));
-  if (nifti) return { file: nifti, given: true };
+  if (nifti) return { file: nifti, source: "nifti", given: true };
 
   const minc = files.find((f) => f.name.endsWith(".mnc"));
   const others = files.filter((f) => !f.name.endsWith(".mnc"));
   if (minc) {
     try {
-      return { file: await mincToNifti(minc), given: false };
+      return { file: await mincToNifti(minc), source: "minc", given: false };
     } catch (error) {
       // An unreadable MINC file must not hide a DICOM series beside it.
       if (others.length === 0) throw error;
@@ -40,7 +44,7 @@ export async function imageToNifti(files: File[], name: string, spectraCentre: V
   if (out.length === 0) throw new Error(`${name}: dcm2niix produced no NIfTI output`);
   // A multi-series input gives several files; the series is the first.
   const { shift, geometry } = await imageShift(others, spectraCentre);
-  return { file: shift ? await shiftNiftiFile(out[0], shift) : out[0], given: false, geometry };
+  return { file: shift ? await shiftNiftiFile(out[0], shift) : out[0], source: "dicom", given: false, geometry };
 }
 
 /** A MINC 1 or MINC 2 volume as an uncompressed NIfTI-1 File, by NiiVue's MINC loader. */

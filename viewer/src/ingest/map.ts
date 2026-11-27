@@ -12,7 +12,7 @@
 
 import type { Vec3 } from "./affine";
 import type { ImageGeometry } from "./halfVoxel";
-import { imageToNifti } from "./imageNifti";
+import { imageToNifti, type ImageSource } from "./imageNifti";
 import { parseNifti1Header, readNiftiBuffer, scalarValues, voxelCount, withFloat32Data } from "./nifti";
 import { stripDicomTwin, stripFitter, variantIn, VARIANT_TOKENS } from "./variants";
 
@@ -21,6 +21,10 @@ export type MapVariant = "raw" | "walrus" | "L2" | "crlb" | "sd" | "tCr";
 /** What the pipeline writes into an uncertainty map where the estimate is
  *  undefined, since the DICOM pixel data has no NaN. */
 export const UNCERTAINTY_UNDEFINED = 9999;
+
+/** The same marker in a map stored in percent: a DICOM CRLB map of the pipeline
+ *  reads 999.9, LCModel's MINC %SD 999. NIfTI maps keep thousandths and 9999. */
+export const UNCERTAINTY_UNDEFINED_PERCENT = 999;
 
 export interface MetaboliteMap {
   /** Full array name as stored on disk, e.g.
@@ -34,6 +38,8 @@ export interface MetaboliteMap {
    *  from `name`. */
   label: string;
   variant: MapVariant;
+  /** The format the map was stored in, which sets its units. */
+  source: ImageSource;
   /** NIfTI File ready for NiiVue.loadVolumes as an overlay layer. */
   niftiFile: File;
   geometry?: ImageGeometry;
@@ -64,13 +70,14 @@ export async function loadMap(
   let niftiFile = image.file;
   const variant = inferVariant(name);
   if (variant === "crlb" || variant === "sd") {
-    const masked = maskValue(await readNiftiBuffer(niftiFile), UNCERTAINTY_UNDEFINED);
+    const masked = maskUndefined(await readNiftiBuffer(niftiFile), image.source !== "nifti");
     if (masked) niftiFile = new File([masked], `${name.replace(/[\/]/g, "_")}.nii`);
   }
   return {
     name,
     label: displayLabel ?? fallbackLabel(name),
     variant,
+    source: image.source,
     niftiFile,
     geometry: image.geometry,
   };
@@ -90,21 +97,25 @@ export function inferVariant(name: string): MapVariant {
  * out of the intensity range. Null when no voxel holds the value, or the
  * datatype is not a plain scalar one.
  */
-export function maskValue(buf: ArrayBuffer, value: number): ArrayBuffer | null {
+/** `buf` with the undefined marker of an uncertainty map set to NaN; null when it
+ *  holds none. The percent marker counts only with `percent`. */
+export function maskUndefined(buf: ArrayBuffer, percent: boolean): ArrayBuffer | null {
   const h = parseNifti1Header(buf);
   const data = scalarValues(buf, h, voxelCount(h));
   if (!data) return null;
-  let hits = 0;
-  for (let i = 0; i < data.length; i++) {
-    // The marker is scaled into 16 bits with the rest of the map, so it comes
-    // back within a quantisation step (9999.25 is seen), not exactly. It is
-    // also the map's maximum, so everything from just below it is the marker.
-    if (data[i] >= value - 0.5) {
-      data[i] = NaN;
-      hits++;
-    }
-  }
-  return hits === 0 ? null : withFloat32Data(buf, h, data);
+  let max = -Infinity;
+  for (let i = 0; i < data.length; i++) if (data[i] > max) max = data[i];
+  // The marker is scaled into 16 bits with the rest of the map, so it comes
+  // back within a quantisation step (9999.25 and 999.93 are seen), not exactly.
+  // It is also the map's maximum, so everything from just below it is the
+  // marker.
+  let marker: number | null = null;
+  if (max >= UNCERTAINTY_UNDEFINED - 0.5) marker = UNCERTAINTY_UNDEFINED;
+  else if (percent && max >= UNCERTAINTY_UNDEFINED_PERCENT - 0.5 && max < UNCERTAINTY_UNDEFINED_PERCENT + 1.5)
+    marker = UNCERTAINTY_UNDEFINED_PERCENT;
+  if (marker === null) return null;
+  for (let i = 0; i < data.length; i++) if (data[i] >= marker - 0.5) data[i] = NaN;
+  return withFloat32Data(buf, h, data);
 }
 
 /** Last-resort label derivation when the caller didn't pass one in. Takes

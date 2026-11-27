@@ -29,3 +29,11 @@ export function studyNucleus(cubes: Iterable<{ nucleus?: Nucleus }>): Nucleus {
   for (const c of cubes) if (c.nucleus) return c.nucleus;
   return "1H";
 }
+
+/** Larmor frequency per field in MHz/T. */
+export const GYROMAGNETIC_MHZ_PER_T: Record<Nucleus, number> = { "1H": 42.577, "2H": 6.536 };
+
+/** Field strength in T of a study measured at `frequencyMhz`; null when unknown. */
+export function fieldStrengthT(frequencyMhz: number, nucleus: Nucleus): number | null {
+  return frequencyMhz > 0 ? frequencyMhz / GYROMAGNETIC_MHZ_PER_T[nucleus] : null;
+}

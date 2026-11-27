@@ -18,6 +18,7 @@
   import { DEFAULT_MAP_COLORMAP } from "../ingest/map";
   import { applyAffine, invertAffine4 } from "../ingest/affine";
   import { transformNiftiFile } from "../ingest/nifti";
+  import { frameStats, type FrameStats } from "./overlayWindow";
 
   /** "multi": the three planes and the 3D render; "planes": the three planes alone. */
   export type ViewMode = "multi" | "planes" | "axial" | "coronal" | "sagittal" | "render";
@@ -79,9 +80,16 @@
     onColormaps?: (names: string[]) => void;
     /** Reports the overlay's value range once loaded, and of each frame of a
      *  4D overlay shown: the full range, which bounds the window control, and
-     *  NiiVue's robust 2-98 % range, which is the window to start from; with
-     *  the name of the overlay. */
-    onOverlayRange?: (min: number, max: number, robustMin: number, robustMax: number, overlay: string | null) => void;
+     *  the robust 2-98 % range, which is the window to start from; with the
+     *  name of the overlay and the median of its non-zero voxels. */
+    onOverlayRange?: (
+      min: number,
+      max: number,
+      robustMin: number,
+      robustMax: number,
+      overlay: string | null,
+      median: number | null,
+    ) => void;
     /** Reports the overlay's value at the crosshair whenever the crosshair
      *  moves or a new overlay loads under it, and the name of the map on
      *  screen it was read from; null without an overlay. */
@@ -235,16 +243,38 @@
     if (!nv || nv.volumes.length < 2) return;
     // The load takes a header cal_min/cal_max as its "robust" range when
     // the file has one (dcm2niix can carry the DICOM window, which FIRE
-    // writes in stored units); recomputing always uses the percentiles.
+    // writes in stored units), so the range is recomputed here. NiiVue's own
+    // percentiles come from a 1000-bin histogram that falls back to the full
+    // range when a few outliers put most voxels into one bin.
     await nv.recalculateCalMinMax(1);
     const v = nv.volumes[1];
     const lo = Number(v?.globalMin);
     const hi = Number(v?.globalMax);
     if (!(Number.isFinite(lo) && Number.isFinite(hi) && hi > lo)) return;
-    const rlo = Number(v.robustMin);
-    const rhi = Number(v.robustMax);
-    const robust = Number.isFinite(rlo) && Number.isFinite(rhi) && rhi > rlo;
-    onOverlayRange?.(lo, hi, robust ? rlo : lo, robust ? rhi : hi, loadedOverlayKey);
+    const { robust, median } = frameStatsOf(v);
+    onOverlayRange?.(lo, hi, robust ? robust[0] : lo, robust ? robust[1] : hi, loadedOverlayKey, median);
+  }
+
+  /** The robust range and median of the frame of `v` on screen, in scaled units. */
+  function frameStatsOf(v: {
+    img?: unknown;
+    frame4D?: number;
+    hdr?: { dims?: number[]; scl_slope?: number; scl_inter?: number } | null;
+  }): FrameStats {
+    const img = v.img as ArrayLike<number> | null | undefined;
+    const dims = v.hdr?.dims;
+    if (!img || !dims) return { robust: null, median: null };
+    const nVox3D = dims[1] * dims[2] * dims[3];
+    const start = (v.frame4D ?? 0) * nVox3D;
+    const slope = Number(v.hdr?.scl_slope);
+    const inter = Number(v.hdr?.scl_inter);
+    return frameStats(
+      img,
+      start,
+      start + nVox3D,
+      Number.isFinite(slope) && slope !== 0 ? slope : 1,
+      Number.isFinite(inter) ? inter : 0,
+    );
   }
 
   /** Put the parent's window back on the overlay: a load or frame change recomputes
