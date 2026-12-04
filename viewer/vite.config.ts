@@ -42,7 +42,7 @@ export default defineConfig({
     __CHANGELOG_SHORT__: JSON.stringify(v.changelogShort),
   },
   // debugFs() is apply:"serve" — dev-server only, absent from the built bundle.
-  plugins: [svelte(), debugFs(), embeddedNotices(), viteSingleFile(), namedArtifact()],
+  plugins: [svelte(), debugFs(), viteSingleFile(), embeddedNotices(), namedArtifact()],
   resolve: { alias: [dcm2niixWorker] },
   build: {
     target: "es2022",
