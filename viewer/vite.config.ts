@@ -6,6 +6,7 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 import { getVersionInfo } from "./scripts/version.mjs";
 import { dcm2niixWorker } from "./vite/dcm2niixWorker.ts";
 import { debugFs } from "./vite/debugFs.ts";
+import { embeddedNotices } from "./vite/embeddedNotices.ts";
 
 // Read version / git / changelog once at config-load time and bake the values
 // in as compile-time constants. The badge in the UI reads these globals.
@@ -41,7 +42,7 @@ export default defineConfig({
     __CHANGELOG_SHORT__: JSON.stringify(v.changelogShort),
   },
   // debugFs() is apply:"serve" — dev-server only, absent from the built bundle.
-  plugins: [svelte(), debugFs(), viteSingleFile(), namedArtifact()],
+  plugins: [svelte(), debugFs(), embeddedNotices(), viteSingleFile(), namedArtifact()],
   resolve: { alias: [dcm2niixWorker] },
   build: {
     target: "es2022",
