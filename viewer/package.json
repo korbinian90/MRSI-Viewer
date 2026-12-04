@@ -1,5 +1,5 @@
 {
-  "name": "voxelspectrum-viewer",
+  "name": "mrsi-viewer",
   "version": "0.15.1",
   "private": true,
   "description": "Single-file browser viewer for MRSI metabolite maps and voxel spectra",

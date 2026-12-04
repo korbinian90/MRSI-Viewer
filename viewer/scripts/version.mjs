@@ -37,7 +37,7 @@ function readVersion() {
   return pkg.version;
 }
 
-/** File name of the built page, e.g. voxelspectrum-viewer-v0.10.0.html, so a
+/** File name of the built page, e.g. mrsi-viewer-v0.16.0.html, so a
  *  shared copy says what it is before it is opened. Dev builds end in -dev. */
 export function artifactName(version, isRelease) {
   const { name } = JSON.parse(readFileSync(PACKAGE_JSON, "utf8"));
