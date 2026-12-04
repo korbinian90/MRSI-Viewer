@@ -2410,7 +2410,7 @@
 <main>
   <header>
     <div class="header-title-row">
-      <h1>MRSI Viewer</h1>
+      <h1>VoxelSpectrum</h1>
       {#if studies.length > 1}
         <div class="study-select-container">
           <label for="study-select">Active Study:</label>
