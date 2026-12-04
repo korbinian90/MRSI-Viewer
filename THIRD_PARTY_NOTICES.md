@@ -16,7 +16,6 @@ Production dependencies of this application (from `viewer/package-lock.json`). T
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT |
 | @jridgewell/trace-mapping | 0.3.31 | MIT |
 | @niivue/dcm2niix | 1.3.20260724 | BSD-2-Clause |
-| @niivue/minc-loader | 1.0.0 | BSD-2-Clause |
 | @niivue/niivue | 1.0.0-rc.17 | BSD-2-Clause |
 | @sveltejs/acorn-typescript | 1.0.13 | MIT |
 | @types/estree | 1.0.9 | MIT |
@@ -39,7 +38,6 @@ Production dependencies of this application (from `viewer/package-lock.json`). T
 | locate-character | 3.0.0 | MIT |
 | magic-string | 0.30.21 | MIT |
 | nifti-reader-js | 0.8.0 | MIT |
-| nifti-reader-js | 0.7.1 | MIT |
 | node-gyp-build-optional-packages | 5.1.1 | MIT |
 | numcodecs | 0.3.2 | MIT |
 | reference-spec-reader | 0.2.0 | MIT |
@@ -401,35 +399,6 @@ SOFTWARE.
 ### @niivue/dcm2niix 1.3.20260724 (BSD-2-Clause)
 
 _No licence file shipped in the package; licence as declared above._
-
-### @niivue/minc-loader 1.0.0 (BSD-2-Clause)
-
-```text
-BSD 2-Clause License
-
-Copyright (c) 2025, Chris Rorden's Lab
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
 
 ### @niivue/niivue 1.0.0-rc.17 (BSD-2-Clause)
 
@@ -1310,32 +1279,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ```
 
 ### nifti-reader-js 0.8.0 (MIT)
-
-Source: https://github.com/rii-mango/NIFTI-Reader-JS
-
-```text
-Copyright (c) 2015 RII-UTHSCSA
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
-
-### nifti-reader-js 0.7.1 (MIT)
 
 Source: https://github.com/rii-mango/NIFTI-Reader-JS
 

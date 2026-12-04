@@ -38,7 +38,7 @@ npm run typecheck    # TypeScript only
 - **Spectra, fits and baselines** from enhanced MR spectroscopy DICOM files (SOP class
   1.2.840.10008.5.1.4.1.1.4.2) in the Siemens XA layout. Only the header is parsed up front;
   each voxel's spectrum is read on demand.
-- **Metabolite maps** as DICOM, NIfTI (`.nii`, `.nii.gz`) or MINC 2 (`.mnc`): amplitude maps,
+- **Metabolite maps** as DICOM or NIfTI (`.nii`, `.nii.gz`): amplitude maps,
   ratio maps such as `NAA/tCr`, and uncertainty maps (standard deviation, CRLB). Maps are placed
   on the MRSI grid from their own geometry.
 - **Anatomical references** (for example T1-weighted, MPRAGE and prescan images) as DICOM or

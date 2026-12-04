@@ -1,4 +1,4 @@
-// Load metabolite maps from EnhancedMRImage DICOMs (or *.nii.gz NIfTIs, or MINC)
+// Load metabolite maps from EnhancedMRImage DICOMs (or *.nii.gz NIfTIs)
 // by imageToNifti, for NiiVue.loadVolumes as an overlay layer.
 //
 // Variant detection (uncertainty maps get their undefined marker masked), on the

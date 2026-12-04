@@ -25,7 +25,7 @@ describe("fixedMapWindow", () => {
     expect(fixedMapWindow("NAA/tCr_walrus", 40, 3, "dicom")).toEqual([0, 290]);
     // A DICOM map in thousandths sits ten times above percent.
     expect(fixedMapWindow("NAA/tCr_walrus", 1400, 3, "dicom")).toEqual([0, 2900]);
-    expect(fixedMapWindow("NAA_tCr", 1.3, null, "minc")).toEqual([0, 2.9]);
+    expect(fixedMapWindow("NAA_tCr", 1.3, null)).toEqual([0, 2.9]);
   });
 
   it("gives the B0 map its window by field strength", () => {
