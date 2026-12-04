@@ -2,7 +2,8 @@
   "name": "voxelspectrum-viewer",
   "version": "0.15.1",
   "private": true,
-  "description": "Single-file HTML viewer for MRSI studies",
+  "description": "Single-file browser viewer for MRSI metabolite maps and voxel spectra",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
