@@ -19,7 +19,7 @@
     "@niivue/minc-loader": "^1.0.0",
     "@niivue/niivue": "next",
     "dicom-parser": "^1.8.21",
-    "svelte": "^5.57.3",
+    "svelte": "^5.58.1",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
@@ -30,6 +30,6 @@
     "typescript": "^6.0.3",
     "vite": "^8.3.8",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.1"
   }
 }
