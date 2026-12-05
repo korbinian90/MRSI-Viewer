@@ -16,7 +16,7 @@ import { applyAffine, invertAffine4, nearestVoxel } from "./affine";
 import { fftInPlace, fftshiftInPlace } from "./fft";
 import { gridAffine, multiFrameAffine, parseDS, readDS, sortAlongNormal } from "./dicomGeometry";
 import { firstFrameSdiXml, parseDicomBytes, parseDicomHead, parseIsmrmrdMeta } from "./dicomHead";
-import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN } from "./variants";
+import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN, seriesNameOf } from "./variants";
 import { HDO_PPM, parseNucleus, type Nucleus } from "./nucleus";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
@@ -654,8 +654,8 @@ export function resampleOntoPpm(
 const SERIES_SUFFIX = new RegExp(`${SERIES_NAME_PATTERN}$`);
 
 function deriveName(ds: DataSet, fname: string): string {
-  const sd = ds.string("x0008103e");
-  if (sd && sd.length > 0) {
+  const sd = seriesNameOf(ds.string("x0008103e")?.trim() ?? "", ds.string("x00181030")?.trim() ?? "");
+  if (sd.length > 0) {
     const m = canonicalSpectraName(sd).match(SERIES_SUFFIX);
     if (m) return m[0];
     return sd;

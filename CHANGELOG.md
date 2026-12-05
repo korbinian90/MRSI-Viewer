@@ -9,3 +9,15 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - First public release under the MIT licence.
+- Exports of the scanner reconstruction alone (ICE without FIRE) open with their raw spectra, on `PrescanImage` or
+  `PatrefImage` as base image, and say that there are no maps. Without any image, the base image is the signal
+  of each voxel: of the reference scan (`B0Reference`) if there is one, otherwise the first FID point of the
+  spectra. The latter is leftover water and lipid signal after water suppression, not anatomy.
+- The B0 correction for display works without `B0map_Hz`, on the field calculated from `B0Reference` as the
+  pipeline does. It also covers voxels outside the brain. An existing B0 map is still used first.
+- DICOM series named function first, with the main maps numbered (`1_tCho/tCr_walrus_<protocol>`), are read like
+  the older `<protocol>_<function>` names.
+- Maps, fits and baselines without `_walrus` are read as WALRUS when WALRUS ran alone and only `Spectra_walrus`
+  carries the suffix. A study with maps only and no `Spectra_walrus` still shows them as unsuppressed.
+- `B0Reference` is never listed as spectra or a map, and never used as the pick grid.
+- If both ICE and FIRE wrote `PrescanImage` or `PatrefImage` for a scan, only ICE's is shown.

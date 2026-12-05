@@ -38,6 +38,7 @@
     voxelOffsetsPpm,
     type FieldMap,
   } from "./ingest/b0Display";
+  import { B0_REFERENCE, fieldMapFromB0Reference, signalImage } from "./ingest/b0Reference";
   import { buildBandMap, type PpmBand } from "./ingest/bandMap";
   import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
   import { drawnAffine, firstScalarVolume, parseNifti1Header, readNiftiBuffer, readNiftiHeadBuffer, spatialDims } from "./ingest/nifti";
@@ -373,6 +374,8 @@
   /** The study's B0 map, read when the option is first switched on. */
   let fieldMap = $state<FieldMap | null>(null);
   let fieldMapError = $state<string | null>(null);
+  /** The B0Reference cubes of an ICE export, one per repetition. */
+  let b0References = $state.raw<(SpectraCube | undefined)[]>([]);
   /** What the option did at the current voxel, shown above the plot. */
   let b0Status = $state<string | null>(null);
   // Last pick is kept so that a change of the checked series re-reads the
@@ -905,6 +908,7 @@
     b0DisplayOn = false;
     fieldMap = null;
     fieldMapError = null;
+    b0References = [];
     b0Status = null;
     spectralCubeName = null;
     spectralMask = null;
@@ -947,6 +951,8 @@
         // and do not depend on the base image.
         let { reps, keys, times, warnings, bases } = await loadSeriesCubes(studyGroup);
         if (cancelled) return;
+        b0References = reps.get(B0_REFERENCE) ?? [];
+        reps.delete(B0_REFERENCE);
         const coords = studyGroup.lcmodelCoords.length;
         if (chooseSpectralSource(reps.size, coords) === "lcmodel") {
           const lc = await loadLcmodelCubes(studyGroup);
@@ -959,6 +965,12 @@
           lcmodelUnused = coords;
         }
         const loaded = atRepetition(reps, 0);
+        if (!bases.some((b) => b) && studyGroup.anatomicals.size === 0 && studyGroup.maps.size === 0) {
+          const source = b0References.find((c) => c) ?? loaded.get("Spectra");
+          const file = source ? await signalImage(source, () => cancelled).catch(() => null) : null;
+          if (cancelled) return;
+          if (source && file) bases = [{ name: `${source.name}_signal`, niftiFile: file }];
+        }
         seriesReps = reps;
         repKeys = keys;
         repTimes = times;
@@ -1153,6 +1165,30 @@
 
   /** The study's B0 map series (B0map_Hz), which the display correction needs. */
   const b0MapName = $derived(studyGroup ? ([...studyGroup.maps.keys()].find(isB0MapName) ?? null) : null);
+  /** Without a B0 map, the series the field is calculated from. */
+  const b0Reference = $derived(b0MapName ? null : (b0References[repetition] ?? null));
+  /** Where the display correction takes the field from. */
+  const b0Source = $derived(b0MapName ?? b0Reference?.name ?? null);
+
+  // The field calculated from B0Reference belongs to one repetition, and needs
+  // the pick grid, which loads after the spectra.
+  $effect(() => {
+    const ref = b0Reference;
+    if (!b0DisplayOn || fieldMap || !ref || loading) return;
+    let cancelled = false;
+    fieldMapFromB0Reference(ref, spectraCubes.get("Spectra"), gridGeom, () => cancelled)
+      .then((map) => {
+        if (!cancelled) fieldMap = map;
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        fieldMapError = `${ref.name} gives no field: ${e instanceof Error ? e.message : String(e)}`;
+        b0DisplayOn = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
 
   // Read the B0 map the first time the correction is switched on. A map that
   // cannot be read switches the option off again and says why.
@@ -1181,8 +1217,8 @@
   });
 
   const b0ToggleTitle = $derived(
-    !b0MapName
-      ? "No B0 map (B0map_Hz) in this study, so there is no field to correct the spectra with."
+    !b0Source
+      ? "No B0 map (B0map_Hz) and no B0Reference in this study, so there is no field to correct the spectra with."
       : b0Unshiftable
         ? b0Unshiftable
       : b0Unrecorded
@@ -1193,7 +1229,8 @@
       : fieldMapError
         ? fieldMapError
         : "Shift each spectrum that is not B0-corrected yet (the scanner's raw Spectra) by its voxel's value in " +
-          `${b0MapName}, as the pipeline corrects its FIDs: exact, by frequency modulation of the FID. ` +
+          `${b0MapName ?? `the B0 calculated from ${b0Reference?.name}, also outside the brain`}, ` +
+          "as the pipeline corrects its FIDs: exact, by frequency modulation of the FID. " +
           "Display only; series the pipeline already corrected are left as they are.",
   );
 
@@ -1989,6 +2026,14 @@
   $effect(() => {
     const k = repetition;
     untrack(() => {
+      if (!b0MapName) {
+        fieldMap = null;
+        fieldMapError = null;
+        if (b0DisplayOn && !b0References[k]) {
+          fieldMapError = "this repetition has no B0Reference.";
+          b0DisplayOn = false;
+        }
+      }
       const next = atRepetition(seriesReps, k);
       if (next.size === spectraCubes.size && [...next].every(([n, c]) => spectraCubes.get(n) === c)) return;
       spectraCubes = next;
@@ -2174,7 +2219,10 @@
     // Part1's spectral maps inflate to hundreds of MB each, so they load one at a time.
     let specMapTurn: Promise<unknown> = Promise.resolve();
     const results = await Promise.all(
-      [...g.spectra.entries()].map(async ([name, files]): Promise<Series | null> => {
+      [
+        ...g.spectra.entries(),
+        ...(g.b0Reference.length > 0 ? [[B0_REFERENCE, g.b0Reference] as const] : []),
+      ].map(async ([name, files]): Promise<Series | null> => {
         try {
           // Part1's spectral maps: a real and an imaginary file with the ppm axis in the header.
           const real = files.find((cf) => cf.specmapPart === "real");
@@ -2669,6 +2717,9 @@
             </select>
           </label>
         {/if}
+        {#if studyGroup.maps.size === 0 && studyGroup.spectra.size > 0}
+          <span class="muted">No maps in this export</span>
+        {/if}
         {#if isSpectraSource(shownMapSource)}
           <MapPicker
             label="Series"
@@ -2678,7 +2729,7 @@
             bind:opacity={overlayOpacity}
             overlayShown={shownOverlay !== null}
           />
-        {:else}
+        {:else if pickerNames.length > 0}
           <MapPicker
             names={pickerNames}
             displayNames={pickerLabels}
@@ -2958,7 +3009,7 @@
         class="toggle-btn"
         class:active={b0DisplayOn}
         aria-pressed={b0DisplayOn}
-        disabled={!b0MapName || !b0Shiftable}
+        disabled={!b0Source || !b0Shiftable}
         onclick={() => {
           fieldMapError = null;
           b0DisplayOn = !b0DisplayOn;
@@ -3116,7 +3167,7 @@
         <p class="warn voxel-note" role="alert">⚠ B0 correction (display) is off: {fieldMapError}</p>
       {/if}
       {#if b0DisplayOn && !fieldMap}
-        <p class="voxel-note b0-status">B0 correction (display): reading {b0MapName}...</p>
+        <p class="voxel-note b0-status">B0 correction (display): reading {b0Source}...</p>
       {:else if b0DisplayOn && b0Status}
         <p class="voxel-note b0-status">{b0Status}</p>
       {/if}
