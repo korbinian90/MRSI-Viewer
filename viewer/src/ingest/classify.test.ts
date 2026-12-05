@@ -5,9 +5,11 @@ import {
   groupFilesByStudy,
   crossCheckStudy,
   firstDicomFile,
+  implicitVariantToken,
   stripProtocol,
   type ClassifiedFile,
 } from "./classify";
+import { seriesNameOf } from "./variants";
 import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem } from "./dicomFixture";
 
 /** A Part1 / LCModel study folder, as Part1 writes it. */
@@ -316,6 +318,118 @@ describe("stripProtocol", () => {
   it("leaves a short description that does not start with the protocol alone", () => {
     expect(stripProtocol("csi_fid_Other_NAA", P)).toBe("csi_fid_Other_NAA");
   });
+
+  it("drops the protocol name at the end, whole or cut to fit 64 characters", () => {
+    expect(stripProtocol(`Spectra_walrus_${P}`, P)).toBe("Spectra_walrus");
+    expect(stripProtocol(`B0map_Hz_${P}`, P)).toBe("B0map_Hz");
+    const cut = `10_GABA+_crlb_walrus_phive_${P}`.slice(0, 64);
+    expect(cut.length).toBe(64);
+    expect(stripProtocol(cut, P)).toBe("10_GABA+_crlb_walrus_phive");
+    expect(stripProtocol(`${P.slice(0, 20)}_NAA_walrus`, P)).toBe(`${P.slice(0, 20)}_NAA_walrus`);
+    // The cut ends in a space, which the parser trims.
+    const spaced = "csi fid " + "a".repeat(43) + " rest";
+    expect(stripProtocol(`B0Reference_${spaced}`.slice(0, 64).trim(), spaced)).toBe("B0Reference");
+  });
+
+  it("takes the longer protocol part when both ends could hold it, the end on a tie", () => {
+    expect(stripProtocol("Spectra_walrus_Spectra", "Spectra")).toBe("Spectra_walrus");
+    expect(stripProtocol("NAA_walrus_NAA", "NAA")).toBe("NAA_walrus");
+    expect(stripProtocol("walrus_Spectra_walrus", "walrus")).toBe("Spectra_walrus");
+    expect(stripProtocol("phive_Fits_walrus_phive", "phive")).toBe("Fits_walrus_phive");
+    expect(stripProtocol("walrus_Spectra", "walrus")).toBe("Spectra");
+    const long = "Spectra_" + "x".repeat(55);
+    expect(stripProtocol(`Spectra_walrus_${long}`.slice(0, 64), long)).toBe("Spectra_walrus");
+    const old = "NAA_" + "y".repeat(60);
+    expect(stripProtocol(`${old.slice(0, 50)}_Glu_walrus_phive`, old)).toBe("Glu_walrus_phive");
+  });
+});
+
+describe("seriesNameOf", () => {
+  const P = "csi_fid_xyz";
+
+  it("reads the series name in either order, without the number of a main map", () => {
+    for (const [desc, name] of [
+      [`1_tCho/tCr_walrus_${P}`, "tCho/tCr_walrus"],
+      [`10_Glx_walrus_phive_${P}`, "Glx_walrus_phive"],
+      [`Glu_walrus_${P}`, "Glu_walrus"],
+      [`PrescanImage_${P}`, "PrescanImage"],
+      [`${P}_1_tCho/tCr_walrus`, "tCho/tCr_walrus"],
+      [`${P}_NAA_crlb_walrus`, "NAA_crlb_walrus"],
+      [`${P}_Spectra`, "Spectra"],
+    ]) {
+      expect(seriesNameOf(desc, P)).toBe(name);
+    }
+  });
+
+  it("keeps digits that are part of a name, or in front of anything but a map", () => {
+    expect(seriesNameOf("2d_all_off_NAA", "2d_all_off")).toBe("NAA");
+    expect(seriesNameOf("2d_all_off_NAA", "")).toBe("2d_all_off_NAA");
+    expect(seriesNameOf("1_2", "")).toBe("1_2");
+    expect(seriesNameOf("csi_fid_11_T1", "csi_fid")).toBe("11_T1");
+    expect(seriesNameOf("1_T1_csi_fid", "csi_fid")).toBe("1_T1");
+    expect(seriesNameOf("11_Glx_walrus_csi_fid", "csi_fid")).toBe("11_Glx_walrus");
+    expect(seriesNameOf("3_tNAA/tCr_walrus_phive", "")).toBe("tNAA/tCr_walrus_phive");
+  });
+});
+
+describe("implicit suppression branch", () => {
+  const nifti = (n: string) => makeFile(n, `out/${n}`);
+  const run = (names: string[]) =>
+    group(
+      names.map((n) => {
+        const arrayName = n.replace(/\.(nii\.gz|grid\.json|mrs\.nii\.gz)$/, "");
+        const category = n.endsWith(".grid.json")
+          ? "grid-sidecar"
+          : n.endsWith(".mrs.nii.gz")
+            ? "nifti-mrs"
+            : /^(Spectra|Fits|Baselines)/.test(n)
+              ? "spectra-nifti"
+              : "map-nifti";
+        return { file: nifti(n), category, arrayName: arrayName.replace(/\.mrs$/, "") } as ClassifiedFile;
+      }),
+    );
+
+  it("names the fitter outputs and maps of WALRUS alone as WALRUS", () => {
+    const g = run([
+      "Spectra.nii.gz",
+      "Spectra_walrus.nii.gz",
+      "Spectra_walrus.mrs.nii.gz",
+      "Fits.nii.gz",
+      "Fits.grid.json",
+      "Baselines.nii.gz",
+      "Spectra_window.nii.gz",
+      "tNAA.nii.gz",
+      "tCho_tCr_crlb.nii.gz",
+      "B0map_Hz.nii.gz",
+    ]);
+    expect([...g.spectra.keys()].sort()).toEqual([
+      "Baselines_walrus",
+      "Fits_walrus",
+      "Spectra",
+      "Spectra_walrus",
+      "Spectra_window_walrus",
+    ]);
+    expect([...g.maps.keys()].sort()).toEqual(["B0map_Hz", "tCho_tCr_crlb_walrus", "tNAA_walrus"]);
+    expect([...g.gridSidecars.keys()]).toEqual(["Fits_walrus"]);
+    expect([...g.niftiMrs.keys()]).toEqual(["Spectra_walrus"]);
+    expect(g.spectra.get("Fits_walrus")?.[0].arrayName).toBe("Fits_walrus");
+  });
+
+  it("puts the token ahead of the fitter, and keeps the DICOM twin apart", () => {
+    expect(implicitVariantToken(["Spectra_walrus", "Fits_phive", "Fits_spreg"], ["NAA_phive"])).toBe("walrus");
+    const g = run(["Spectra_walrus.nii.gz", "Fits_phive.nii.gz", "NAA_spreg.nii.gz"]);
+    expect([...g.spectra.keys()].sort()).toEqual(["Fits_walrus_phive", "Spectra_walrus"]);
+    expect([...g.maps.keys()]).toEqual(["NAA_walrus_spreg"]);
+  });
+
+  it("leaves names alone that say their branch, or with no single suppressed branch", () => {
+    expect(implicitVariantToken(["Spectra", "Spectra_walrus", "Fits", "Fits_walrus"], ["NAA", "NAA_walrus"])).toBeNull();
+    expect(implicitVariantToken(["Spectra_walrus", "Fits_walrus"], ["NAA_walrus"])).toBeNull();
+    expect(implicitVariantToken(["Spectra", "Fits"], ["NAA"])).toBeNull();
+    expect(implicitVariantToken(["Spectra_walrus", "Spectra_L2", "Fits"], ["NAA"])).toBeNull();
+    expect(implicitVariantToken(["Spectra_walrus", "Fits"], ["NAA_walrus"])).toBeNull();
+    expect(implicitVariantToken(["Spectra_walinet", "Fits"], ["NAA"])).toBe("walinet");
+  });
 });
 
 describe("group", () => {
@@ -572,6 +686,8 @@ describe("FIRE DICOMs are classified by their tags", () => {
     seriesDescription?: string;
     protocolName?: string;
     sdiName?: string;
+    comment?: string;
+    seriesUid?: string;
   }): File {
     const xml = opts.sdiName
       ? '<?xml version="1.0"?>\n<ismrmrdMeta>\n\t<meta>\n\t\t<name>SequenceDescriptionAdditional</name>\n' +
@@ -589,6 +705,8 @@ describe("FIRE DICOMs are classified by their tags", () => {
       el(0x0010, 0x0010, "PN", ascii("ANONYMOUS")),
       opts.protocolName ? el(0x0018, 0x1030, "LO", ascii(opts.protocolName)) : [],
       el(0x0020, 0x000d, "UI", ascii("1.2.3\0")),
+      opts.seriesUid ? el(0x0020, 0x000e, "UI", ascii(opts.seriesUid)) : [],
+      opts.comment ? el(0x0020, 0x4000, "LT", ascii(opts.comment)) : [],
       elLong(0x5200, 0x9230, "SQ", sqItem(sdi)),
       elLong(0x7fe0, 0x0010, "OW", new Array(16).fill(0)),
     );
@@ -661,6 +779,36 @@ describe("FIRE DICOMs are classified by their tags", () => {
     ]);
   });
 
+  it("reads names with the function first and numbered, beside the protocol-first ones", async () => {
+    const P = "csi_fid_SampleCrt_v1_4_1FitTest_Dev";
+    const dicom = (desc: string, sop = SOP_ENHANCED_MR) =>
+      fireDicom({ name: "IM_0001.dcm", relPath: `export/${desc}/IM_0001.dcm`, sop, seriesDescription: desc, protocolName: P });
+    const res = await classify([
+      dicom(`1_tCho/tCr_walrus_${P}`),
+      dicom(`8_tNAA_walrus_${P}`),
+      dicom(`Glu_crlb_walrus_${P}`),
+      dicom(`B0map_Hz_${P}`),
+      dicom(`PrescanImage_${P}`),
+      dicom(`Spectra_walrus_${P}`, SOP_SPECTROSCOPY),
+      dicom(`B0Reference_${P}`, SOP_SPECTROSCOPY),
+      dicom(`${P}_Spectra`, SOP_SPECTROSCOPY),
+      dicom(`${P}_2_tCho/tNAA_walrus`),
+    ]);
+    expect(res.map((r) => [r.category, r.arrayName])).toEqual([
+      ["map-dicom", "tCho/tCr_walrus"],
+      ["map-dicom", "tNAA_walrus"],
+      ["map-dicom", "Glu_crlb_walrus"],
+      ["map-dicom", "B0map_Hz"],
+      ["anatomical-dicom", "PrescanImage"],
+      ["spectroscopy-dicom", "Spectra_walrus"],
+      ["spectroscopy-dicom", "B0Reference"],
+      ["spectroscopy-dicom", "Spectra"],
+      ["map-dicom", "tCho/tNAA_walrus"],
+    ]);
+    const g = group(res);
+    expect([...g.spectra.keys()].sort()).toEqual(["Spectra", "Spectra_walrus"]);
+  });
+
   it("falls back to SeriesDescription minus the protocol prefix for an opaque file name", async () => {
     const [map, anat] = await classify([
       fireDicom({
@@ -714,6 +862,116 @@ describe("FIRE DICOMs are classified by their tags", () => {
     ]);
     expect(r.category).toBe("spectroscopy-dicom");
     expect(r.arrayName).toBe(`Spectra_window_${w}_spreg`);
+  });
+
+  describe("series that ICE writes itself", () => {
+    const VERSION = "Pipeline 1.0";
+    const image = (
+      name: string,
+      from: "ice" | "fire",
+      opts: { protocol?: string; comment?: string; sdi?: boolean; folder?: string; slice?: number } = {},
+    ) => {
+      const protocolName = opts.protocol ?? "csi_fid";
+      const fileName = `${protocolName}_${name}_${from}${opts.slice ?? ""}.dcm`;
+      return fireDicom({
+        name: fileName,
+        relPath: `${opts.folder ?? "export"}/${fileName}`,
+        seriesUid: `1.2.3.${from === "ice" ? 1 : 2}${name.length}`,
+        sop: SOP_ENHANCED_MR,
+        seriesDescription: `${protocolName}_${name}`,
+        protocolName,
+        sdiName: from === "fire" && opts.sdi !== false ? name : undefined,
+        comment: opts.comment ?? (from === "ice" ? `${VERSION} | scale=0.125` : VERSION),
+      });
+    };
+    const spectro = (name: string) =>
+      fireDicom({
+        name: `IM_${name}.dcm`,
+        relPath: `export/IM_${name}.dcm`,
+        sop: SOP_SPECTROSCOPY,
+        seriesDescription: `csi_fid_${name}`,
+        protocolName: "csi_fid",
+      });
+    const names = (files?: ClassifiedFile[]) => files?.map((cf) => cf.file.name);
+
+    it("keeps B0Reference out of the spectra, the maps and the images", async () => {
+      const g = group(await classify([spectro("Spectra"), spectro("NoiseSpectrum"), spectro("B0Reference")]));
+      expect([...g.spectra.keys()]).toEqual(["Spectra", "NoiseSpectrum"]);
+      expect(names(g.b0Reference)).toEqual(["IM_B0Reference.dcm"]);
+      expect(g.maps.size + g.anatomicals.size).toBe(0);
+    });
+
+    it("finds B0Reference by its file name too, with or without the protocol", async () => {
+      const g = group(
+        await classify([
+          makeFile("MRSpectroscopy_csi_fid_v1_B0Reference_00014.dcm"),
+          makeFile("MRSpectroscopy_B0Reference_00015.dcm"),
+          makeFile("MRSpectroscopy_csi_fid_v1_Spectra_00012.dcm"),
+        ]),
+      );
+      expect(g.b0Reference).toHaveLength(2);
+      expect([...g.spectra.keys()]).toEqual(["Spectra"]);
+    });
+
+    it("shows ICE's images instead of FIRE's, and leaves FIRE's other images alone", async () => {
+      const g = group(
+        await classify([
+          spectro("Spectra"),
+          image("PrescanImage", "fire"),
+          image("PrescanImage", "ice"),
+          image("PatrefImage", "ice"),
+          image("PatrefImage", "fire"),
+          image("PrescanImage_hom", "fire"),
+        ]),
+      );
+      expect(names(g.anatomicals.get("PrescanImage"))).toEqual(["csi_fid_PrescanImage_ice.dcm"]);
+      expect(names(g.anatomicals.get("PatrefImage"))).toEqual(["csi_fid_PatrefImage_ice.dcm"]);
+      expect(names(g.anatomicals.get("PrescanImage_hom"))).toEqual(["csi_fid_PrescanImage_hom_fire.dcm"]);
+    });
+
+    it("tells the copies apart by the FIRE record or by the comment alone", async () => {
+      const noComment = group(
+        await classify([image("PatrefImage", "fire"), image("PatrefImage", "ice", { comment: VERSION })]),
+      );
+      expect(names(noComment.anatomicals.get("PatrefImage"))).toEqual(["csi_fid_PatrefImage_ice.dcm"]);
+      const noRecord = group(
+        await classify([image("PatrefImage", "fire", { sdi: false }), image("PatrefImage", "ice")]),
+      );
+      expect(names(noRecord.anatomicals.get("PatrefImage"))).toEqual(["csi_fid_PatrefImage_ice.dcm"]);
+    });
+
+    it("treats a series as a whole when only some of its files have the FIRE record", async () => {
+      const slices = [1, 2, 3].map((slice) => image("PatrefImage", "fire", { slice, sdi: slice === 1 }));
+      const alone = group(await classify(slices));
+      expect(alone.anatomicals.get("PatrefImage")).toHaveLength(3);
+      const both = group(await classify([...slices, image("PatrefImage", "ice", { comment: VERSION })]));
+      expect(names(both.anatomicals.get("PatrefImage"))).toEqual(["csi_fid_PatrefImage_ice.dcm"]);
+    });
+
+    it("keeps FIRE's image of a repetition that ICE wrote none for", async () => {
+      const g = group(
+        await classify([
+          image("PatrefImage", "ice", { folder: "s/rep_1" }),
+          image("PatrefImage", "fire", { folder: "s/rep_1" }),
+          image("PatrefImage", "fire", { folder: "s/rep_2" }),
+        ]),
+      );
+      expect(g.anatomicals.get("PatrefImage")?.map((cf) => cf.file.webkitRelativePath)).toEqual([
+        "s/rep_1/csi_fid_PatrefImage_ice.dcm",
+        "s/rep_2/csi_fid_PatrefImage_fire.dcm",
+      ]);
+    });
+
+    it("keeps the images that only one of them wrote, or of another protocol", async () => {
+      for (const from of ["ice", "fire"] as const) {
+        const g = group(await classify([spectro("Spectra"), image("PrescanImage", from)]));
+        expect(g.anatomicals.get("PrescanImage")).toHaveLength(1);
+      }
+      const g = group(
+        await classify([image("PatrefImage", "fire"), image("PatrefImage", "ice", { protocol: "other" })]),
+      );
+      expect([...g.anatomicals.values()].flat()).toHaveLength(2);
+    });
   });
 
   describe("structural images beside the MRSI series", () => {
