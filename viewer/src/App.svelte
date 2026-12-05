@@ -1534,10 +1534,10 @@
     spectralAutoScale = true;
     plotDrag = "zoom";
   }
-  let devWasOn = false;
+  let devWasOn: boolean | null = null;
   $effect(() => {
     const on = devMode;
-    if (!on && devWasOn) untrack(resetDevControls);
+    if (!on && devWasOn !== false) untrack(resetDevControls);
     devWasOn = on;
   });
 
