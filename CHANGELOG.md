@@ -27,3 +27,9 @@ All notable changes to this project are documented in this file. The format foll
   carries the suffix. A study with maps only and no `Spectra_walrus` still shows them as unsuppressed.
 - The DICOM `B0Reference` series is never listed as spectra or a map, and never used as the pick grid.
 - If both ICE and FIRE wrote `PrescanImage` or `PatrefImage` for a scan, only ICE's is shown.
+
+### Changed
+
+- A study opens with the reference lines (REFS) shown and the plot on the model fit window
+  (FIT-WINDOW, 1H), also when the study has no fitted window series.
+- Developer mode (DEV) is off at every page load; the page no longer remembers it between visits.

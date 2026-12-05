@@ -113,7 +113,6 @@
   import type { PlotTrace } from "./ui/plotData";
   import { nextWindow } from "./ui/overlayWindow";
   import { autoMapWindow } from "./ui/mapWindow";
-  import { loadDevMode, saveDevMode } from "./ui/devMode";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     defaultSelection,
@@ -288,7 +287,7 @@
   let mapGrid = $state<Grid | null>(null);
   /** Developer mode shows the controls for checking a pipeline (frame, phase,
    *  axis, fit-window, peak matching, B0 display, band options, provenance). */
-  let devMode = $state(loadDevMode());
+  let devMode = $state(false);
   /** Toggles the NiiVue keyboard/mouse shortcuts overlay on the brain view. */
   let showShortcuts = $state(false);
   /** The picked voxel expressed in the SPECTRAL grid (cube indices), which is
@@ -361,7 +360,7 @@
    *  [1.8, 4.1]. */
   const FIT_WINDOW_PPM: [number, number] = [4.1, 1.8];
   /** FIT-WINDOW: restrict the plotted ppm range to the model fit window. */
-  let fitWindowOn = $state(false);
+  let fitWindowOn = $state(true);
   /** "B0 correction (display)": shift uncorrected spectra by the B0 map. */
   let b0DisplayOn = $state(false);
   /** Whether the display B0 correction has anything on screen to shift: the drawn
@@ -463,7 +462,7 @@
   // -------- figure-mode options ---------------------------------------
   let showLegend = $state(true);
   /** Vertical guides at well-known 1H metabolite chemical shifts. */
-  let showRefs = $state(false);
+  let showRefs = $state(true);
   let showZeroLine = $state(true);
   /** Plot title (free text — embedded in SVG/PDF/PNG export and rendered
    *  above the plot). Empty string suppresses the title. */
@@ -893,6 +892,7 @@
     loading = true;
     error = null;
     gridWarning = null;
+    fitWindowOn = true;
 
     // Reset study-specific display states
     selectedMapName = null;
@@ -1234,14 +1234,10 @@
           "Display only; series the pipeline already corrected are left as they are.",
   );
 
-  /** Whether the study holds a fitted window, whose ppm range FIT-WINDOW shows. */
-  const hasFittedWindow = $derived(catalog.some((s) => s.kind === "window"));
-
-  // FIT-WINDOW starts on for a study with a fitted window, unless
-  // checkSpectralGrids found it mis-scaled; a manual toggle sticks until the
-  // next study.
+  // FIT-WINDOW starts on for every study, unless checkSpectralGrids found its
+  // fitted series mis-scaled; a manual toggle sticks until the next study.
   $effect(() => {
-    fitWindowOn = hasFittedWindow && !gridWarning;
+    fitWindowOn = !gridWarning;
   });
 
   // A spectra DICOM header read costs a few MB, and the panel asks again
@@ -1529,7 +1525,7 @@
     setDisplayMode("abs");
     phaseRad = 0;
     showZeroLine = true;
-    fitWindowOn = hasFittedWindow && !gridWarning;
+    fitWindowOn = !gridWarning;
     matchPeaksOn = false;
     fieldMapError = null;
     b0DisplayOn = false;
@@ -1538,11 +1534,10 @@
     spectralAutoScale = true;
     plotDrag = "zoom";
   }
-  let devWasOn: boolean | null = null;
+  let devWasOn = false;
   $effect(() => {
     const on = devMode;
-    if (devWasOn !== null) saveDevMode(on);
-    if (!on && devWasOn !== false) untrack(resetDevControls);
+    if (!on && devWasOn) untrack(resetDevControls);
     devWasOn = on;
   });
 
