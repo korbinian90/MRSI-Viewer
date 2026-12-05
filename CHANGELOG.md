@@ -9,3 +9,5 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - First public release under the MIT licence.
+- The ratio map tCho/tNAA (DICOM in percent, NIfTI in thousandths) opens on a fixed window from 0 to 1.0
+  (0 to 100 %), at 3 T and 7 T. It never serves as the mask of the spectral image.

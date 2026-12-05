@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoMapWindow, fixedMapWindow, ratioMetabolite } from "./mapWindow";
+import { autoMapWindow, fixedMapWindow, RATIO_WINDOW_TOP, ratioMetabolite } from "./mapWindow";
 
 describe("ratioMetabolite", () => {
   it("reads the metabolite of DICOM and NIfTI ratio names", () => {
@@ -8,6 +8,7 @@ describe("ratioMetabolite", () => {
     expect(ratioMetabolite("csi_fid_SampleCrt_GABA+/tCr_L2_phive (DICOM)")).toBe("GABA+");
     expect(ratioMetabolite("NAA_walrus")).toBeNull();
     expect(ratioMetabolite("tCr_walrus")).toBeNull();
+    expect(ratioMetabolite("tCho/tNAA_walrus")).toBeNull();
   });
 });
 
@@ -26,6 +27,47 @@ describe("fixedMapWindow", () => {
     // A DICOM map in thousandths sits ten times above percent.
     expect(fixedMapWindow("NAA/tCr_walrus", 1400, 3, "dicom")).toEqual([0, 2900]);
     expect(fixedMapWindow("NAA_tCr", 1.3, null)).toEqual([0, 2.9]);
+  });
+
+  it("opens tCho/tNAA on 0 to 1 at every field strength, whatever its name carries", () => {
+    for (const suffix of ["", "_walrus", "_L2", "_walrus_phive", "_walrus_spreg", "_spreg", "_walrus_phive (DICOM)"]) {
+      for (const prefix of ["", "csi_fid_proto_"]) {
+        for (const fieldT of [null, 2.89, 6.98]) {
+          expect(fixedMapWindow(`${prefix}tCho/tNAA${suffix}`, 19, fieldT, "dicom")).toEqual([0, 100]);
+          expect(fixedMapWindow(`${prefix}tCho_tNAA${suffix}`, 190, fieldT, "nifti")).toEqual([0, 1000]);
+        }
+      }
+    }
+    expect(fixedMapWindow("tCho_tNAA", 0.19, 3)).toEqual([0, 1]);
+  });
+
+  it("checks the units of tCho/tNAA against its own expected median, not half the window", () => {
+    // 0.05 and 0.09 lie more than five times below half the window.
+    for (const ratio of [0.05, 0.09, 0.19, 0.5, 0.9]) {
+      expect(fixedMapWindow("tCho/tNAA_walrus", ratio * 100, 3, "dicom")).toEqual([0, 100]);
+      expect(fixedMapWindow("tCho_tNAA_walrus", ratio * 1000, 3, "nifti")).toEqual([0, 1000]);
+    }
+    // Units other than the format's. Half the window would miss the first.
+    expect(fixedMapWindow("tCho/tNAA_walrus", 190, 3, "dicom")).toEqual([0, 1000]);
+    expect(fixedMapWindow("tCho_tNAA_walrus", 19, 3, "nifti")).toEqual([0, 100]);
+    expect(fixedMapWindow("tCho_tNAA_walrus", 0.19, 3, "nifti")).toEqual([0, 1]);
+  });
+
+  it("keeps the X/tCr windows and their unit check at half the window", () => {
+    for (const [met, top] of Object.entries(RATIO_WINDOW_TOP)) {
+      const median = top / 2;
+      for (const far of [1 / 4.9, 1, 4.9]) {
+        expect(fixedMapWindow(`${met}/tCr_walrus`, median * 100 * far, 3, "dicom")).toEqual([0, top * 100]);
+        expect(fixedMapWindow(`${met}_tCr_walrus`, median * 1000 * far, 7, "nifti")).toEqual([0, top * 1000]);
+      }
+      expect(fixedMapWindow(`${met}/tCr_walrus`, median * 1000, 3, "dicom")).toEqual([0, top * 1000]);
+    }
+  });
+
+  it("has no tCho/tNAA window for the amplitudes or another ratio to tNAA", () => {
+    for (const name of ["tCho_walrus", "tNAA_walrus", "proto_tNAA", "Glx_tNAA", "Cho/NAA"]) {
+      expect(fixedMapWindow(name, 190, 3, "nifti")).toBeNull();
+    }
   });
 
   it("gives the B0 map its window by field strength", () => {
