@@ -1,0 +1,65 @@
+# VoxelSpectrum (MRSI-Viewer)
+
+**Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.**
+
+A browser-based viewer for magnetic resonance spectroscopic imaging (MRSI). Drop in a study
+folder to see metabolite maps over the anatomical images in a WebGL brain view
+([NiiVue](https://github.com/niivue/niivue)), then click a voxel to see its spectrum, the fit
+and the baseline on a ppm axis.
+
+Everything runs client-side: no server, no upload, no network access. The app builds to a single
+self-contained HTML file that opens from the local file system. Spectra are read lazily, one
+voxel at a time, so studies with multi-gigabyte spectroscopy files open quickly.
+
+## Quick start
+
+Requires Node.js (CI uses version 24).
+
+```bash
+cd viewer
+npm ci
+npm run dev          # local development server
+npm run build        # single self-contained HTML file in viewer/dist/
+```
+
+Open the built HTML file in a current desktop browser with WebGL2; no server is needed.
+
+Tests and checks:
+
+```bash
+cd viewer
+npm test             # unit tests
+npm run check        # Svelte and TypeScript checks
+npm run typecheck    # TypeScript only
+```
+
+## What it loads
+
+- **Spectra, fits and baselines** from MR spectroscopy DICOM, enhanced and classic: enhanced
+  multi-frame files (SOP class 1.2.840.10008.5.1.4.1.1.4.2) in the Siemens XA layout, and classic
+  Siemens spectroscopy series (CSA Non-Image, SOP class 1.3.12.2.1107.5.9.1, one file per slice)
+  as VE systems write them. Only the header is parsed up front; each voxel's spectrum is read on
+  demand.
+- **Metabolite maps** as DICOM (enhanced or classic MR images) or NIfTI (`.nii`, `.nii.gz`): amplitude maps,
+  ratio maps such as `NAA/tCr`, and uncertainty maps (standard deviation, CRLB). Maps are placed
+  on the MRSI grid from their own geometry.
+- **Anatomical references** (for example T1-weighted, MPRAGE and prescan images) as DICOM
+  (enhanced or classic MR images) or NIfTI; complex NIfTI volumes are shown as magnitude.
+- **Outputs of deep-learning MRSI processing pipelines** that name their series with fitter and
+  processing tokens (for example `WALRUS`, `WALINET`, `PHIVE`, `SpatialRegu`), including folder
+  layouts with LCModel `.coord` files per voxel.
+- **Deuterium metabolic imaging (2H MRSI)** as a complex NIfTI cube with a JSON sidecar holding
+  the spectral metadata, as written by [MRSI.jl](https://github.com/korbinian90/MRSI.jl).
+
+DICOM image series are converted to NIfTI in the browser with a WebAssembly build of
+[dcm2niix](https://github.com/rordenlab/dcm2niix). The parsing of spectroscopy DICOM headers
+follows [spec2nii](https://github.com/wtclarke/spec2nii).
+
+## Citation
+
+If you use this software, please cite it; see [CITATION.cff](CITATION.cff).
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party components and their licences are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
