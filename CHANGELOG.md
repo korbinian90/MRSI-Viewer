@@ -19,5 +19,5 @@ All notable changes to this project are documented in this file. The format foll
   the older `<protocol>_<function>` names.
 - Maps, fits and baselines without `_walrus` are read as WALRUS when WALRUS ran alone and only `Spectra_walrus`
   carries the suffix. A study with maps only and no `Spectra_walrus` still shows them as unsuppressed.
-- `B0Reference` is never listed as spectra or a map, and never used as the pick grid.
+- The DICOM `B0Reference` series is never listed as spectra or a map, and never used as the pick grid.
 - If both ICE and FIRE wrote `PrescanImage` or `PatrefImage` for a scan, only ICE's is shown.
