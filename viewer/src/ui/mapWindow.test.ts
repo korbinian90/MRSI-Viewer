@@ -64,6 +64,11 @@ describe("fixedMapWindow", () => {
     }
   });
 
+  it("gives the uncertainty of a ratio map the uncertainty window, not the ratio's", () => {
+    expect(autoMapWindow("tCho_tNAA_crlb_walrus", [0, 10000], 50, 3, "nifti")).toEqual([0, 150]);
+    expect(autoMapWindow("NAA_tCr_sd_walrus", [0, 10000], 50, 3, "nifti")).toEqual([0, 150]);
+  });
+
   it("has no tCho/tNAA window for the amplitudes or another ratio to tNAA", () => {
     for (const name of ["tCho_walrus", "tNAA_walrus", "proto_tNAA", "Glx_tNAA", "Cho/NAA"]) {
       expect(fixedMapWindow(name, 190, 3, "nifti")).toBeNull();

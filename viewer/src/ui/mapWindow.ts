@@ -103,12 +103,10 @@ export function autoMapWindow(
   fieldT: number | null,
   source?: ImageSource,
 ): [number, number] {
-  const fixed = fixedMapWindow(name, median, fieldT, source);
-  if (fixed) return fixed;
   const variant = inferVariant(name);
-  if ((variant === "sd" || variant === "crlb") && median !== null && median > 0) {
-    const top = Math.min(robust[1], UNCERTAINTY_WINDOW_MEDIANS * median);
-    if (top > 0) return [0, top];
+  if (variant === "sd" || variant === "crlb") {
+    const top = median !== null && median > 0 ? Math.min(robust[1], UNCERTAINTY_WINDOW_MEDIANS * median) : 0;
+    return top > 0 ? [0, top] : robust;
   }
-  return robust;
+  return fixedMapWindow(name, median, fieldT, source) ?? robust;
 }
