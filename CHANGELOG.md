@@ -9,6 +9,9 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - First public release under the MIT licence.
+- SAVE offers the spectrum as a Python script: the points in the ppm window with the plot's lines, colours,
+  reference lines and ranges, drawn with matplotlib. Run it to show the plot, or with a file name to write a PNG,
+  SVG or PDF.
 - Exports of the scanner reconstruction alone (ICE without FIRE) open with their raw spectra, on `PrescanImage` or
   `PatrefImage` as base image, and say that there are no maps. Without any image, the base image is the signal
   of each voxel: of the reference scan (`B0Reference`) if there is one, otherwise the first FID point of the
