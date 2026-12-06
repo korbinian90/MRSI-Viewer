@@ -6,7 +6,7 @@
 import { isB0MapName } from "../ingest/b0Display";
 import type { ImageSource } from "../ingest/imageNifti";
 import { inferVariant } from "../ingest/map";
-import { stripDicomTwin, stripFitter } from "../ingest/variants";
+import { choNaaRatio, stripDicomTwin, stripFitter } from "../ingest/variants";
 
 /** Window top of each X/tCr ratio map. */
 export const RATIO_WINDOW_TOP: Readonly<Record<string, number>> = {
@@ -24,6 +24,10 @@ export const RATIO_WINDOW_TOP: Readonly<Record<string, number>> = {
   tCr: 2.0,
   tNAA: 3.6,
 };
+
+/** The tCho/tNAA window and the median it expects. The top sits far above
+ *  twice that median. */
+export const CHO_NAA_WINDOW = { top: 1.0, expected: 0.19 };
 
 /** Half-width in Hz of the B0 map window centred on 0 Hz, per field strength in T. */
 export const B0_WINDOW_HALF_WIDTH_HZ: readonly [number, number][] = [
@@ -50,12 +54,19 @@ export function ratioMetabolite(name: string): string | null {
   return m ? m[1] : null;
 }
 
+/** The window top and the expected median of ratio map `name`, as plain ratios. */
+function ratioWindow(name: string): { top: number; expected: number } | null {
+  if (choNaaRatio(name)) return CHO_NAA_WINDOW;
+  const met = ratioMetabolite(name);
+  const top = met === null ? undefined : RATIO_WINDOW_TOP[met];
+  return top === undefined ? null : { top, expected: top / 2 };
+}
+
 /**
  * The fixed window of map `name`, in the units it is stored in, or null for a map
  * without one. A ratio map is taken in its format's units (`source`) unless its
- * `median` (of the non-zero voxels) sits far from the expected one there, half the
- * table's window; then the units closest to the median are. `fieldT` picks the
- * B0 window.
+ * `median` (of the non-zero voxels) sits far from the expected one there; then the
+ * units closest to the median are. `fieldT` picks the B0 window.
  */
 export function fixedMapWindow(
   name: string,
@@ -69,16 +80,15 @@ export function fixedMapWindow(
     const entry = B0_WINDOW_HALF_WIDTH_HZ.find(([t]) => Math.abs(fieldT - t) < FIELD_MATCH_T);
     return entry ? [-entry[1], entry[1]] : null;
   }
-  const met = ratioMetabolite(n);
-  const top = met === null ? undefined : RATIO_WINDOW_TOP[met];
-  if (top === undefined || median === null || !(median > 0)) return null;
-  const off = (s: number) => Math.abs(Math.log(median / ((s * top) / 2)));
+  const ratio = ratioWindow(n);
+  if (ratio === null || median === null || !(median > 0)) return null;
+  const off = (s: number) => Math.abs(Math.log(median / (s * ratio.expected)));
   const given = source === undefined ? undefined : RATIO_SCALE_OF[source];
   const scale =
     given !== undefined && off(given) <= Math.log(RATIO_SCALE_DOUBT)
       ? given
       : RATIO_SCALES.reduce((a, b) => (off(b) < off(a) ? b : a));
-  return [0, top * scale];
+  return [0, ratio.top * scale];
 }
 
 /** An uncertainty map's window stops at this many times its median: far more
@@ -93,12 +103,10 @@ export function autoMapWindow(
   fieldT: number | null,
   source?: ImageSource,
 ): [number, number] {
-  const fixed = fixedMapWindow(name, median, fieldT, source);
-  if (fixed) return fixed;
   const variant = inferVariant(name);
-  if ((variant === "sd" || variant === "crlb") && median !== null && median > 0) {
-    const top = Math.min(robust[1], UNCERTAINTY_WINDOW_MEDIANS * median);
-    if (top > 0) return [0, top];
+  if (variant === "sd" || variant === "crlb") {
+    const top = median !== null && median > 0 ? Math.min(robust[1], UNCERTAINTY_WINDOW_MEDIANS * median) : 0;
+    return top > 0 ? [0, top] : robust;
   }
-  return robust;
+  return fixedMapWindow(name, median, fieldT, source) ?? robust;
 }

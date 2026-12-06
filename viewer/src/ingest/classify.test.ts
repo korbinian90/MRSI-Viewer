@@ -785,6 +785,30 @@ describe("FIRE DICOMs are classified by their tags", () => {
     expect([...g.spectra.keys()].sort()).toEqual(["Spectra", "Spectra_walrus"]);
   });
 
+  it("reads tCho/tNAA as a map of its own, from the pipeline's name, the description and NIfTI", async () => {
+    const ratio = (name: string, seriesDescription: string, sdiName?: string) =>
+      fireDicom({
+        name,
+        relPath: `dicoms/EnhancedMRImage_csi_tCho/${name}`,
+        sop: SOP_ENHANCED_MR,
+        seriesDescription,
+        protocolName: "csi",
+        sdiName,
+      });
+    const res = await classify([
+      ratio("tNAA_walrus_phive_00016.dcm", "csi_tCho/tNAA_walrus_phive", "tCho/tNAA_walrus_phive"),
+      ratio("tNAA_walrus_spreg_00017.dcm", "csi_tCho/tNAA_walrus_spreg"),
+      makeFile("tCho_tNAA_walrus.nii.gz", "out/tCho_tNAA_walrus.nii.gz"),
+      makeFile("tNAA_walrus.nii.gz", "out/tNAA_walrus.nii.gz"),
+    ]);
+    expect(res.map((r) => [r.category, r.arrayName])).toEqual([
+      ["map-dicom", "tCho/tNAA_walrus_phive"],
+      ["map-dicom", "tCho/tNAA_walrus_spreg"],
+      ["map-nifti", "tCho_tNAA_walrus"],
+      ["map-nifti", "tNAA_walrus"],
+    ]);
+  });
+
   it("falls back to SeriesDescription minus the protocol prefix for an opaque file name", async () => {
     const [map, anat] = await classify([
       fireDicom({

@@ -55,4 +55,15 @@ describe("maskMapName", () => {
     expect(pick([{ key: "a", names: ["Glu_walrus", "Asp_walrus"] }])).toBe("Asp_walrus");
     expect(pick([{ key: "a", names: ["B0map_Hz"] }])).toBeNull();
   });
+
+  it("never takes tCho/tNAA, however the names shorten its label", () => {
+    for (const ratio of ["tCho/tNAA", "tCho_tNAA"]) {
+      expect(pick([{ key: "a", names: [`${ratio}_walrus_spreg`] }])).toBeNull();
+      expect(pick([{ key: "a", names: [`proto_${ratio}_walrus`, "proto_tNAA_walrus"] }])).toBe("proto_tNAA_walrus");
+      // Sorts before the amplitude.
+      expect(pick([{ key: "a", names: [`${ratio}_walrus`, "tCho_walrus"] }])).toBe("tCho_walrus");
+    }
+    const names = ["tCho_tNAA_walrus", "tCho_tCr_walrus"];
+    expect(maskMapName([{ key: "a", names }], (n) => (n === names[0] ? "tNAA" : "tCho_tCr"))).toBeNull();
+  });
 });

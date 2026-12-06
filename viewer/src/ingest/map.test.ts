@@ -43,6 +43,9 @@ describe("inferVariant", () => {
     expect(inferVariant(`NAA_sd_${w}_spreg`)).toBe("sd");
     expect(inferVariant("tNAA_sd")).toBe("sd");
     expect(inferVariant(`NAA/tCr_${w}_phive`)).toBe("tCr");
+    expect(inferVariant(`proto_tCho/tNAA_${w}_phive`)).toBe("tNAA");
+    expect(inferVariant(`tCho_tNAA_${w}`)).toBe("tNAA");
+    expect(inferVariant(`proto_tNAA_${w}`)).toBe("walrus");
     expect(inferVariant(`NAA_${w}_spreg`)).toBe("walrus");
     expect(inferVariant("NAA_L2")).toBe("L2");
     expect(inferVariant("GSH")).toBe("raw");
@@ -52,6 +55,7 @@ describe("inferVariant", () => {
     expect(inferVariant("NAA_crlb (DICOM)")).toBe("crlb");
     expect(inferVariant("NAA_sd_walrus_spreg (DICOM)")).toBe("sd");
     expect(inferVariant("NAA_walrus_phive (DICOM)")).toBe("walrus");
+    expect(inferVariant("tCho/tNAA (DICOM)")).toBe("tNAA");
   });
 });
 
