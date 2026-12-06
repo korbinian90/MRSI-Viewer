@@ -110,12 +110,10 @@
     type Variant,
   } from "./ingest/variants";
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
-  import type { PlotTrace } from "./ui/plotData";
   import { nextWindow } from "./ui/overlayWindow";
   import {
     fmtBand,
     fmtBandValue,
-    fmtGain,
     fmtMapValue,
     fmtMm,
     fmtRepetition,
@@ -125,13 +123,7 @@
   } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
-  import {
-    defaultSelection,
-    referenceSeries,
-    selectionFor,
-    spectrumCatalog,
-    type SeriesItem,
-  } from "./ui/spectrumSeries";
+  import { plotTraces, referenceSeries, spectrumCatalog, startingSeries, toggledSeries } from "./ui/spectrumSeries";
   import { onMount, untrack } from "svelte";
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
@@ -495,25 +487,12 @@
   const matchGainOf = (t: VoxelTrace) => gainOf(matchGains, t.item, catalog);
 
   function toggleSeries(key: string): void {
-    const next = new Set(checkedSeries);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    checkedSeries = next;
-    rememberedSeries = next;
-  }
-
-  /** The study's starting selection; the main spectrum alone when its windowed series are mis-scaled. */
-  function startingSeries(offered: SeriesItem[], remembered: Set<string> | null): Set<string> {
-    const main = offered.find((s) => s.kind === "spectrum");
-    return gridWarning && main
-      ? new Set([main.key])
-      : remembered
-        ? selectionFor(offered, remembered)
-        : defaultSelection(offered);
+    checkedSeries = toggledSeries(checkedSeries, key);
+    rememberedSeries = checkedSeries;
   }
 
   function resetSeries(): void {
-    checkedSeries = startingSeries(catalog, null);
+    checkedSeries = startingSeries(catalog, null, !!gridWarning);
     rememberedSeries = null;
   }
 
@@ -523,28 +502,7 @@
   );
 
   /** The plotted lines, in catalog order: projected, calibrated and matched. */
-  const plotTraces = $derived.by((): PlotTrace[] => {
-    const mainKey = catalog.find((s) => s.kind === "spectrum")?.key;
-    return voxelTraces.map((t) => {
-      const gain = matchGainOf(t);
-      const k = t.calibration * gain;
-      const data = rotatedProjection(t.re, t.im, displayMode, phaseRad)!;
-      if (t.fitRe && t.fitIm) {
-        const fit = rotatedProjection(t.fitRe, t.fitIm, displayMode, phaseRad)!;
-        for (let i = 0; i < data.length; i++) data[i] -= fit[i];
-      }
-      if (k !== 1 && Number.isFinite(k)) for (let i = 0; i < data.length; i++) data[i] *= k;
-      return {
-        key: t.item.key,
-        label: gain !== 1 && Number.isFinite(gain) ? `${t.item.label} ×${fmtGain(gain)}` : t.item.label,
-        data,
-        colour: t.item.colour,
-        dash: t.item.dash,
-        width: t.item.width,
-        layer: t.item.kind === "spectrum" ? (t.item.key === mainKey ? 1 : 0) : 2,
-      };
-    });
-  });
+  const shownTraces = $derived(plotTraces(voxelTraces, catalog, matchGainOf, displayMode, phaseRad));
 
   /** Y-range for STABLE-AXIS; null lets the plot autoscale. */
   const stableYRange = $derived(
@@ -973,7 +931,7 @@
         gridWarning = warning;
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         // Mis-scaled windowed series start hidden: the full spectrum alone.
-        checkedSeries = startingSeries(spectrumCatalog(loaded.keys(), FITTER_LABELS), rememberedSeries);
+        checkedSeries = startingSeries(spectrumCatalog(loaded.keys(), FITTER_LABELS), rememberedSeries, !!gridWarning);
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
@@ -3240,7 +3198,7 @@
       <div class="panel">
         <Spectrum
           {ppm}
-          traces={plotTraces}
+          traces={shownTraces}
           voxel={cubeVoxel}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}

@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { defaultSelection, referenceSeries, selectionFor, spectrumCatalog } from "./spectrumSeries";
+import type { VoxelTrace } from "./plotScale";
+import {
+  defaultSelection,
+  plotTraces,
+  referenceSeries,
+  selectionFor,
+  spectrumCatalog,
+  startingSeries,
+  toggledSeries,
+} from "./spectrumSeries";
 
 const FITTERS = { phive: "PHIVE", spreg: "SpatialRegu" } as const;
 
@@ -113,5 +122,93 @@ describe("selection", () => {
     );
     expect(referenceSeries(cat, new Set(["residual:Fits_walrus_phive"]))!.cube).toBe("Fits_walrus_phive");
     expect(referenceSeries(cat, new Set())).toBeNull();
+  });
+});
+
+describe("startingSeries", () => {
+  const cat = spectrumCatalog(PART1, FITTERS);
+
+  it("starts from the remembered keys the study holds, else from the default", () => {
+    expect([...startingSeries(cat, new Set(["Spectra", "Fits_L2"]), false)]).toEqual(["Spectra"]);
+    expect([...startingSeries(cat, null, false)]).toEqual([...defaultSelection(cat)]);
+  });
+
+  it("shows the main spectrum alone when the windowed series are mis-scaled", () => {
+    expect([...startingSeries(cat, new Set(["Spectra", "Fits_walrus_spreg"]), true)]).toEqual(["Spectra_walrus"]);
+    expect([...startingSeries(cat, null, true)]).toEqual(["Spectra_walrus"]);
+  });
+
+  it("falls back to the default when a mis-scaled study has no spectrum", () => {
+    const fitsOnly = spectrumCatalog(["Fits_walrus", "Baselines_walrus"], FITTERS);
+    expect([...startingSeries(fitsOnly, null, true)]).toEqual([...defaultSelection(fitsOnly)]);
+  });
+});
+
+describe("toggledSeries", () => {
+  it("checks an unchecked series and unchecks a checked one, leaving the input as it is", () => {
+    const on = new Set(["Spectra"]);
+    expect([...toggledSeries(on, "Fits_walrus")]).toEqual(["Spectra", "Fits_walrus"]);
+    expect([...toggledSeries(on, "Spectra")]).toEqual([]);
+    expect([...on]).toEqual(["Spectra"]);
+  });
+});
+
+describe("plotTraces", () => {
+  const cat = spectrumCatalog(["Spectra_walrus", "Spectra", "Fits_walrus", "Baselines_walrus"], FITTERS);
+  const by = (key: string) => cat.find((s) => s.key === key)!;
+  const f32 = (...v: number[]) => new Float32Array(v);
+  const trace = (key: string, re: number[], im: number[], extra: Partial<VoxelTrace> = {}): VoxelTrace => ({
+    item: by(key),
+    re: f32(...re),
+    im: f32(...im),
+    calibration: 1,
+    ...extra,
+  });
+
+  it("projects each trace through the display mode and phase", () => {
+    const t = [trace("Spectra_walrus", [3, 0], [4, 1])];
+    const abs = plotTraces(t, cat, () => 1, "abs", 0);
+    expect(Array.from(abs[0].data)).toEqual([5, 1]);
+    const quarter = plotTraces(t, cat, () => 1, "real", Math.PI / 2);
+    expect(quarter[0].data[0]).toBeCloseTo(-4);
+    expect(quarter[0].data[1]).toBeCloseTo(-1);
+  });
+
+  it("draws a residual as its input minus its fit, scaled by calibration and gain", () => {
+    const res = cat.find((s) => s.kind === "residual")!;
+    const t: VoxelTrace = {
+      item: res,
+      re: f32(5, 7),
+      im: f32(0, 0),
+      fitRe: f32(1, 2),
+      fitIm: f32(0, 0),
+      calibration: 2,
+    };
+    const [out] = plotTraces([t], cat, () => 3, "real", 0);
+    expect(Array.from(out.data)).toEqual([24, 30]);
+  });
+
+  it("names a MATCH PEAKS gain in the label and leaves unit gains out", () => {
+    const t = [trace("Spectra_walrus", [1], [0]), trace("Spectra", [1], [0])];
+    const out = plotTraces(t, cat, (x) => (x.item.key === "Spectra" ? 2.5 : 1), "real", 0);
+    expect(out.map((o) => o.label)).toEqual(["Spectrum (WALRUS)", "Spectrum (raw) ×2.5"]);
+    expect(Array.from(out[1].data)).toEqual([2.5]);
+  });
+
+  it("ignores a gain that is not finite", () => {
+    const [out] = plotTraces([trace("Spectra", [2], [0])], cat, () => Infinity, "real", 0);
+    expect(out.label).toBe("Spectrum (raw)");
+    expect(Array.from(out.data)).toEqual([2]);
+  });
+
+  it("puts the main spectrum over the other spectra and fitter series over both", () => {
+    const t = [trace("Spectra_walrus", [1], [0]), trace("Spectra", [1], [0]), trace("Fits_walrus", [1], [0])];
+    expect(plotTraces(t, cat, () => 1, "real", 0).map((o) => o.layer)).toEqual([1, 0, 2]);
+  });
+
+  it("carries the series' key, colour and line style", () => {
+    const [out] = plotTraces([trace("Baselines_walrus", [1], [0])], cat, () => 1, "real", 0);
+    const item = by("Baselines_walrus");
+    expect(out).toMatchObject({ key: item.key, colour: item.colour, dash: item.dash, width: item.width });
   });
 });
