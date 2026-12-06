@@ -17,6 +17,9 @@ updates:
     ignore:
       - dependency-name: '@niivue/niivue'
       - dependency-name: '@niivue/dcm2niix'
+      # svelte-check 4 runs on the TypeScript 5/6 compiler API, which 7 lacks.
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
     groups:
       viewer:
         applies-to: version-updates
