@@ -91,7 +91,7 @@ export function renderSpectrumPython(input: PythonInput): string {
   const stem = input.filename.replace(/\.py$/, "");
 
   return `#!/usr/bin/env python3
-"""${stem}: a spectrum exported from MRSI Viewer${input.version ? ` ${input.version}` : ""}.
+"""${stem}: a spectrum exported from VoxelSpectrum${input.version ? ` ${input.version}` : ""}.
 
 Needs numpy and matplotlib. \`python ${stem}.py\` shows the plot;
 \`python ${stem}.py out.png\` (or .svg, .pdf) writes it instead.
