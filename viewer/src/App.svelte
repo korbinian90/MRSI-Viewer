@@ -99,8 +99,6 @@
   import MapPicker from "./ui/MapPicker.svelte";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
-  import PhaseDial from "./ui/PhaseDial.svelte";
-  import SeriesMenu from "./ui/SeriesMenu.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
@@ -109,6 +107,8 @@
   import VersionBadge from "./ui/VersionBadge.svelte";
   import AddWarning from "./ui/AddWarning.svelte";
   import ToggleButton from "./ui/ToggleButton.svelte";
+  import PlotOptions from "./ui/PlotOptions.svelte";
+  import SpectrumControls from "./ui/SpectrumControls.svelte";
   import AppHeader from "./ui/AppHeader.svelte";
   import Manifest from "./ui/Manifest.svelte";
   import ShortcutsPanel from "./ui/ShortcutsPanel.svelte";
@@ -180,9 +180,6 @@
     }
     mapColormap = v;
   }
-
-  /** Figure-export settings, collapsed by default. */
-  let showFigureSpecs = $state(false);
 
   /** Overlay intensity window: the map's own range, the robust range the
    *  window starts from, and the selected part the colormap is stretched across. */
@@ -2206,169 +2203,49 @@
           </label>
         {/if}
         <div class="spectrum-controls">
-          {#if catalog.length > 1}
-            <SeriesMenu {catalog} checked={checkedSeries} ontoggle={toggleSeries} onreset={resetSeries} />
-          {/if}
-          {#if devMode}
-            <div class="mode-group" role="group" aria-label="Spectrum display mode">
-              <span class="lbl">Display</span>
-              {#each ["abs", "real", "imag"] as const as m}
-                <ToggleButton
-                  active={displayMode === m}
-                  onclick={() => setDisplayMode(m)}
-                  title={m === "abs"
-                    ? "Absolute value |·| (magnitude)"
-                    : m === "real"
-                      ? "Re{· · e^iθ}"
-                      : "Im{·} (= Re at θ + π/2)"}
-                >
-                  {m.toUpperCase()}
-                </ToggleButton>
-              {/each}
-            </div>
-            <PhaseDial
-              bind:angle={phaseRad}
-              disabled={displayMode === "abs"}
-              oninteraction={() => (stableAxis = true)}
-            />
-            <ToggleButton
-              active={stableAxis}
-              aria-pressed={stableAxis}
-              onclick={() => {
-                stableAxis = !stableAxis;
-                yZoom = null;
-              }}
-              title="Fix y-axis to [-max(|·|), +max(|·|)] over the visible ppm range: phase-invariant, so the axis doesn't jump while rotating phase."
-            >
-              STABLE-AXIS
-            </ToggleButton>
-          {/if}
-          <ToggleButton
-            active={showLegend}
-            aria-pressed={showLegend}
-            onclick={() => (showLegend = !showLegend)}
-            title="Show / hide the in-plot legend."
-          >
-            LEGEND
-          </ToggleButton>
-          <ToggleButton
-            active={showRefs}
-            aria-pressed={showRefs}
-            onclick={() => (showRefs = !showRefs)}
-            title={`Vertical reference lines at ${peakMarkers(nucleus)
-              .map((m) => `${m.label} ${m.ppm}`)
-              .join(", ")} ppm.`}
-          >
-            REFS
-          </ToggleButton>
-          {#if devMode}
-            <ToggleButton
-              active={showZeroLine}
-              aria-pressed={showZeroLine}
-              onclick={() => (showZeroLine = !showZeroLine)}
-              title="Horizontal line at y = 0 — useful when stable-axis is on."
-            >
-              ZERO
-            </ToggleButton>
-          {/if}
+          <SpectrumControls
+            {catalog}
+            checked={checkedSeries}
+            ontoggle={toggleSeries}
+            onreset={resetSeries}
+            {devMode}
+            {displayMode}
+            onmode={setDisplayMode}
+            bind:phase={phaseRad}
+            bind:stableAxis
+            onunzoom={() => (yZoom = null)}
+            bind:showLegend
+            bind:showRefs
+            bind:showZeroLine
+            {nucleus}
+          />
         </div>
 
-        <div class="figure-row">
-          <label class="num-input">
-            ppm hi
-            <input type="number" step="0.1" bind:value={ppmHiInput} placeholder="auto" />
-          </label>
-          <label class="num-input">
-            ppm lo
-            <input type="number" step="0.1" bind:value={ppmLoInput} placeholder="auto" />
-          </label>
-          {#if nucleus === "1H" && devMode}
-            <ToggleButton
-              active={fitWindowOn}
-              aria-pressed={fitWindowOn}
-              onclick={() => (fitWindowOn = !fitWindowOn)}
-              title="Restrict the view to the model fit window [4.1, 1.8] ppm."
-            >
-              FIT-WINDOW
-            </ToggleButton>
-            <ToggleButton
-              active={matchPeaksOn}
-              aria-pressed={matchPeaksOn}
-              disabled={!matchable && !matchPeaksOn}
-              onclick={() => {
-                matchPeaksOn = !matchPeaksOn;
-                yZoom = null;
-              }}
-              title="Scale each spectrum and fitted window, and the fitter series that go with it, so that its peak within the visible ppm range matches the first one's; the factor shows in the legend. Off: every series at its true amplitude."
-            >
-              MATCH PEAKS
-            </ToggleButton>
-            <ToggleButton
-              active={b0DisplayOn}
-              aria-pressed={b0DisplayOn}
-              disabled={!b0Source || !b0Shiftable}
-              onclick={() => {
-                fieldMapError = null;
-                b0DisplayOn = !b0DisplayOn;
-              }}
-              title={b0ToggleTitle}
-            >
-              B0 correction (display)
-            </ToggleButton>
-          {/if}
-          {#if cubesOnDisk.length > 0}
-            <ToggleButton
-              disabled={preloading}
-              onclick={preloadSpectra}
-              title="The spectra are read from their files at every voxel pick, which keeps memory low but is slow when the files sit on a network share. Load them into memory once instead."
-            >
-              {preloading ? "Loading spectra" : `Load spectra (${sizeLabel(onDiskBytes)})`}
-            </ToggleButton>
-          {/if}
-          <ToggleButton
-            active={showFigureSpecs}
-            aria-pressed={showFigureSpecs}
-            aria-expanded={showFigureSpecs}
-            onclick={() => (showFigureSpecs = !showFigureSpecs)}
-            title="Figure export settings: title, line width, font size, PNG scale, light theme."
-          >
-            FIGURE
-          </ToggleButton>
-          {#if showFigureSpecs}
-            <label class="title-input">
-              Title
-              <input type="text" bind:value={plotTitle} placeholder="(voxel coordinates)" maxlength="120" />
-            </label>
-            <label class="slider-input">
-              Line ×
-              <input type="range" min="0.5" max="3" step="0.25" bind:value={lineWidth} />
-              <span class="value">{lineWidth.toFixed(2)}</span>
-            </label>
-            <label class="slider-input">
-              Font
-              <input type="range" min="8" max="20" step="1" bind:value={fontSize} />
-              <span class="value">{fontSize}</span>
-            </label>
-
-            <label class="dpi-input">
-              PNG ×
-              <select bind:value={pngScale}>
-                <option value={1}>1</option>
-                <option value={2}>2</option>
-                <option value={3}>3</option>
-                <option value={4}>4</option>
-              </select>
-            </label>
-            <ToggleButton
-              active={lightTheme}
-              aria-pressed={lightTheme}
-              onclick={() => (lightTheme = !lightTheme)}
-              title="Light theme for figure export — white background, dark labels, print-friendly palette."
-            >
-              LIGHT
-            </ToggleButton>
-          {/if}
-        </div>
+        <PlotOptions
+          bind:ppmHi={ppmHiInput}
+          bind:ppmLo={ppmLoInput}
+          {nucleus}
+          {devMode}
+          bind:fitWindowOn
+          bind:matchPeaksOn
+          {matchable}
+          onunzoom={() => (yZoom = null)}
+          {b0DisplayOn}
+          b0Offered={!!b0Source && b0Shiftable}
+          b0Title={b0ToggleTitle}
+          onb0={() => {
+            fieldMapError = null;
+            b0DisplayOn = !b0DisplayOn;
+          }}
+          onDiskBytes={cubesOnDisk.length > 0 ? onDiskBytes : null}
+          {preloading}
+          onpreload={preloadSpectra}
+          bind:title={plotTitle}
+          bind:lineWidth
+          bind:fontSize
+          bind:pngScale
+          bind:lightTheme
+        />
       </div>
     </div>
   {/if}
@@ -2707,17 +2584,6 @@
     color: #777;
     font-size: 0.78rem;
   }
-
-  .mode-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    color: #aaa;
-    font-size: 0.85rem;
-  }
-  .mode-group .lbl {
-    margin-right: 0.25rem;
-  }
   .rep-slider {
     display: flex;
     align-items: center;
@@ -2734,60 +2600,6 @@
     flex-direction: column;
     gap: 0.5rem;
     min-width: 0;
-  }
-
-  /* Second row of spectrum controls — figure-export-specific options
-     (title, ppm window, line/font sliders, trace visibility). Sits flush
-     under .spectrum-controls so the brain-controls column doesn't stretch. */
-  .figure-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 0.9rem;
-    align-items: center;
-    background: #1a1a1a;
-    border-radius: 6px;
-    padding: 0.4rem 0.75rem;
-    color: #aaa;
-    font-size: 0.78rem;
-  }
-  .figure-row input[type="text"],
-  .figure-row input[type="number"] {
-    background: #222;
-    color: #eee;
-    border: 1px solid #333;
-    border-radius: 4px;
-    font: inherit;
-    padding: 0.15rem 0.4rem;
-  }
-  .figure-row input[type="text"] {
-    width: 14rem;
-  }
-  .figure-row input[type="number"] {
-    width: 4.5rem;
-  }
-  .figure-row input[type="range"] {
-    width: 5rem;
-    vertical-align: middle;
-  }
-  .figure-row label {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-  }
-  .figure-row .value {
-    font-variant-numeric: tabular-nums;
-    color: #ccc;
-    min-width: 1.8rem;
-    text-align: right;
-  }
-
-  .figure-row select {
-    background: #222;
-    color: #eee;
-    border: 1px solid #333;
-    border-radius: 4px;
-    font: inherit;
-    padding: 0.1rem 0.3rem;
   }
 
   .layout {
