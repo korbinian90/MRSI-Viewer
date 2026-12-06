@@ -21,13 +21,24 @@
   // Clean release builds show the short, end-user changelog (version heading +
   // summary line); dev / dirty builds show the full Added/Changed/Fixed detail.
   const changelog = isDev ? __CHANGELOG__ : __CHANGELOG_SHORT__;
+
+  // The MINC build is AGPL-3.0-or-later as a whole and links to its source
+  // (AGPL section 13).
+  const minc = __MINC__;
+  const sourceUrl = __SOURCE_URL__;
 </script>
 
 <div class="version-badge" class:dev={isDev}>
+  {#if minc}
+    <a class="source-link" href={sourceUrl} target="_blank" rel="noopener noreferrer">Source</a>
+  {/if}
   <button type="button" class="badge-label" aria-haspopup="true">{label}</button>
   <div class="popover" role="tooltip">
     <div class="meta">{commitLine}</div>
     <div class="meta">built: {buildDate}</div>
+    {#if minc}
+      <div class="meta">MINC build, licence AGPL-3.0-or-later; source: {sourceUrl}</div>
+    {/if}
     {#if changelog}
       <hr />
       <pre class="changelog">{changelog}</pre>
@@ -42,6 +53,13 @@
     right: 0.5rem;
     z-index: 9999;
     font-family: system-ui, sans-serif;
+  }
+  .source-link {
+    margin-right: 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #5a86c2;
+    text-decoration: underline;
   }
   .badge-label {
     display: inline-block;

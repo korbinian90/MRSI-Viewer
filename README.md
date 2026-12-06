@@ -40,7 +40,8 @@ npm run typecheck    # TypeScript only
   Siemens spectroscopy series (CSA Non-Image, SOP class 1.3.12.2.1107.5.9.1, one file per slice)
   as VE systems write them. Only the header is parsed up front; each voxel's spectrum is read on
   demand.
-- **Metabolite maps** as DICOM (enhanced or classic MR images) or NIfTI (`.nii`, `.nii.gz`): amplitude maps,
+- **Metabolite maps** as DICOM (enhanced or classic MR images), NIfTI (`.nii`, `.nii.gz`) or, in the MINC
+  build, MINC (`.mnc`): amplitude maps,
   ratio maps such as `NAA/tCr`, and uncertainty maps (standard deviation, CRLB). Maps are placed
   on the MRSI grid from their own geometry.
 - **Anatomical references** (for example T1-weighted, MPRAGE and prescan images) as DICOM
@@ -63,3 +64,16 @@ If you use this software, please cite it; see [CITATION.cff](CITATION.cff).
 
 MIT, see [LICENSE](LICENSE). Third-party components and their licences are listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+### Two builds
+
+Each release ships two pages built from the same tag:
+
+- `mrsi-viewer-v<version>.html` (`npm run build`), MIT. It does not read MINC files.
+- `mrsi-viewer-v<version>-minc.html` (`npm run build:minc`, written to `viewer/dist-minc/`), which also reads
+  MINC 1 and MINC 2 maps with NiiVue's [MINC loader](https://github.com/niivue/minc-loader). That loader is
+  AGPL-3.0-or-later, so this page as a whole is AGPL-3.0-or-later, while VoxelSpectrum's own code stays MIT. The
+  page carries the AGPL text and the notices in [viewer/minc/](viewer/minc/), and links to its source; the build
+  writes the matching source archive, `mrsi-viewer-v<version>-minc-source.zip`, with the pinned loader source.
+
+`npm run test:builds` builds both pages and checks that the MIT page holds no AGPL code.

@@ -23,6 +23,8 @@ jobs:
       - run: npm run check
       - run: npm run typecheck
       - run: npm run build
+      - run: npm run test:builds
+      - run: node --check scripts/release.mjs
 
 
   dependabot-metadata:

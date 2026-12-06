@@ -9,6 +9,14 @@ declare const __IS_DIRTY__: boolean;
 declare const __IS_RELEASE__: boolean;
 declare const __CHANGELOG__: string;
 declare const __CHANGELOG_SHORT__: string;
+/** True in the MINC build (`npm run build:minc`), which bundles the AGPL MINC loader. */
+declare const __MINC__: boolean;
+/** Where the source of this build is published (shown by the MINC build). */
+declare const __SOURCE_URL__: string;
+
+declare module "@niivue/minc-loader" {
+  export function mnc2nii(buffer: ArrayBuffer, isVerbose?: boolean): Promise<Uint8Array>;
+}
 
 declare module "*?worker&inline" {
   const workerConstructor: {

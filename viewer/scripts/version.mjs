@@ -16,9 +16,15 @@ const PACKAGE_JSON = join(__dirname, "..", "package.json");
 
 /** Repo root via git, so git commands work regardless of the caller's cwd. */
 function repoRoot() {
-  return execSync("git rev-parse --show-toplevel", {
-    encoding: "utf8",
-  }).trim();
+  try {
+    return execSync("git rev-parse --show-toplevel", {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    // An unpacked source archive has no git; the root is the parent of viewer/.
+    return join(__dirname, "..", "..");
+  }
 }
 
 /** Run a git command at the repo root. Returns "" on any failure so a missing
@@ -38,10 +44,18 @@ function readVersion() {
 }
 
 /** File name of the built page, e.g. mrsi-viewer-v0.16.0.html, so a
- *  shared copy says what it is before it is opened. Dev builds end in -dev. */
-export function artifactName(version, isRelease) {
+ *  shared copy says what it is before it is opened. Dev builds carry -dev, a
+ *  build variant its own suffix (mrsi-viewer-v0.16.0-minc.html). */
+export function artifactName(version, isRelease, variant = "") {
   const { name } = JSON.parse(readFileSync(PACKAGE_JSON, "utf8"));
-  return `${name}-v${version}${isRelease ? "" : "-dev"}.html`;
+  return `${name}-v${version}${isRelease ? "" : "-dev"}${variant ? `-${variant}` : ""}.html`;
+}
+
+/** The repository's web address, from package.json `repository`. */
+export function repositoryUrl() {
+  const { repository } = JSON.parse(readFileSync(PACKAGE_JSON, "utf8"));
+  const url = typeof repository === "string" ? repository : repository.url;
+  return url.replace(/^git\+/, "").replace(/\.git$/, "");
 }
 
 /** Today as YYYY-MM-DD (local time). */
