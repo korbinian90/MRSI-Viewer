@@ -34,15 +34,17 @@ function namedArtifact(name: string): Plugin {
 
 // `vite build --mode minc` makes the MINC build: the AGPL MINC loader
 // included, its own output folder, notices and source archive (vite/mincBuild.ts).
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const minc = mode === "minc";
   const release = v.isRelease && !v.dirty;
   const page = minc ? artifactName(v.version, release, "minc") : v.artifactName;
   const archive = page.replace(/\.html$/, "-source.zip");
   const repo = repositoryUrl();
   // A release links to its release page; any other build to the source archive
-  // written beside it, the only place its exact source is.
-  const sourceUrl = release ? `${repo}/releases/tag/v${v.version}` : `./${archive}`;
+  // written beside it, the only place its exact source is. The dev server writes
+  // no archive.
+  const sourceUrl =
+    command === "serve" ? `${repo}/tree/${v.hash}` : release ? `${repo}/releases/tag/v${v.version}` : `./${archive}`;
   return {
     define: {
       __APP_VERSION__: JSON.stringify(v.version),
