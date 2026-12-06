@@ -1,7 +1,7 @@
 <script lang="ts">
   // Top-right version badge. Reads the compile-time constants baked in by
   // vite.config.ts (define block, see scripts/version.mjs). Hover reveals a
-  // popover with commit / build date / latest CHANGELOG section.
+  // popover with commit, build date and, for a release, its release notes.
   //
   // A clean release build shows a plain badge; a non-release build (dev) or a
   // build made from a dirty working tree is tinted amber and labelled "dev" so
@@ -18,9 +18,8 @@
   const label = isDev ? `v${version} dev` : `v${version}`;
   const commitLine = `commit: ${hash}${dirty ? " (dirty)" : ""}`;
 
-  // Clean release builds show the short, end-user changelog (version heading +
-  // summary line); dev / dirty builds show the full Added/Changed/Fixed detail.
-  const changelog = isDev ? __CHANGELOG__ : __CHANGELOG_SHORT__;
+  // Pre-releases (a version with a "-" part) get no release page.
+  const releaseNotes = `${__REPO_URL__}/releases/tag/v${version}`;
 
   // The MINC build is AGPL-3.0-or-later as a whole and links to its source
   // (AGPL section 13).
@@ -39,9 +38,8 @@
     {#if minc}
       <div class="meta">MINC build, licence AGPL-3.0-or-later; source: {sourceUrl}</div>
     {/if}
-    {#if changelog}
-      <hr />
-      <pre class="changelog">{changelog}</pre>
+    {#if !isDev && !version.includes("-")}
+      <div class="meta"><a href={releaseNotes} target="_blank" rel="noopener noreferrer">release notes</a></div>
     {/if}
   </div>
 </div>
@@ -119,20 +117,16 @@
     color: #444;
     line-height: 1.5;
   }
-  .popover hr {
-    border: none;
-    border-top: 1px solid #e2e2e2;
-    margin: 0.4rem 0;
+  /* Bridges the gap under the badge, so the pointer reaches the link. */
+  .popover::before {
+    content: "";
+    position: absolute;
+    top: -8px;
+    left: 0;
+    right: 0;
+    height: 8px;
   }
-  .popover .changelog {
-    margin: 0;
-    font-family: ui-monospace, monospace;
-    font-size: 0.72rem;
-    line-height: 1.4;
-    color: #222;
-    white-space: pre-wrap;
-    word-break: break-word;
-    max-height: 300px;
-    overflow: auto;
+  .popover a {
+    color: #2f5f9e;
   }
 </style>

@@ -97,8 +97,7 @@ const SOP_MR_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2";
  * remember where it lives in the file so voxelSpectrum() can read 8 KB at
  * a time.
  *
- * Memory cost: a few KB per cube (metadata + parsed per-frame items),
- * down from 1-3 GB previously.
+ * Memory cost: a few KB per cube (metadata + parsed per-frame items).
  */
 interface CsaElement {
   name: string;

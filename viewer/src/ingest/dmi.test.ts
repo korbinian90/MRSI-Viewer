@@ -333,8 +333,8 @@ describe("readNiftiMrsHeader", () => {
 
 describe("degenerate geometry is rejected, not silently accepted", () => {
   it("leaves rasMmToVoxel null when the affine is singular", async () => {
-    // A zero third row: the old local inverter returned the identity here, so
-    // world mm were read straight off as voxel indices instead of falling back.
+    // A zero third row: inverting it must fail, not yield the identity, which
+    // would read world mm straight off as voxel indices.
     const singular = [
       [0, 3.4375, 0, -110.5],
       [3.4375, 0, 0, -120.25],

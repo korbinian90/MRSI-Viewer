@@ -1,0 +1,5 @@
+# GitHub's generated release notes: one line per merged pull request title.
+changelog:
+  exclude:
+    authors:
+      - dependabot
