@@ -21,15 +21,8 @@
   } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import type { Vec3 } from "./ingest/affine";
-  import { alignGrid, spectraCentre, type ImageGeometry } from "./ingest/halfVoxel";
-  import {
-    anatomicalLabel,
-    emptyGridAnatomicals,
-    firstAnatomical,
-    firstMap,
-    preferredAnatomical,
-    spectraGridAnatomical,
-  } from "./ingest/anatomicalNames";
+  import type { ImageGeometry } from "./ingest/halfVoxel";
+  import { anatomicalLabel } from "./ingest/anatomicalNames";
   import {
     b0ShiftPpm,
     fieldAtMm,
@@ -42,7 +35,7 @@
     voxelCentreMm,
     type FieldMap,
   } from "./ingest/b0Display";
-  import { B0_REFERENCE, fieldMapFromB0Reference, signalImage } from "./ingest/b0Reference";
+  import { fieldMapFromB0Reference } from "./ingest/b0Reference";
   import type { PpmBand } from "./ingest/bandMap";
   import { readNiftiMrsHeader } from "./ingest/dmi";
   import {
@@ -69,8 +62,6 @@
     ppmAxis,
     resampleOntoPpm,
     voxelSpectrum,
-    loadGridGeometry,
-    checkSpectralGrids,
     cubeToWorldAffine,
     type GridGeometry,
     type SpectraCube,
@@ -86,8 +77,8 @@
   } from "./ingest/spectralVolume";
   import { activePpmRange as computeActivePpmRange, rotatedProjection } from "./ingest/spectralMath";
   import { studyWindowScale } from "./ingest/windowScale";
-  import { chooseSpectralSource, type LcmodelStudyLoad } from "./ingest/lcmodelStudy";
-  import { loadLcmodelCubes, loadSeriesCubes } from "./ingest/studyCubes";
+  import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
+  import { loadStudy } from "./ingest/studyLoad";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -848,106 +839,63 @@
     mapCache.clear();
     voxelCache.clear();
 
+    // Log what the ingest actually saw: invaluable when a folder loads fewer
+    // files than expected (partial copy, or a browser that delivered only part
+    // of the selection).
+    console.info("[study] loaded", {
+      files: activeStudy.files.length,
+      anatomical: studyGroup.anatomicals.size,
+      maps: studyGroup.maps.size,
+      spectra: studyGroup.spectra.size,
+      ignored: studyGroup.ignored,
+    });
+
     // A study opened while this one loads cancels it.
     let cancelled = false;
-    (async () => {
-      try {
-        // Log what the ingest actually saw — invaluable when a folder loads
-        // fewer files than expected (partial copy, or a browser that delivered
-        // only part of the selection).
-        console.info("[study] loaded", {
-          files: activeStudy.files.length,
-          anatomical: studyGroup.anatomicals.size,
-          maps: studyGroup.maps.size,
-          spectra: studyGroup.spectra.size,
-          ignored: studyGroup.ignored,
-        });
-
-        // Load all spectroscopy series first — they are the point of the viewer
-        // and do not depend on the base image.
-        let { reps, keys, times, warnings, bases } = await loadSeriesCubes(studyGroup);
-        if (cancelled) return;
-        b0References = reps.get(B0_REFERENCE) ?? [];
-        reps.delete(B0_REFERENCE);
-        const coords = studyGroup.lcmodelCoords.length;
-        if (chooseSpectralSource(reps.size, coords) === "lcmodel") {
-          const lc = await loadLcmodelCubes(studyGroup);
-          if (cancelled) return;
-          reps = new Map([...lc.cubes].map(([k, c]) => [k, [c]]));
-          keys = [null];
-          bases = [lc.base];
-          lcmodelLoad = lc.lcmodel;
-        } else if (coords > 0) {
-          lcmodelUnused = coords;
-        }
-        const loaded = atRepetition(reps, 0);
-        if (!bases.some((b) => b) && studyGroup.anatomicals.size === 0 && studyGroup.maps.size === 0) {
-          const source = b0References.find((c) => c) ?? loaded.get("Spectra");
-          const file = source ? await signalImage(source, () => cancelled).catch(() => null) : null;
-          if (cancelled) return;
-          if (source && file) bases = [{ name: `${source.name}_signal`, niftiFile: file }];
-        }
-        seriesReps = reps;
-        repKeys = keys;
-        repTimes = times;
-        repWarnings = warnings;
-        synthBases = bases;
-        spectraCubes = loaded;
-        // MATCH PEAKS is a 1H control; a 2H study does not offer it.
-        if (studyNucleus(loaded.values()) === "2H") matchPeaksOn = false;
-        studyCentre = spectraCentre(loaded.values());
-        const warning = await checkSpectralGrids(loaded).catch(() => null);
-        if (cancelled) return;
-        gridWarning = warning;
-        if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
-        // Mis-scaled windowed series start hidden: the full spectrum alone.
-        checkedSeries = startingSeries(spectrumCatalog(loaded.keys(), FITTER_LABELS), rememberedSeries, !!gridWarning);
-
-        // Build the spectra-grid geometry from the PatrefImage companion (it
-        // shares the cubes' voxels). This is what we map picks through, and it
-        // is independent of the chosen base image.
-        const gridSeries = spectraGridAnatomical(studyGroup);
-        const grid = gridSeries ? await loadGridGeometry(gridSeries[1].map((cf) => cf.file)).catch(() => null) : null;
-        if (cancelled) return;
-        const aligned = grid && alignGrid(grid, studyCentre);
-        gridGeom = aligned?.grid ?? null;
-        if (gridSeries) noteGeometry(anatomicalLabel(gridSeries[0]), aligned?.geometry);
-
-        // Choose a base image: a dedicated anatomical (PatrefImage / Prescan…)
-        // if present, otherwise fall back to a metabolite map so a study with no
-        // anatomical series is still viewable. The separate effect below loads
-        // whatever we select (and reloads on base-picker change).
-        const empty = await emptyGridAnatomicals(studyGroup);
-        if (cancelled) return;
-        emptyAnatomicals = empty;
-        const base =
-          preferredAnatomical(studyGroup, emptyAnatomicals) ?? firstMap(studyGroup) ?? firstAnatomical(studyGroup);
-        if (base) {
-          selectedAnatomicalName = base[0];
-        } else if (synthBaseImage) {
-          // DMI or LCModel: no anatomical/map series, so the base-loading
-          // effect below uses the collapsed cube image directly.
-          selectedAnatomicalName = null;
-        } else {
-          selectedAnatomicalName = null;
-          const g = studyGroup;
-          error =
-            `No displayable image found in this study (expected an anatomical ` +
-            `or a metabolite map). Loaded ${activeStudy.files.length} file(s): ` +
-            `${g.anatomicals.size} anatomical, ${g.maps.size} map, ` +
-            `${g.spectra.size} spectroscopy series, ${g.ignored} ignored. If you ` +
-            `expected more, the folder may still be copying, or the browser ` +
-            `delivered only part of the selection — try selecting it again.`;
-        }
-      } catch (e: unknown) {
-        if (!cancelled) error = e instanceof Error ? e.message : String(e);
-      } finally {
-        if (!cancelled) {
+    void loadStudy(
+      studyGroup,
+      activeStudy.files.length,
+      {
+        b0References: (refs) => (b0References = refs),
+        lcmodel: (load, unused) => {
+          lcmodelLoad = load;
+          lcmodelUnused = unused;
+        },
+        spectra: (s) => {
+          seriesReps = s.reps;
+          repKeys = s.keys;
+          repTimes = s.times;
+          repWarnings = s.warnings;
+          synthBases = s.bases;
+          spectraCubes = s.cubes;
+          // MATCH PEAKS is a 1H control; a 2H study does not offer it.
+          if (studyNucleus(s.cubes.values()) === "2H") matchPeaksOn = false;
+          studyCentre = s.centre;
+        },
+        gridWarning: (warning, cubes) => {
+          gridWarning = warning;
+          if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
+          // Mis-scaled windowed series start hidden: the full spectrum alone.
+          checkedSeries = startingSeries(spectrumCatalog(cubes.keys(), FITTER_LABELS), rememberedSeries, !!gridWarning);
+        },
+        grid: (geometry, image) => {
+          gridGeom = geometry;
+          if (image) noteGeometry(image.label, image.geometry);
+        },
+        emptyAnatomicals: (empty) => (emptyAnatomicals = empty),
+        // The effect below loads the base image chosen, and reloads it on a change of the base picker.
+        base: (name, message) => {
+          selectedAnatomicalName = name;
+          if (message) error = message;
+        },
+        error: (message) => (error = message),
+        done: () => {
           if (studyCentre === undefined) studyCentre = null;
           loading = false;
-        }
-      }
-    })();
+        },
+      },
+      () => cancelled,
+    );
     return () => {
       cancelled = true;
     };
