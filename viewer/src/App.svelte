@@ -12,7 +12,14 @@
     type StudyPackage,
     type StudyMatch,
   } from "./ingest/classify";
-  import { filesFromDataTransfer } from "./ingest/dropFiles";
+  import {
+    dropReadError,
+    dropSideAt,
+    emptyDropError,
+    filesFromDataTransfer,
+    outsideBox,
+    type DropSide,
+  } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import type { Vec3 } from "./ingest/affine";
   import { alignGrid, spectraCentre, type ImageGeometry } from "./ingest/halfVoxel";
@@ -162,7 +169,7 @@
   let dragOver = $state(false);
   /** Which half of the split the pointer is over while dragging. Only meaningful
    *  once a study is loaded; with nothing loaded a drop always replaces. */
-  let dropSide = $state<"replace" | "add">("replace");
+  let dropSide = $state<DropSide>("replace");
   /** Hidden file input for the "Add to study" button. */
   let addInput = $state<HTMLInputElement | null>(null);
   /** Transient confirmation note after a successful "Add files". */
@@ -749,9 +756,8 @@
   }
 
   /** Which half of the dropzone the pointer is over (left = replace, right = add). */
-  function sideFromEvent(e: DragEvent): "replace" | "add" {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    return e.clientX < r.left + r.width / 2 ? "replace" : "add";
+  function sideFromEvent(e: DragEvent): DropSide {
+    return dropSideAt(e.clientX, (e.currentTarget as HTMLElement).getBoundingClientRect());
   }
 
   function onDragOver(e: DragEvent): void {
@@ -769,10 +775,7 @@
 
   function onDragLeave(e: DragEvent): void {
     if (!DRAG_DROP_ENABLED) return;
-    // dragleave also fires when crossing onto child elements, so only clear the
-    // highlight when the pointer actually leaves the box bounds.
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) {
+    if (outsideBox(e.clientX, e.clientY, (e.currentTarget as HTMLElement).getBoundingClientRect())) {
       dragOver = false;
     }
   }
@@ -788,16 +791,7 @@
       error = "Drop carried no data (event.dataTransfer was null).";
       return;
     }
-    const btn = side === "add" ? "+ Add to study" : "Choose a study folder";
     const onFileProto = location.protocol === "file:";
-    // Chrome treats file:// as a unique origin and blocks the directory-read API
-    // (webkitGetAsEntry/readEntries) — depending on version it either throws an
-    // EncodingError or yields no files. Either way a dropped FOLDER can't be read
-    // on file://. The picker buttons and individual-file drops are unaffected.
-    const fileProtoHint =
-      `Folder drag-and-drop is blocked on a file:// page — Chrome won't let a ` +
-      `local page read a dropped folder. Use the "${btn}" button (it works here), ` +
-      `or serve the app over http (in viewer/: \`npm run preview\`) to drag folders.`;
     const itemCount = dt.items ? dt.items.length : -1;
     const typesStr = dt.types ? Array.from(dt.types).join(",") : "(none)";
     let files: File[] = [];
@@ -805,17 +799,12 @@
       files = await filesFromDataTransfer(dt);
     } catch (err) {
       console.error("[drop] filesFromDataTransfer threw", err);
-      error = onFileProto
-        ? fileProtoHint
-        : `Drop failed reading the folder: ${err instanceof Error ? err.message : String(err)}`;
+      error = dropReadError(side, onFileProto, err);
       return;
     }
     console.debug("[drop]", { side, itemCount, types: typesStr, files: files.length });
     if (files.length === 0) {
-      error =
-        onFileProto && itemCount > 0
-          ? fileProtoHint
-          : `Drop saw ${itemCount} item(s) [types: ${typesStr}] but extracted 0 files. Use the "${btn}" button instead.`;
+      error = emptyDropError(side, onFileProto, itemCount, typesStr);
       return;
     }
     if (side === "add") await addFiles(files);

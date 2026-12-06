@@ -127,3 +127,46 @@ export async function filesFromDataTransfer(dt: DataTransfer): Promise<File[]> {
   // Fallback: flat file list, path = bare name (folder structure unavailable).
   return Array.from(dt.files ?? []).map((f) => assignRelativePath(f, f.name));
 }
+
+/** What a drop on the dropzone does: replace the loaded study, or add to it. */
+export type DropSide = "replace" | "add";
+
+/** The half of the dropzone at `x`: the left replaces, the right adds. */
+export function dropSideAt(x: number, box: { left: number; width: number }): DropSide {
+  return x < box.left + box.width / 2 ? "replace" : "add";
+}
+
+/** Whether (x, y) lies outside the box; dragleave also fires when the pointer
+ *  crosses onto a child element, which is still inside. */
+export function outsideBox(
+  x: number,
+  y: number,
+  box: { left: number; right: number; top: number; bottom: number },
+): boolean {
+  return x < box.left || x >= box.right || y < box.top || y >= box.bottom;
+}
+
+const pickerButton = (side: DropSide) => (side === "add" ? "+ Add to study" : "Choose a study folder");
+
+// Chromium treats file:// as a unique origin and blocks the directory-read API
+// (webkitGetAsEntry / readEntries): depending on the version it throws an
+// EncodingError or yields no files, so a dropped folder cannot be read there.
+// The picker buttons and drops of single files are unaffected.
+const fileProtocolHint = (side: DropSide) =>
+  `Folder drag-and-drop is blocked on a file:// page — Chrome won't let a ` +
+  `local page read a dropped folder. Use the "${pickerButton(side)}" button (it works here), ` +
+  `or serve the app over http (in viewer/: \`npm run preview\`) to drag folders.`;
+
+/** The message for a drop whose folder could not be read. */
+export function dropReadError(side: DropSide, fileProtocol: boolean, err: unknown): string {
+  return fileProtocol
+    ? fileProtocolHint(side)
+    : `Drop failed reading the folder: ${err instanceof Error ? err.message : String(err)}`;
+}
+
+/** The message for a drop that gave no files: `itemCount` items of `types` were dropped. */
+export function emptyDropError(side: DropSide, fileProtocol: boolean, itemCount: number, types: string): string {
+  return fileProtocol && itemCount > 0
+    ? fileProtocolHint(side)
+    : `Drop saw ${itemCount} item(s) [types: ${types}] but extracted 0 files. Use the "${pickerButton(side)}" button instead.`;
+}
