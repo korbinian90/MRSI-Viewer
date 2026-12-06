@@ -1,0 +1,84 @@
+name: Release
+
+# Run from the Actions tab on main once the version in viewer/package.json is
+# bumped. Tags the commit, publishes the GitHub release with generated notes and
+# both pages, and puts the MIT page on GitHub Pages. A pre-release (a version
+# with a "-" part) is published as a GitHub pre-release and leaves Pages alone.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: viewer
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "::error::$tag exists already; bump the version in viewer/package.json"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm run test
+      - run: npm run test:builds
+      - run: npm run build && npm run build:minc
+        env:
+          RELEASE_BUILD: '1'
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          names=$(node --input-type=module -e '
+            import { artifactName } from "./scripts/version.mjs";
+            const v = process.env.TAG.slice(1);
+            const minc = artifactName(v, true, "minc");
+            console.log(`dist/${artifactName(v, true)} dist-minc/${minc} dist-minc/${minc.replace(/\.html$/, "-source.zip")}`);
+          ')
+          # A missing file means the build saw a dirty tree and named its page -dev.
+          ls $names
+          flags=(--target "$GITHUB_SHA" --title "$TAG" --generate-notes)
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "${flags[@]}" $names
+      - if: steps.version.outputs.prerelease == 'false'
+        run: mkdir ../pages && cp dist/index.html ../pages/
+      - if: steps.version.outputs.prerelease == 'false'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: pages
+
+  pages:
+    needs: release
+    if: needs.release.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

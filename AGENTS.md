@@ -45,7 +45,8 @@ hard limits, then working principles, then the project rules below, then style.
 ## Layout
 
 - `viewer/` Svelte 5 + TypeScript + Vite + NiiVue (images) + uPlot (spectrum). Nearly all work is here.
-- `viewer/scripts/` version info and `npm run release`. `viewer/vite/` build plugins and their tests.
+- `viewer/scripts/` version info. `viewer/vite/` build plugins and their tests.
+- `.github/workflows/` CI on every pull request, and the release workflow.
 - `viewer/minc/` licence and notices of the MINC build only.
 
 ## Commands (in `viewer/`)
@@ -116,9 +117,11 @@ peak gains, y-range), `spectrumSeries.ts` (the series a study offers).
 
 ## Releases
 
-A maintainer bumps the version in `viewer/package.json`, runs `npm run release` (both pages, an
-annotated tag), pushes the tag and drafts the GitHub release with generated notes, attaching the MIT
-page, the MINC page and its source archive. Pre-releases (`-rc.N`) get no release page.
+A maintainer merges a pull request that bumps the version in `viewer/package.json`, then runs the
+Release workflow on main from the Actions tab. It tests, builds both pages, tags the commit, publishes
+the GitHub release with generated notes and the MIT page, the MINC page and its source archive, and
+deploys the MIT page to GitHub Pages. A pre-release (`-rc.N`) becomes a GitHub pre-release and leaves
+Pages alone; its badge shows no release-notes link and its MINC page links to the archive beside it.
 
 ## Review guidelines
 
