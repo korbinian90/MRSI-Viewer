@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-minc/
 .svelte-kit/
 *.tsbuildinfo
 
