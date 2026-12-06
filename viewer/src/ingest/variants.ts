@@ -118,6 +118,14 @@ export function stripDicomTwin(name: string): string {
   return name.endsWith(DICOM_TWIN) ? name.slice(0, -DICOM_TWIN.length) : name;
 }
 
+const CHO_NAA_RATIO = /(?:^|[_/])(tCho[_/]tNAA)(?:_|$)/;
+
+/** The tCho/tNAA ratio as a map name spells it ("tCho/tNAA" or "tCho_tNAA"), or
+ *  null for any other map. */
+export function choNaaRatio(name: string): string | null {
+  return stripDicomTwin(name).match(CHO_NAA_RATIO)?.[1] ?? null;
+}
+
 /** The entry to keep selected for a remembered label: the one with that label,
  *  else the one that differs from it only by the DICOM mark. */
 export function entryForLabel<T extends { label: string }>(entries: T[], label: string): T | undefined {
