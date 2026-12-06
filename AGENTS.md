@@ -95,8 +95,9 @@ peak gains, y-range), `spectrumSeries.ts` (the series a study offers).
   world mm, then the pick grid, then the spectra voxel.
 - Classic CSA spectra get +d/2 in plane (their position is the FOV corner); Enhanced XA spectra get no shift.
 - Measure geometry on the native DICOM, not on converter output: dcm2niix may flip or reorder axes.
-- Spectra are complex64 little-endian. On a room-temperature phantom the water peak of a 1H
-  study sits slightly off the ppm axis; that is the water temperature, not a bug.
+- DICOM spectra are complex64 little-endian; NIfTI data follows its header's byte order.
+- On a room-temperature phantom the water peak of a 1H study sits slightly off the ppm axis; that
+  is the water temperature, not a bug.
 - Shared spectral code must not assume 1H: 2H (DMI) studies take the same paths.
 - The page stays offline: no fetches, no CDN, everything inlined by the build.
 - The default page is MIT and holds no AGPL code. MINC reading sits behind `__MINC__`;
