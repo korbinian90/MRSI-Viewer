@@ -50,8 +50,8 @@
   } from "./ingest/nifti";
   import { mapAgreementWarning, sameMatrix } from "./ingest/gridAgreement";
   import { ResliceCancelled, resliceToMrsiFrame, unrotation, type Grid } from "./ingest/mrsiFrame";
-  import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
-  import { maskFromMap, maskMapName } from "./ingest/spectralMask";
+  import { loadSpecMap } from "./ingest/part1Layout";
+  import { maskFromMap } from "./ingest/spectralMask";
   import {
     DEFAULT_MAP_COLORMAP,
     favouriteColormaps,
@@ -94,7 +94,15 @@
   import { studyProvenance } from "./ingest/studyProvenance";
   import { pickedCubeVoxel, voxelInSeries } from "./ingest/seriesVoxel";
   import { entryForLabel, FITTER_LABELS, VARIANT_LABELS } from "./ingest/variants";
-  import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
+  import {
+    isSpectraSource,
+    pickerEntries as mapPickerEntries,
+    shownSource,
+    sourceChoices as mapSourceChoices,
+    spectralMaskMap as maskMapOf,
+    SPECTRA_MASKED_SOURCE,
+    studyMapSources,
+  } from "./ui/mapSources";
   import { nextWindow } from "./ui/overlayWindow";
   import {
     fmtBand,
@@ -368,11 +376,6 @@
   // spectra at the same voxel.
   let lastPick = $state<PickedVoxel | null>(null);
 
-  /** The map side's sources that show a spectrum series at one ppm, as it is
-   *  and within the fit mask. */
-  const SPECTRA_SOURCE = "spectra";
-  const SPECTRA_MASKED_SOURCE = "spectra-masked";
-  const isSpectraSource = (key: string | null) => key === SPECTRA_SOURCE || key === SPECTRA_MASKED_SOURCE;
   /** The fit mask of the masked spectral image, for one mask map, cube and cube geometry. */
   let spectralMask = $state.raw<{ of: string; affine: Float64Array; mask: Uint8Array; inside: number } | null>(null);
   /** The series the map side shows at one ppm when its source is the spectra. */
@@ -1290,28 +1293,10 @@
   /** Voxel -> world geometry the spectral overlay is placed with: the one picks map through. */
   const spectralAffine = $derived(spectralCube ? cubeToWorldAffine(spectralCube, gridGeom) : null);
 
-  /** The fitted map the masked spectral image takes its mask from: an amplitude
-   *  map of the first source that has one, outside the clipped LCModel maps,
-   *  whose zeros mark outliers rather than the voxels left unfitted. */
-  const spectralMaskMap = $derived.by((): { name: string; label: string } | null => {
-    if (!studyGroup) return null;
-    const names = [...studyGroup.maps.keys()];
-    const of = mapSourceInfo.sourceOf;
-    const fitted = names.filter((n) => of.get(n) !== EVERY_SOURCE);
-    const sources = mapSourceInfo.sources
-      .filter(
-        (src) => src.key !== `folder:${CLIPPED_MAP_FOLDER}` && !src.key.endsWith("lcmodel_clip") && src.key !== "other",
-      )
-      .map((src) => ({ key: src.key, names: names.filter((n) => of.get(n) === src.key) }));
-    // Labelled as the map picker labels each source.
-    const labels = new Map(
-      sources.flatMap((src) => mapLabels(src.names, [fitted, src.names]).map((e) => [e.name, e.label])),
-    );
-    const name = maskMapName(sources, (n) => labels.get(n) ?? n);
-    if (!name) return null;
-    const source = mapSourceInfo.sources.find((src) => src.key === of.get(name));
-    return { name, label: `${labels.get(name) ?? name}${source ? ` (${source.label})` : ""}` };
-  });
+  /** The fitted map the masked spectral image takes its mask from. */
+  const spectralMaskMap = $derived.by(() =>
+    studyGroup ? maskMapOf([...studyGroup.maps.keys()], mapSourceInfo) : null,
+  );
 
   const spectralMaskKey = $derived(
     spectralCube && spectralMaskMap ? `${spectralMaskMap.name}|${spectralCube.name}` : null,
@@ -2227,46 +2212,18 @@
   }
 
   /** The map side's sources, and the source of each map. */
-  const mapSourceInfo = $derived.by(() => {
-    const entries = studyGroup
-      ? [...studyGroup.maps.entries()].map(([name, files]) => ({ name, folder: files[0]?.mapFolder }))
-      : [];
-    return mapSources(entries, FITTER_LABELS);
-  });
+  const mapSourceInfo = $derived(studyMapSources(studyGroup?.maps ?? new Map(), FITTER_LABELS));
 
-  /** The Source choices: the maps' sources (the measured maps alone when no
-   *  fitter made any), then the spectra. */
-  const sourceChoices = $derived([
-    ...(mapSourceInfo.sources.length > 0
-      ? mapSourceInfo.sources
-      : [...mapSourceInfo.sourceOf.values()].includes(EVERY_SOURCE)
-        ? [{ key: "measured", label: "Measured maps" }]
-        : []),
-    ...(spectralChoices.length > 0
-      ? [
-          ...(spectralMaskMap ? [{ key: SPECTRA_MASKED_SOURCE, label: "From spectra (masked)" }] : []),
-          { key: SPECTRA_SOURCE, label: "From spectra" },
-        ]
-      : []),
-  ]);
+  /** The Source choices: the maps' sources, then the spectra. */
+  const sourceChoices = $derived(mapSourceChoices(mapSourceInfo, spectralChoices.length > 0, spectralMaskMap !== null));
 
   /** The source the map picker offers: the chosen one, else the first. */
-  const shownMapSource = $derived(
-    sourceChoices.find((s) => s.key === activeMapSource)?.key ?? sourceChoices[0]?.key ?? null,
-  );
+  const shownMapSource = $derived(shownSource(sourceChoices, activeMapSource));
 
-  /** Maps of the shown source and the measured maps, with short labels; the
-   *  protocol prefix is the one the study's fitted maps share, so a map keeps
-   *  its label across sources, else the one the source's maps share. */
-  const pickerEntries = $derived.by(() => {
-    if (!studyGroup) return [] as { name: string; label: string }[];
-    const names = [...studyGroup.maps.keys()];
-    const of = mapSourceInfo.sourceOf;
-    return mapLabels(
-      names.filter((n) => of.get(n) === shownMapSource || of.get(n) === EVERY_SOURCE),
-      [names.filter((n) => of.get(n) !== EVERY_SOURCE), names.filter((n) => of.get(n) === shownMapSource)],
-    );
-  });
+  /** Maps of the shown source and the measured maps, with short labels. */
+  const pickerEntries = $derived(
+    studyGroup ? mapPickerEntries([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, shownMapSource) : [],
+  );
 
   const pickerNames = $derived(pickerEntries.map((e) => e.name));
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));

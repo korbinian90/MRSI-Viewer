@@ -1,5 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { EVERY_SOURCE, mapLabels, mapSources } from "./mapSources";
+import {
+  EVERY_SOURCE,
+  isSpectraSource,
+  mapLabels,
+  mapSources,
+  pickerEntries,
+  shownSource,
+  sourceChoices,
+  spectralMaskMap,
+  SPECTRA_MASKED_SOURCE,
+  SPECTRA_SOURCE,
+  studyMapSources,
+} from "./mapSources";
 
 const FITTERS = { phive: "PHIVE", spreg: "SpatialRegu" } as const;
 
@@ -106,5 +118,115 @@ describe("mapLabels", () => {
       "Cr+PCr",
       "Cr+PCr_SD",
     ]);
+  });
+});
+
+describe("studyMapSources", () => {
+  it("takes each series' map folder from its first file", () => {
+    const { sources, sourceOf } = studyMapSources(
+      new Map([
+        ["NAA_walrus_phive", [{ mapFolder: "Orig_PHIVE" }, {}]],
+        ["B0map_Hz", [{}]],
+      ]),
+      FITTERS,
+    );
+    expect(sources).toEqual([{ key: "folder:Orig_PHIVE", label: "PHIVE" }]);
+    expect(sourceOf.get("B0map_Hz")).toBe(EVERY_SOURCE);
+  });
+
+  it("gives no sources for no maps", () => {
+    expect(studyMapSources(new Map(), FITTERS).sources).toEqual([]);
+  });
+});
+
+describe("map source choices", () => {
+  const fitted = studyMapSources(
+    new Map([
+      ["NAA_walrus_phive", [{}]],
+      ["NAA_walrus_spreg", [{}]],
+    ]),
+    FITTERS,
+  );
+  const measured = studyMapSources(new Map([["B0map_Hz", [{}]]]), FITTERS);
+
+  it("offers the maps' sources, then the spectra, masked first", () => {
+    expect(sourceChoices(fitted, true, true).map((s) => s.key)).toEqual([
+      "walrus|phive",
+      "walrus|spreg",
+      SPECTRA_MASKED_SOURCE,
+      SPECTRA_SOURCE,
+    ]);
+    expect(sourceChoices(fitted, true, false).map((s) => s.key)).toEqual([
+      "walrus|phive",
+      "walrus|spreg",
+      SPECTRA_SOURCE,
+    ]);
+    expect(sourceChoices(fitted, false, true).map((s) => s.key)).toEqual(["walrus|phive", "walrus|spreg"]);
+  });
+
+  it("offers the measured maps alone when no fitter made any", () => {
+    expect(sourceChoices(measured, false, false)).toEqual([{ key: "measured", label: "Measured maps" }]);
+    expect(sourceChoices(studyMapSources(new Map(), FITTERS), false, false)).toEqual([]);
+  });
+
+  it("shows the chosen source when offered, else the first, else none", () => {
+    const choices = sourceChoices(fitted, true, false);
+    expect(shownSource(choices, "walrus|spreg")).toBe("walrus|spreg");
+    expect(shownSource(choices, "gone")).toBe("walrus|phive");
+    expect(shownSource(choices, null)).toBe("walrus|phive");
+    expect(shownSource([], "walrus|spreg")).toBeNull();
+  });
+
+  it("tells the spectra sources from the map sources", () => {
+    expect(isSpectraSource(SPECTRA_SOURCE)).toBe(true);
+    expect(isSpectraSource(SPECTRA_MASKED_SOURCE)).toBe(true);
+    expect(isSpectraSource("walrus|phive")).toBe(false);
+    expect(isSpectraSource(null)).toBe(false);
+  });
+});
+
+describe("pickerEntries", () => {
+  const names = ["Prot_NAA_walrus_phive", "Prot_Cr_walrus_phive", "Prot_NAA_walrus_spreg", "B0map_Hz"];
+  const { sourceOf } = studyMapSources(new Map(names.map((n) => [n, [{}]])), FITTERS);
+
+  it("lists the maps of the shown source and the measured maps, with short labels", () => {
+    expect(pickerEntries(names, sourceOf, "walrus|phive")).toEqual([
+      { name: "B0map_Hz", label: "B0map_Hz" },
+      { name: "Prot_Cr_walrus_phive", label: "Cr" },
+      { name: "Prot_NAA_walrus_phive", label: "NAA" },
+    ]);
+  });
+
+  it("keeps a map's label across sources", () => {
+    expect(pickerEntries(names, sourceOf, "walrus|spreg")).toEqual([
+      { name: "B0map_Hz", label: "B0map_Hz" },
+      { name: "Prot_NAA_walrus_spreg", label: "NAA" },
+    ]);
+  });
+
+  it("lists only the measured maps for a spectra source", () => {
+    expect(pickerEntries(names, sourceOf, SPECTRA_SOURCE).map((e) => e.name)).toEqual(["B0map_Hz"]);
+  });
+});
+
+describe("spectralMaskMap", () => {
+  it("takes an amplitude map of the first source and labels it with its source", () => {
+    const names = ["NAA_walrus_phive", "NAA_walrus_phive_crlb", "NAA_walrus_spreg", "B0map_Hz"];
+    const info = studyMapSources(new Map(names.map((n) => [n, [{}]])), FITTERS);
+    expect(spectralMaskMap(names, info)).toEqual({ name: "NAA_walrus_phive", label: "NAA (WALRUS, PHIVE)" });
+  });
+
+  it("skips the clipped LCModel maps", () => {
+    const maps = new Map([
+      ["NAA_walrus_lcmodel_clip", [{ mapFolder: "QualityAndOutlier_Clip" }]],
+      ["NAA_walrus_lcmodel", [{ mapFolder: "Orig" }]],
+    ]);
+    const info = studyMapSources(maps, FITTERS);
+    expect(spectralMaskMap([...maps.keys()], info)?.name).toBe("NAA_walrus_lcmodel");
+  });
+
+  it("gives none without a fitted amplitude map", () => {
+    const names = ["B0map_Hz"];
+    expect(spectralMaskMap(names, studyMapSources(new Map([["B0map_Hz", [{}]]]), FITTERS))).toBeNull();
   });
 });

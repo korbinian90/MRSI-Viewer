@@ -9,6 +9,7 @@
 // no fitter is one of the other maps.
 
 import { CLIPPED_MAP_FOLDER } from "../ingest/part1Layout";
+import { maskMapName } from "../ingest/spectralMask";
 import {
   choNaaRatio,
   DICOM_TWIN,
@@ -197,4 +198,84 @@ export function mapLabels(names: string[], prefixFrom: string[][] = [names]): { 
       return { name: n, label };
     })
     .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** The map side's sources that show a spectrum series at one ppm, as it is
+ *  and within the fit mask. */
+export const SPECTRA_SOURCE = "spectra";
+export const SPECTRA_MASKED_SOURCE = "spectra-masked";
+export const isSpectraSource = (key: string | null): boolean => key === SPECTRA_SOURCE || key === SPECTRA_MASKED_SOURCE;
+
+type SourceInfo = ReturnType<typeof mapSources>;
+
+/** The sources of a study's maps, keyed by series name, with the map folder each comes from. */
+export function studyMapSources(
+  maps: ReadonlyMap<string, readonly { mapFolder?: string }[]>,
+  fitterLabels: Record<Fitter, string>,
+): SourceInfo {
+  return mapSources(
+    [...maps.entries()].map(([name, files]) => ({ name, folder: files[0]?.mapFolder })),
+    fitterLabels,
+  );
+}
+
+/**
+ * The Source choices: the maps' sources (the measured maps alone when no
+ * fitter made any), then the spectra when a series can be shown at one ppm,
+ * masked first when a map gives the mask.
+ */
+export function sourceChoices(info: SourceInfo, spectra: boolean, masked: boolean): MapSource[] {
+  return [
+    ...(info.sources.length > 0
+      ? info.sources
+      : [...info.sourceOf.values()].includes(EVERY_SOURCE)
+        ? [{ key: "measured", label: "Measured maps" }]
+        : []),
+    ...(spectra
+      ? [
+          ...(masked ? [{ key: SPECTRA_MASKED_SOURCE, label: "From spectra (masked)" }] : []),
+          { key: SPECTRA_SOURCE, label: "From spectra" },
+        ]
+      : []),
+  ];
+}
+
+/** The source the map picker offers: the chosen one, else the first. */
+export function shownSource(choices: MapSource[], chosen: string | null): string | null {
+  return choices.find((s) => s.key === chosen)?.key ?? choices[0]?.key ?? null;
+}
+
+/** Maps of the shown source and the measured maps, with short labels; the
+ *  protocol prefix is the one the study's fitted maps share, so a map keeps
+ *  its label across sources, else the one the source's maps share. */
+export function pickerEntries(
+  names: string[],
+  sourceOf: ReadonlyMap<string, string>,
+  shown: string | null,
+): { name: string; label: string }[] {
+  return mapLabels(
+    names.filter((n) => sourceOf.get(n) === shown || sourceOf.get(n) === EVERY_SOURCE),
+    [names.filter((n) => sourceOf.get(n) !== EVERY_SOURCE), names.filter((n) => sourceOf.get(n) === shown)],
+  );
+}
+
+/** The fitted map the masked spectral image takes its mask from: an amplitude
+ *  map of the first source that has one, outside the clipped LCModel maps,
+ *  whose zeros mark outliers rather than the voxels left unfitted. Labelled as
+ *  the map picker labels it, with its source. */
+export function spectralMaskMap(names: string[], info: SourceInfo): { name: string; label: string } | null {
+  const of = info.sourceOf;
+  const fitted = names.filter((n) => of.get(n) !== EVERY_SOURCE);
+  const sources = info.sources
+    .filter(
+      (src) => src.key !== `folder:${CLIPPED_MAP_FOLDER}` && !src.key.endsWith("lcmodel_clip") && src.key !== "other",
+    )
+    .map((src) => ({ key: src.key, names: names.filter((n) => of.get(n) === src.key) }));
+  const labels = new Map(
+    sources.flatMap((src) => mapLabels(src.names, [fitted, src.names]).map((e) => [e.name, e.label])),
+  );
+  const name = maskMapName(sources, (n) => labels.get(n) ?? n);
+  if (!name) return null;
+  const source = info.sources.find((src) => src.key === of.get(name));
+  return { name, label: `${labels.get(name) ?? name}${source ? ` (${source.label})` : ""}` };
 }
