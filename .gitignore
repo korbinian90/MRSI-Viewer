@@ -28,7 +28,7 @@ Thumbs.db
 # Agent / editor local config
 .claude/
 
-# Loose dev screenshots, not referenced by README, docs or CHANGELOG
+# Loose dev screenshots, not referenced by README or docs
 screenshot*.png
 
 # One-off CSA / DICOM header investigation scripts
