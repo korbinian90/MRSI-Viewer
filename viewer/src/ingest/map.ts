@@ -2,10 +2,11 @@
 // by imageToNifti, for NiiVue.loadVolumes as an overlay layer.
 //
 // Variant detection (uncertainty maps get their undefined marker masked), on the
-// pipeline's grammar <met>[/tCr|_crlb|_sd][_walrus|_L2][_phive|_spreg]:
+// pipeline's grammar <met>[/tCr|/tNAA|_crlb|_sd][_walrus|_L2][_phive|_spreg]:
 //   _crlb   -> uncertainty map (Cramér-Rao lower bound)
 //   _sd     -> uncertainty map (posterior standard deviation)
 //   /tCr    -> ratio to total creatine
+//   /tNAA   -> ratio to total NAA (tCho only)
 //   _walrus -> WALRUS water/lipid suppression (_walinet in older builds)
 //   _L2     -> L2 lipid suppression
 //   (no suffix) -> raw amplitude
@@ -14,9 +15,9 @@ import type { Vec3 } from "./affine";
 import type { ImageGeometry } from "./halfVoxel";
 import { imageToNifti, type ImageSource } from "./imageNifti";
 import { parseNifti1Header, readNiftiBuffer, scalarValues, voxelCount, withFloat32Data } from "./nifti";
-import { stripDicomTwin, stripFitter, variantIn, VARIANT_TOKENS } from "./variants";
+import { choNaaRatio, stripDicomTwin, stripFitter, variantIn, VARIANT_TOKENS } from "./variants";
 
-export type MapVariant = "raw" | "walrus" | "L2" | "crlb" | "sd" | "tCr";
+export type MapVariant = "raw" | "walrus" | "L2" | "crlb" | "sd" | "tCr" | "tNAA";
 
 /** What the pipeline writes into an uncertainty map where the estimate is
  *  undefined, since the DICOM pixel data has no NaN. */
@@ -88,6 +89,7 @@ export function inferVariant(name: string): MapVariant {
   if (/_crlb(?:_|$)/.test(n)) return "crlb";
   if (/_sd(?:_|$)/.test(n)) return "sd";
   if (/\/tCr(?:_|$)/.test(n) || n.endsWith("_tCr") || n.includes("_tCr_")) return "tCr";
+  if (choNaaRatio(n)) return "tNAA";
   return variantIn(n);
 }
 

@@ -307,7 +307,7 @@ export function fromDicom(d: DicomProvenanceFields | null | undefined): SourceRe
   return { steps, flags };
 }
 
-/** What the series-name grammar `<met>[/tCr|_crlb|_sd][_walrus|_L2][_phive|_spreg]`
+/** What the series-name grammar `<met>[/tCr|/tNAA|_crlb|_sd][_walrus|_L2][_phive|_spreg]`
  *  says on its own. Absence of a suppression suffix means none was applied. */
 export function fromNames(names: string[] | undefined): SourceRecord {
   const flags: ProvenanceFlags = {};

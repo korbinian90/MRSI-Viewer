@@ -3,7 +3,7 @@
 
 import { applyAffine, nearestVoxel, type Vec3 } from "./affine";
 import type { FieldMap } from "./b0Display";
-import { isMeasuredMap, stripDicomTwin } from "./variants";
+import { choNaaRatio, isMeasuredMap, stripDicomTwin } from "./variants";
 
 /** A map label that marks an uncertainty or ratio rather than an amplitude. */
 const NOT_AMPLITUDE = /_(SD|CRLB|tCr)$/i;
@@ -22,7 +22,7 @@ export function maskMapName(
 ): string | null {
   const label = (n: string) => stripDicomTwin(labelOf(n));
   for (const { names } of sources) {
-    const amp = names.filter((n) => !isMeasuredMap(n) && !NOT_AMPLITUDE.test(label(n))).sort();
+    const amp = names.filter((n) => !isMeasuredMap(n) && !choNaaRatio(n) && !NOT_AMPLITUDE.test(label(n))).sort();
     if (amp.length === 0) continue;
     for (const re of PREFERRED) {
       const hit = amp.find((n) => re.test(label(n)));
