@@ -108,6 +108,7 @@
   import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
   import VersionBadge from "./ui/VersionBadge.svelte";
   import AddWarning from "./ui/AddWarning.svelte";
+  import ToggleButton from "./ui/ToggleButton.svelte";
   import AppHeader from "./ui/AppHeader.svelte";
   import Manifest from "./ui/Manifest.svelte";
   import ShortcutsPanel from "./ui/ShortcutsPanel.svelte";
@@ -1927,26 +1928,22 @@
             {/if}
           </select>
         </label>
-        <button
-          type="button"
-          class="toggle-btn"
-          class:active={showShortcuts}
+        <ToggleButton
+          active={showShortcuts}
           aria-pressed={showShortcuts}
           onclick={() => (showShortcuts = !showShortcuts)}
           title="Show / hide the NiiVue mouse + keyboard shortcuts"
         >
           KEYS
-        </button>
-        <button
-          type="button"
-          class="toggle-btn"
-          class:active={devMode}
+        </ToggleButton>
+        <ToggleButton
+          active={devMode}
           aria-pressed={devMode}
           onclick={() => (devMode = !devMode)}
           title="Developer mode (D toggles): the controls for checking a pipeline, such as frame, phase, fit window, peak matching, B0 display, band options and provenance. Off: they are hidden and back at their defaults."
         >
           DEV
-        </button>
+        </ToggleButton>
         {#if devMode}
           <label
             class="cmap-picker"
@@ -2004,26 +2001,22 @@
             overlayShown={shownOverlay !== null}
           />
         {/if}
-        <button
-          type="button"
-          class="toggle-btn"
-          class:active={smooth}
+        <ToggleButton
+          active={smooth}
           aria-pressed={smooth}
           onclick={() => (smooth = !smooth)}
           title="Interpolate the images between their voxels (off: crisp per-voxel blocks). NiiVue places the map on the base image's grid first, so over a finer base image the map keeps its blocks and only their edges soften."
         >
           SMOOTH
-        </button>
-        <button
-          type="button"
-          class="toggle-btn"
-          class:active={radiological}
+        </ToggleButton>
+        <ToggleButton
+          active={radiological}
           aria-pressed={radiological}
           onclick={() => (radiological = !radiological)}
           title="Radiological convention (R toggles): the patient's left on the right of the screen, as on the scanner. Off: neurological, the patient's left on the left."
         >
           RADIOLOGICAL
-        </button>
+        </ToggleButton>
         {#if devMode}<ProvenancePanel record={provenance} />{/if}
         <label class="cmap-picker">
           Colormap
@@ -2093,16 +2086,14 @@
             }}
           />
           {#if devMode}
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={spectralAutoScale}
+            <ToggleButton
+              active={spectralAutoScale}
               aria-pressed={spectralAutoScale}
               onclick={() => (spectralAutoScale = !spectralAutoScale)}
               title="On: each new ppm point or band starts from its own window (robust 2-98 % range). Off: the window stays as set, to compare points and bands on one scale."
             >
               AUTO
-            </button>
+            </ToggleButton>
           {/if}
         {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
           <RangeSlider
@@ -2158,35 +2149,26 @@
             {/if}
             {#if spectralBand}
               {#if devMode}
-                <button
-                  type="button"
-                  class="toggle-btn"
-                  class:active={bandBaseline}
+                <ToggleButton
+                  active={bandBaseline}
                   aria-pressed={bandBaseline}
                   onclick={() => (bandBaseline = !bandBaseline)}
                   title="Take the straight line through the band's two ends off its area"
                 >
                   BASELINE
-                </button>
-                <button
-                  type="button"
-                  class="toggle-btn"
-                  class:active={bandLog}
+                </ToggleButton>
+                <ToggleButton
+                  active={bandLog}
                   aria-pressed={bandLog}
                   onclick={() => (bandLog = !bandLog)}
                   title="Show log10 of the area; areas that are not positive show empty"
                 >
                   LOG
-                </button>
+                </ToggleButton>
               {/if}
-              <button
-                type="button"
-                class="toggle-btn"
-                onclick={() => (spectralBand = null)}
-                title="Back to the image at one point"
-              >
+              <ToggleButton onclick={() => (spectralBand = null)} title="Back to the image at one point">
                 POINT
-              </button>
+              </ToggleButton>
             {/if}
           </div>
           <div class="spectral-row">
@@ -2231,10 +2213,8 @@
             <div class="mode-group" role="group" aria-label="Spectrum display mode">
               <span class="lbl">Display</span>
               {#each ["abs", "real", "imag"] as const as m}
-                <button
-                  type="button"
-                  class="toggle-btn"
-                  class:active={displayMode === m}
+                <ToggleButton
+                  active={displayMode === m}
                   onclick={() => setDisplayMode(m)}
                   title={m === "abs"
                     ? "Absolute value |·| (magnitude)"
@@ -2243,7 +2223,7 @@
                       : "Im{·} (= Re at θ + π/2)"}
                 >
                   {m.toUpperCase()}
-                </button>
+                </ToggleButton>
               {/each}
             </div>
             <PhaseDial
@@ -2251,10 +2231,8 @@
               disabled={displayMode === "abs"}
               oninteraction={() => (stableAxis = true)}
             />
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={stableAxis}
+            <ToggleButton
+              active={stableAxis}
               aria-pressed={stableAxis}
               onclick={() => {
                 stableAxis = !stableAxis;
@@ -2263,22 +2241,18 @@
               title="Fix y-axis to [-max(|·|), +max(|·|)] over the visible ppm range: phase-invariant, so the axis doesn't jump while rotating phase."
             >
               STABLE-AXIS
-            </button>
+            </ToggleButton>
           {/if}
-          <button
-            type="button"
-            class="toggle-btn"
-            class:active={showLegend}
+          <ToggleButton
+            active={showLegend}
             aria-pressed={showLegend}
             onclick={() => (showLegend = !showLegend)}
             title="Show / hide the in-plot legend."
           >
             LEGEND
-          </button>
-          <button
-            type="button"
-            class="toggle-btn"
-            class:active={showRefs}
+          </ToggleButton>
+          <ToggleButton
+            active={showRefs}
             aria-pressed={showRefs}
             onclick={() => (showRefs = !showRefs)}
             title={`Vertical reference lines at ${peakMarkers(nucleus)
@@ -2286,18 +2260,16 @@
               .join(", ")} ppm.`}
           >
             REFS
-          </button>
+          </ToggleButton>
           {#if devMode}
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={showZeroLine}
+            <ToggleButton
+              active={showZeroLine}
               aria-pressed={showZeroLine}
               onclick={() => (showZeroLine = !showZeroLine)}
               title="Horizontal line at y = 0 — useful when stable-axis is on."
             >
               ZERO
-            </button>
+            </ToggleButton>
           {/if}
         </div>
 
@@ -2311,20 +2283,16 @@
             <input type="number" step="0.1" bind:value={ppmLoInput} placeholder="auto" />
           </label>
           {#if nucleus === "1H" && devMode}
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={fitWindowOn}
+            <ToggleButton
+              active={fitWindowOn}
               aria-pressed={fitWindowOn}
               onclick={() => (fitWindowOn = !fitWindowOn)}
               title="Restrict the view to the model fit window [4.1, 1.8] ppm."
             >
               FIT-WINDOW
-            </button>
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={matchPeaksOn}
+            </ToggleButton>
+            <ToggleButton
+              active={matchPeaksOn}
               aria-pressed={matchPeaksOn}
               disabled={!matchable && !matchPeaksOn}
               onclick={() => {
@@ -2334,11 +2302,9 @@
               title="Scale each spectrum and fitted window, and the fitter series that go with it, so that its peak within the visible ppm range matches the first one's; the factor shows in the legend. Off: every series at its true amplitude."
             >
               MATCH PEAKS
-            </button>
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={b0DisplayOn}
+            </ToggleButton>
+            <ToggleButton
+              active={b0DisplayOn}
               aria-pressed={b0DisplayOn}
               disabled={!b0Source || !b0Shiftable}
               onclick={() => {
@@ -2348,30 +2314,26 @@
               title={b0ToggleTitle}
             >
               B0 correction (display)
-            </button>
+            </ToggleButton>
           {/if}
           {#if cubesOnDisk.length > 0}
-            <button
-              type="button"
-              class="toggle-btn"
+            <ToggleButton
               disabled={preloading}
               onclick={preloadSpectra}
               title="The spectra are read from their files at every voxel pick, which keeps memory low but is slow when the files sit on a network share. Load them into memory once instead."
             >
               {preloading ? "Loading spectra" : `Load spectra (${sizeLabel(onDiskBytes)})`}
-            </button>
+            </ToggleButton>
           {/if}
-          <button
-            type="button"
-            class="toggle-btn"
-            class:active={showFigureSpecs}
+          <ToggleButton
+            active={showFigureSpecs}
             aria-pressed={showFigureSpecs}
             aria-expanded={showFigureSpecs}
             onclick={() => (showFigureSpecs = !showFigureSpecs)}
             title="Figure export settings: title, line width, font size, PNG scale, light theme."
           >
             FIGURE
-          </button>
+          </ToggleButton>
           {#if showFigureSpecs}
             <label class="title-input">
               Title
@@ -2397,16 +2359,14 @@
                 <option value={4}>4</option>
               </select>
             </label>
-            <button
-              type="button"
-              class="toggle-btn"
-              class:active={lightTheme}
+            <ToggleButton
+              active={lightTheme}
               aria-pressed={lightTheme}
               onclick={() => (lightTheme = !lightTheme)}
               title="Light theme for figure export — white background, dark labels, print-friendly palette."
             >
               LIGHT
-            </button>
+            </ToggleButton>
           {/if}
         </div>
       </div>
@@ -2746,43 +2706,6 @@
   .spectral-row .muted {
     color: #777;
     font-size: 0.78rem;
-  }
-
-  /* Unified pill-button styling. */
-  .toggle-btn {
-    background: #222;
-    color: #bbb;
-    border: 1px solid #333;
-    padding: 0.25rem 0.6rem;
-    border-radius: 4px;
-    font: inherit;
-    cursor: pointer;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    font-size: 0.72rem;
-    line-height: 1.1;
-    user-select: none;
-  }
-  .toggle-btn:hover {
-    color: #fff;
-    border-color: #555;
-  }
-  .toggle-btn.active {
-    background: #335;
-    color: #fff;
-    border-color: #5a86c2;
-  }
-  .toggle-btn:focus-visible {
-    outline: 1px solid #5a86c2;
-    outline-offset: 1px;
-  }
-  .toggle-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-  .toggle-btn:disabled:hover {
-    color: #bbb;
-    border-color: #333;
   }
 
   .mode-group {
