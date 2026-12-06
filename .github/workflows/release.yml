@@ -83,7 +83,13 @@ jobs:
           # The push fails if the tag appeared meanwhile.
           git tag "$TAG" "$GITHUB_SHA"
           git push origin "refs/tags/$TAG"
-          flags=(--verify-tag --title "$TAG" --generate-notes)
+          read -r page minc src <<< "$NAMES"
+          notes="**Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.**
+
+          - \`${page##*/}\`: the viewer, MIT licence, without MINC support.
+          - \`${minc##*/}\`: the viewer with MINC support, AGPL-3.0, with \`${src##*/}\`, its complete source."
+          # --notes goes before the generated notes.
+          flags=(--verify-tag --title "$TAG" --notes "$notes" --generate-notes)
           if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
           gh release create "$TAG" "${flags[@]}" $NAMES
 

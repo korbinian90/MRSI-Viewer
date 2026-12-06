@@ -119,7 +119,7 @@ peak gains, y-range), `spectrumSeries.ts` (the series a study offers).
 
 A maintainer merges a pull request that bumps the version in `viewer/package.json`, then runs the
 Release workflow on main from the Actions tab. It tests, builds both pages, tags the commit, publishes
-the GitHub release with generated notes and the MIT page, the MINC page and its source archive, and
+the GitHub release (research-use notice, which file carries which licence, then generated notes) with the MIT page, the MINC page and its source archive, and
 deploys the MIT page to GitHub Pages. A pre-release (`-rc.N`) becomes a GitHub pre-release and leaves
 Pages alone. Pages must be enabled once (Settings, Pages, source GitHub Actions); the workflow checks
 it before publishing a release.
