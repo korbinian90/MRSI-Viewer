@@ -7,7 +7,7 @@ import { artifactName, getVersionInfo, repositoryUrl } from "./scripts/version.m
 import { dcm2niixWorker } from "./vite/dcm2niixWorker.ts";
 import { debugFs } from "./vite/debugFs.ts";
 import { embeddedNotices } from "./vite/embeddedNotices.ts";
-import { MINC_NOTICE_FILES, sourceArchive, sourceHeader } from "./vite/mincBuild.ts";
+import { MINC_NOTICE_FILES, sourceArchive, sourceHeader, sourceLink } from "./vite/mincBuild.ts";
 
 // Read version / git / changelog once at config-load time and bake the values
 // in as compile-time constants. The badge in the UI reads these globals.
@@ -40,11 +40,14 @@ export default defineConfig(({ command, mode }) => {
   const page = minc ? artifactName(v.version, release, "minc") : v.artifactName;
   const archive = page.replace(/\.html$/, "-source.zip");
   const repo = repositoryUrl();
-  // A release links to its release page; any other build to the source archive
-  // written beside it, the only place its exact source is. The dev server writes
-  // no archive.
-  const sourceUrl =
-    command === "serve" ? `${repo}/tree/${v.hash}` : release ? `${repo}/releases/tag/v${v.version}` : `./${archive}`;
+  const sourceUrl = sourceLink({
+    serve: command === "serve",
+    release,
+    version: v.version,
+    hash: v.hash,
+    repo,
+    archive,
+  });
   return {
     define: {
       __APP_VERSION__: JSON.stringify(v.version),

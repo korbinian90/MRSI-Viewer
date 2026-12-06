@@ -20,6 +20,23 @@ export const MINC_NOTICE_FILES = [
 /** The package whose whole source the archive carries, whatever the bundle used of it. */
 const MINC_LOADER = "@niivue/minc-loader";
 
+/** Where the page's source link points. A release links to its release page;
+ *  a pre-release (a version with a "-" part), which gets no release page, and
+ *  any other build link to the source archive written beside the page, the
+ *  only place their exact source is. The dev server writes no archive. */
+export function sourceLink(b: {
+  serve: boolean;
+  release: boolean;
+  version: string;
+  hash: string;
+  repo: string;
+  archive: string;
+}): string {
+  if (b.serve) return `${b.repo}/tree/${b.hash}`;
+  if (b.release && !b.version.includes("-")) return `${b.repo}/releases/tag/v${b.version}`;
+  return `./${b.archive}`;
+}
+
 /** The lines that tell the reader where the source of this build is. */
 export function sourceHeader(sourceUrl: string, archiveName: string): string {
   return `Source of this build: ${sourceUrl}\nSource archive: ${archiveName}`;
