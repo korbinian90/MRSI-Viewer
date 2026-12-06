@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pages: read
     defaults:
       run:
         working-directory: viewer
@@ -33,23 +34,29 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           tag="v$version"
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null || status=$?
+          if [ "$status" = 0 ]; then
             echo "::error::$tag exists already; bump the version in viewer/package.json"
+            exit 1
+          elif [ "$status" != 2 ]; then
+            echo "::error::could not list the tags of origin"
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # Fails here, before anything is published, when Pages is not enabled.
+      - if: steps.version.outputs.prerelease == 'false'
+        uses: actions/configure-pages@v6
       - run: npm ci
       - run: npm run test
       - run: npm run test:builds
       - run: npm run build && npm run build:minc
         env:
           RELEASE_BUILD: '1'
-      - name: Publish the release
+      - id: files
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           names=$(node --input-type=module -e '
             import { artifactName } from "./scripts/version.mjs";
@@ -59,15 +66,26 @@ jobs:
           ')
           # A missing file means the build saw a dirty tree and named its page -dev.
           ls $names
-          flags=(--target "$GITHUB_SHA" --title "$TAG" --generate-notes)
-          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
-          gh release create "$TAG" "${flags[@]}" $names
+          echo "names=$names" >> "$GITHUB_OUTPUT"
       - if: steps.version.outputs.prerelease == 'false'
         run: mkdir ../pages && cp dist/index.html ../pages/
       - if: steps.version.outputs.prerelease == 'false'
         uses: actions/upload-pages-artifact@v5
         with:
           path: pages
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          NAMES: ${{ steps.files.outputs.names }}
+        run: |
+          # The push fails if the tag appeared meanwhile.
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+          flags=(--verify-tag --title "$TAG" --generate-notes)
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "${flags[@]}" $NAMES
 
   pages:
     needs: release

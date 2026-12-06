@@ -15,8 +15,10 @@ describe("sourceLink", () => {
     expect(sourceLink(base)).toBe("https://github.com/owner/repo/releases/tag/v0.16.0");
   });
 
-  it("links a pre-release, which gets no release page, to the archive beside it", () => {
-    expect(sourceLink({ ...base, version: "0.16.0-rc.4" })).toBe("./page-minc-source.zip");
+  it("links a pre-release to its release page too", () => {
+    expect(sourceLink({ ...base, version: "0.16.0-rc.4" })).toBe(
+      "https://github.com/owner/repo/releases/tag/v0.16.0-rc.4",
+    );
   });
 
   it("links a dev build to the archive and the dev server to the commit", () => {

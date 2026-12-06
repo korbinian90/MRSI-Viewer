@@ -18,7 +18,6 @@
   const label = isDev ? `v${version} dev` : `v${version}`;
   const commitLine = `commit: ${hash}${dirty ? " (dirty)" : ""}`;
 
-  // Pre-releases (a version with a "-" part) get no release page.
   const releaseNotes = `${__REPO_URL__}/releases/tag/v${version}`;
 
   // The MINC build is AGPL-3.0-or-later as a whole and links to its source
@@ -38,7 +37,7 @@
     {#if minc}
       <div class="meta">MINC build, licence AGPL-3.0-or-later; source: {sourceUrl}</div>
     {/if}
-    {#if !isDev && !version.includes("-")}
+    {#if !isDev}
       <div class="meta"><a href={releaseNotes} target="_blank" rel="noopener noreferrer">release notes</a></div>
     {/if}
   </div>

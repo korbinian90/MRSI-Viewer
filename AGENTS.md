@@ -121,7 +121,8 @@ A maintainer merges a pull request that bumps the version in `viewer/package.jso
 Release workflow on main from the Actions tab. It tests, builds both pages, tags the commit, publishes
 the GitHub release with generated notes and the MIT page, the MINC page and its source archive, and
 deploys the MIT page to GitHub Pages. A pre-release (`-rc.N`) becomes a GitHub pre-release and leaves
-Pages alone; its badge shows no release-notes link and its MINC page links to the archive beside it.
+Pages alone. Pages must be enabled once (Settings, Pages, source GitHub Actions); the workflow checks
+it before publishing a release.
 
 ## Review guidelines
 
