@@ -110,6 +110,65 @@ export function isFitterSeries(name: string): boolean {
   return ["Spectra_window", "Fits", "Baselines"].includes(seriesBase(name));
 }
 
+/** The metabolites and field maps a pipeline map name starts with. */
+export const MAP_FUNCTION_PATTERN =
+  "(?:t?NAA|NAAG|t?Cr|PCr|t?Cho|GPC|PCh|m?Ins|Glu|Gln|Glx|GSH|GABA\\+?|Asp|Tau|Glc|Lac|Gly|Ser|MM\\w*|B0\\w*)(?:[/_]|$)";
+
+/** SeriesDescription is capped at 64 characters. A cut that ends in spaces is
+ *  shorter once the parser trims them. */
+const CAPPED_LENGTH = 60;
+
+/** The series name in a SeriesDescription: "<protocol>_<name>" (older builds) or
+ *  "<name>_<protocol>" (newer ones). "2d_all_off_NAA/tCr" and "NAA/tCr_2d_all_off"
+ *  with protocol "2d_all_off" -> "NAA/tCr".
+ *
+ *  At the cap the pipeline makes room by cutting the protocol part, by a different
+ *  amount per series: "..._Test15_WatSup_GABA+_crlb_walinet_phive" beside
+ *  "..._Test15_WatSupp_Asp_...". The longer protocol part at either end is taken;
+ *  on a tie the end, unless only the other side leaves a name the pipeline writes. */
+export function stripProtocol(seriesDescription: string, protocolName: string): string {
+  if (!protocolName) return seriesDescription;
+  const capped = seriesDescription.length >= CAPPED_LENGTH;
+  const longest = (at: (part: string) => boolean): number => {
+    for (let k = protocolName.length; k > 0 && (k === protocolName.length || capped); k--) {
+      if (at(protocolName.slice(0, k))) return k;
+    }
+    return 0;
+  };
+  const start = longest((part) => seriesDescription.startsWith(part + "_"));
+  const end = longest((part) => seriesDescription.endsWith("_" + part));
+  const fromStart = seriesDescription.slice(start + 1);
+  const fromEnd = seriesDescription.slice(0, -end - 1);
+  if (end > 0 && (end > start || (end === start && !(isSeriesName(fromStart) && !isSeriesName(fromEnd))))) {
+    return fromEnd;
+  }
+  if (start > 0) return fromStart;
+  return seriesDescription;
+}
+
+const KNOWN_SERIES = new RegExp(
+  `^(?:\\d{1,2}_)?(?:${MAP_FUNCTION_PATTERN}|(?:${SERIES_NAME_PATTERN}|NoiseSpectrum|B0Reference|PrescanImage(?:_hom|_bet)?|PatrefImage)$)`,
+);
+
+/** Whether a name is one the pipeline writes. */
+function isSeriesName(name: string): boolean {
+  return KNOWN_SERIES.test(name);
+}
+
+/** The number newer builds put on the main maps ("1_tCho/tCr_walrus"), for the scanner's
+ *  series list only. */
+const SERIES_NUMBER = new RegExp(`^(?:[1-9]|10)_(?=${MAP_FUNCTION_PATTERN})`);
+
+/** The series name of a DICOM: SeriesDescription without the protocol and the number. */
+export function seriesNameOf(seriesDescription: string, protocolName: string): string {
+  return stripSeriesNumber(stripProtocol(seriesDescription, protocolName));
+}
+
+/** The name without a leading series number. */
+export function stripSeriesNumber(name: string): string {
+  return name.replace(SERIES_NUMBER, "");
+}
+
 /** Marks the DICOM series of an image or map the study also holds as NIfTI. */
 export const DICOM_TWIN = " (DICOM)";
 
