@@ -7,7 +7,7 @@
 //   1. GUARD A  clean tree (no uncommitted tracked changes; no untracked
 //               files under viewer/src/).
 //   2. GUARD B  the tag v{version} must not already exist.
-//   3. BUILD    `npm run build` with RELEASE_BUILD=1.
+//   3. BUILD    `npm run build` and `npm run build:minc` with RELEASE_BUILD=1.
 //   4. TAG      annotated tag v{version} with the latest changelog section.
 //
 // The version is the single source of truth in package.json. Bump it there
@@ -101,11 +101,25 @@ try {
   fail("build failed - not tagging. Fix the build and re-run npm run release.");
 }
 
+console.log("Building the MINC page (RELEASE_BUILD=1) ...\n");
+try {
+  execSync("npm run build:minc", {
+    stdio: "inherit",
+    env: { ...process.env, RELEASE_BUILD: "1" },
+  });
+} catch {
+  fail("MINC build failed - not tagging. Fix the build and re-run npm run release.");
+}
+
 // The build names the page -dev when it saw a dirty tree, e.g. a file saved
 // while it ran; such a page must not go out under a release tag.
 const artifact = artifactName(version, true);
-if (!existsSync(join(root, "viewer", "dist", artifact))) {
-  fail(`the build did not write viewer/dist/${artifact} - the tree changed while it ran? Not tagging.`);
+const mincArtifact = artifactName(version, true, "minc");
+const mincSource = mincArtifact.replace(/\.html$/, "-source.zip");
+for (const path of [`dist/${artifact}`, `dist-minc/${mincArtifact}`, `dist-minc/${mincSource}`]) {
+  if (!existsSync(join(root, "viewer", path))) {
+    fail(`the build did not write viewer/${path} - the tree changed while it ran? Not tagging.`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -135,8 +149,10 @@ console.log(`  version:  ${version}`);
 console.log(`  commit:   ${info.hash}`);
 console.log(`  built:    ${info.buildDate}`);
 console.log(`  artifact: viewer/dist/${artifact} (single self-contained file)`);
+console.log(`  MINC:     viewer/dist-minc/${mincArtifact}, ${mincSource}`);
 console.log("");
 console.log("Next steps:");
 console.log(`  - Share viewer/dist/${artifact} with users.`);
+console.log(`  - Attach viewer/dist-minc/${mincArtifact} and ${mincSource} to the same release.`);
 console.log(`  - If/when a remote is configured: git push && git push --tags`);
 console.log("");

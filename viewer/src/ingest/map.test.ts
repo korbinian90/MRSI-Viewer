@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   favouriteColormaps,
   inferVariant,
@@ -139,10 +139,34 @@ describe("selectedMapValue", () => {
 });
 
 describe("loadMap (MINC)", () => {
-  it("names a MINC map it does not read", async () => {
-    const bytes = Uint8Array.from(atob(floatSlices.split(",")[1]), (c) => c.charCodeAt(0));
-    await expect(loadMap([new File([bytes], "NAA_amp_map.mnc")], "NAA")).rejects.toThrow(
-      "NAA_amp_map.mnc: MINC files are not supported",
-    );
+  const bytes = Uint8Array.from(atob(floatSlices.split(",")[1]), (c) => c.charCodeAt(0));
+
+  it("converts a MINC 2 map to NIfTI, voxels and geometry as stored", async () => {
+    const map = await loadMap([new File([bytes], "NAA_amp_map.mnc")], "NAA");
+    expect(map.niftiFile.name).toBe("NAA_amp_map.nii");
+    expect(map.source).toBe("minc");
+    const buf = await map.niftiFile.arrayBuffer();
+    const h = parseNifti1Header(buf);
+    expect(h.dims.slice(1, 4)).toEqual([3, 2, 4]);
+    expect(h.datatype).toBe(16);
+    const data = new Float32Array(buf, h.voxOffset, 24);
+    for (let z = 0; z < 4; z++)
+      for (let y = 0; y < 2; y++)
+        for (let x = 0; x < 3; x++) expect(data[(z * 2 + y) * 3 + x]).toBe(2 * (0.25 * (x + 10 * y + 100 * z) - 5));
+    const c = Math.cos((20 * Math.PI) / 180);
+    const s = Math.sin((20 * Math.PI) / 180);
+    const want = [1.25, 0, 0, -20, 0, 2 * c, 2.5 * s, 15 * c - 40 * s, 0, 2 * s, -2.5 * c, 15 * s + 40 * c];
+    want.forEach((v, i) => expect(h.affine[i]).toBeCloseTo(v, 4));
+  });
+
+  it("names a MINC map it does not read in the default build", async () => {
+    vi.stubGlobal("__MINC__", false);
+    try {
+      await expect(loadMap([new File([bytes], "NAA_amp_map.mnc")], "NAA")).rejects.toThrow(
+        "NAA_amp_map.mnc: MINC files are not supported",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

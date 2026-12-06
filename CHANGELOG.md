@@ -27,6 +27,9 @@ All notable changes to this project are documented in this file. The format foll
   carries the suffix. A study with maps only and no `Spectra_walrus` still shows them as unsuppressed.
 - The DICOM `B0Reference` series is never listed as spectra or a map, and never used as the pick grid.
 - If both ICE and FIRE wrote `PrescanImage` or `PatrefImage` for a scan, only ICE's is shown.
+- A MINC build (`npm run build:minc`) reads MINC 1 and MINC 2 maps with NiiVue's MINC loader. Because the
+  loader is AGPL-3.0-or-later, that page is AGPL-3.0-or-later as a whole; it carries the AGPL text, links to
+  its source and comes with a source archive. The default page stays MIT and does not read MINC.
 
 ### Changed
 

@@ -12,5 +12,6 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     include: ["src/**/*.test.ts", "vite/**/*.test.ts"],
+    setupFiles: ["vite/testGlobals.ts"],
   },
 });
