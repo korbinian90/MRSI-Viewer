@@ -19,7 +19,8 @@ const base = {
   filename: "spectrum_x1_y2_z3.py",
 };
 
-/** The numbers of the first list after `key`, nan as NaN. */
+/** The numbers of the first list after `key`, Python's `nan` as NaN; throws on
+ *  anything Python would not read as a number. */
 function list(src: string, key: string): number[] {
   const open = src.indexOf("[", src.indexOf(key));
   return src
@@ -27,7 +28,11 @@ function list(src: string, key: string): number[] {
     .split(",")
     .map((v) => v.trim())
     .filter(Boolean)
-    .map((v) => (v === "nan" ? NaN : Number(v)));
+    .map((v) => {
+      if (v === "nan") return NaN;
+      if (!/^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v)) throw new Error(`not a Python number: ${v}`);
+      return Number(v);
+    });
 }
 
 /** The entries of the `traces` list, in the order written. */

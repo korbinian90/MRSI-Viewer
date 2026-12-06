@@ -244,7 +244,8 @@ describe("describeStep", () => {
     expect(off.text).toMatch(/^not applied, /);
     expect(off.text).toContain("iMUSICAL");
     expect(off.text).toContain("12.0 Hz");
-    expect(words("B0:none,not-applied-no-reference").text).not.toBe(off.text);
+    expect(off.text).toMatch(/switched off/);
+    expect(words("B0:none,not-applied-no-reference").text).toMatch(/no reference scan/);
   });
 
   it("names the WALRUS model, weights and field", () => {
@@ -257,21 +258,23 @@ describe("describeStep", () => {
   });
 
   it("gives every reason a step did not run its own explanation", () => {
-    const off = [
-      "WALRUS:off,protocol",
-      "WALRUS:off,config",
-      "WALRUS:off,request",
-      "WALRUS:off,branch",
-      "L2:off",
-      "L2:off,already-combined",
-      "fit:off,protocol",
-      "fit:off,config",
-      "fit:off,unfitted-series",
-    ].map(words);
-    for (const s of off) {
-      expect(s.absent).toBe(true);
-      expect(s.text).toMatch(/^not applied, \S/);
-    }
+    const cases: [string, RegExp][] = [
+      ["WALRUS:off,protocol", /scan protocol/],
+      ["WALRUS:off,config", /pipeline configuration/],
+      ["WALRUS:off,request", /request/],
+      ["WALRUS:off,branch", /another branch/],
+      ["L2:off", /not requested/],
+      ["L2:off,already-combined", /coil-combined/],
+      ["fit:off,protocol", /scan protocol/],
+      ["fit:off,config", /pipeline configuration/],
+      ["fit:off,unfitted-series", /before fitting/],
+    ];
+    const off = cases.map(([token]) => words(token));
+    cases.forEach(([, meaning], i) => {
+      expect(off[i].absent).toBe(true);
+      expect(off[i].text).toMatch(/^not applied, \S/);
+      expect(off[i].text).toMatch(meaning);
+    });
     expect(new Set(off.map((s) => s.text)).size).toBe(off.length);
     expect(words("WALRUS:off,branch").text).toBe("not applied, this series comes from another branch of the run");
     expect(words("L2:off,branch").text).toBe(words("WALRUS:off,branch").text);
@@ -300,7 +303,8 @@ describe("describeStep", () => {
     expect(reference).toMatchObject({ label: "Processing", absent: true });
     expect(reference.text).toMatch(/^none: \S/);
     expect(measured.text).toMatch(/^none: \S/);
-    expect(measured.text).not.toBe(reference.text);
+    expect(reference.text).toMatch(/reference image/);
+    expect(measured.text).toMatch(/field map/);
     expect(words("fit:unknown,not-recorded")).toMatchObject({ label: "Spectral fitting", absent: true });
   });
 
