@@ -65,5 +65,6 @@ describe("renderSpectrumPython", () => {
     expect(py).toContain('REFS = [(3.03, "tCr")]');
     expect(py).toContain("SHOW_LEGEND = False");
     expect(py).toContain("python spectrum_x1_y2_z3.py out.png");
+    expect(py).toContain("spectrum_x1_y2_z3: a spectrum exported from VoxelSpectrum.");
   });
 });
