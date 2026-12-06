@@ -101,8 +101,7 @@ try {
   fail("build failed - not tagging. Fix the build and re-run npm run release.");
 }
 
-console.log("Building the MINC page (RELEASE_BUILD=1) ...
-");
+console.log("Building the MINC page (RELEASE_BUILD=1) ...\n");
 try {
   execSync("npm run build:minc", {
     stdio: "inherit",

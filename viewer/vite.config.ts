@@ -40,7 +40,9 @@ export default defineConfig(({ mode }) => {
   const page = minc ? artifactName(v.version, release, "minc") : v.artifactName;
   const archive = page.replace(/\.html$/, "-source.zip");
   const repo = repositoryUrl();
-  const sourceUrl = release ? `${repo}/releases/tag/v${v.version}` : `${repo}/tree/${v.hash}`;
+  // A release links to its release page; any other build to the source archive
+  // written beside it, the only place its exact source is.
+  const sourceUrl = release ? `${repo}/releases/tag/v${v.version}` : `./${archive}`;
   return {
     define: {
       __APP_VERSION__: JSON.stringify(v.version),

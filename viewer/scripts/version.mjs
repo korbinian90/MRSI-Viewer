@@ -16,9 +16,15 @@ const PACKAGE_JSON = join(__dirname, "..", "package.json");
 
 /** Repo root via git, so git commands work regardless of the caller's cwd. */
 function repoRoot() {
-  return execSync("git rev-parse --show-toplevel", {
-    encoding: "utf8",
-  }).trim();
+  try {
+    return execSync("git rev-parse --show-toplevel", {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    // An unpacked source archive has no git; the root is the parent of viewer/.
+    return join(__dirname, "..", "..");
+  }
 }
 
 /** Run a git command at the repo root. Returns "" on any failure so a missing

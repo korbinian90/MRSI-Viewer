@@ -25,14 +25,6 @@ export function sourceHeader(sourceUrl: string, archiveName: string): string {
   return `Source of this build: ${sourceUrl}\nSource archive: ${archiveName}`;
 }
 
-/** Every file below `dir`. */
-function walk(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
-    return statSync(path).isDirectory() ? walk(path) : [path];
-  });
-}
-
 /** The root of the npm package a file in node_modules belongs to. */
 function packageRoot(file: string): string | null {
   const parts = file.split(sep);
@@ -42,37 +34,47 @@ function packageRoot(file: string): string | null {
   return parts.slice(0, i + n).join(sep);
 }
 
+/** Every file below `dir`, leaving out folders named in `skip`. */
+function walkSkipping(dir: string, skip: Set<string>): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (!statSync(path).isDirectory()) return [path];
+    return skip.has(name) ? [] : walkSkipping(path, skip);
+  });
+}
+
+/** The repository's files as they are on disk: tracked or new and not ignored,
+ *  or, without git (an unpacked source archive), everything but dependencies
+ *  and build output. */
+function repositoryFiles(repoRoot: string): string[] {
+  try {
+    return execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .split("\0")
+      .filter((f) => f && existsSync(join(repoRoot, f)))
+      .map((f) => resolve(repoRoot, f));
+  } catch {
+    return walkSkipping(repoRoot, new Set([".git", "node_modules", "dist", "dist-minc"]));
+  }
+}
+
 /** The files of the source archive, relative to the repository root: the
- *  repository's files as they are on disk (tracked or new, not ignored), the
- *  dependency files the bundle was built from with each package's manifest and
- *  licence, and the whole MINC loader package. */
+ *  repository's files, and the whole installed package (without its own
+ *  dependencies) of every dependency the bundle was built from, and of the
+ *  MINC loader. A worker's imports are built apart from the page's module
+ *  graph, so whole packages are taken rather than the modules seen. */
 export function sourceFiles(repoRoot: string, moduleIds: Iterable<string>, viewerRoot: string): string[] {
-  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  })
-    .split("\0")
-    .filter((f) => f && existsSync(join(repoRoot, f)));
-  const files = new Set(listed.map((f) => resolve(repoRoot, f)));
-  const packages = new Set<string>();
+  const files = new Set(repositoryFiles(repoRoot));
+  const packages = new Set([join(viewerRoot, "node_modules", ...MINC_LOADER.split("/"))]);
   for (const id of moduleIds) {
     if (id.startsWith("\0")) continue;
-    const path = resolve(id.split("?")[0]);
-    if (!path.includes(`${sep}node_modules${sep}`) || !existsSync(path)) continue;
-    files.add(path);
-    const root = packageRoot(path);
-    if (root) packages.add(root);
+    const root = packageRoot(resolve(id.split("?")[0]));
+    if (root && existsSync(root)) packages.add(root);
   }
-  packages.add(join(viewerRoot, "node_modules", ...MINC_LOADER.split("/")));
-  for (const root of packages) {
-    if (root.endsWith(join("node_modules", ...MINC_LOADER.split("/")))) {
-      walk(root).forEach((f) => files.add(f));
-      continue;
-    }
-    for (const name of readdirSync(root)) {
-      if (/^(package\.json|licen[cs]e|copying|notice)/i.test(name)) files.add(join(root, name));
-    }
-  }
+  for (const root of packages) walkSkipping(root, new Set(["node_modules"])).forEach((f) => files.add(f));
   return [...files].map((f) => relative(repoRoot, f).split(sep).join("/")).sort();
 }
 

@@ -69,9 +69,9 @@ describe("MINC build", () => {
     expect(html).toContain("This file as a whole is therefore distributed under");
     expect(html).toContain("@niivue/minc-loader (AGPL-3.0-or-later)");
     expect(html).toContain(">Source<");
-    expect(html).toMatch(
-      /Source of this build: https:\/\/github\.com\/korbinian90\/MRSI-Viewer\/(tree|releases\/tag)\//,
-    );
+    // A development build links to the source archive written beside it.
+    const archive = [...minc.keys()].find((f) => f.endsWith("-source.zip"))!;
+    expect(html).toContain(`Source of this build: ./${archive}`);
   });
 
   it("writes a source archive with the repository and the pinned loader source", () => {
@@ -89,6 +89,9 @@ describe("MINC build", () => {
       "viewer/node_modules/@niivue/minc-loader/src/lib/loader.js",
       "viewer/node_modules/@niivue/minc-loader/src/lib/hdf5.js",
       "viewer/node_modules/@niivue/minc-loader/src/lib/cdf.js",
+      // Built into the page through the dcm2niix worker, outside the page's module graph.
+      "viewer/node_modules/@niivue/dcm2niix/dist/dcm2niix.jpeg.js",
+      "viewer/node_modules/@niivue/dcm2niix/dist/dcm2niix.jpeg.wasm",
     ]) {
       expect(files).toContain(`${folder}/${f}`);
     }
