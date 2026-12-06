@@ -9,7 +9,7 @@
   import uPlot, { type Options } from "uplot";
   import "uplot/dist/uPlot.min.css";
   import { renderSpectrumPython } from "./spectrumPython";
-  import { renderSpectrumSvg, type SvgInput } from "./spectrumSvg";
+  import { printablePage, renderSpectrumSvg, type SvgInput } from "./spectrumSvg";
 
   let {
     ppm = null,
@@ -431,18 +431,7 @@
     if (scale === 1) {
       // Cheap path: copy the live canvas as-is.
       const src = container.querySelector("canvas") as HTMLCanvasElement | null;
-      if (!src) return;
-      const out = document.createElement("canvas");
-      out.width = src.width;
-      out.height = src.height;
-      const ctx = out.getContext("2d");
-      if (!ctx) return;
-      ctx.fillStyle = PLOT_COLOURS[theme].bg;
-      ctx.fillRect(0, 0, out.width, out.height);
-      ctx.drawImage(src, 0, 0);
-      out.toBlob((b) => {
-        if (b) downloadBlob(b, `${baseFilename()}.png`);
-      }, "image/png");
+      if (src) downloadCanvas(src);
       return;
     }
 
@@ -466,27 +455,28 @@
       off,
     );
     const src = off.querySelector("canvas") as HTMLCanvasElement | null;
-    if (!src) {
+    const dispose = () => {
       tmp.destroy();
       off.remove();
-      return;
-    }
+    };
+    if (src) downloadCanvas(src, dispose);
+    else dispose();
+  }
+
+  /** Download `src` as a PNG on the theme background (uPlot's canvas is
+   *  transparent), then call `done`. */
+  function downloadCanvas(src: HTMLCanvasElement, done: () => void = () => {}): void {
     const out = document.createElement("canvas");
     out.width = src.width;
     out.height = src.height;
     const ctx = out.getContext("2d");
-    if (!ctx) {
-      tmp.destroy();
-      off.remove();
-      return;
-    }
+    if (!ctx) return done();
     ctx.fillStyle = PLOT_COLOURS[theme].bg;
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
     out.toBlob((b) => {
       if (b) downloadBlob(b, `${baseFilename()}.png`);
-      tmp.destroy();
-      off.remove();
+      done();
     }, "image/png");
   }
 
@@ -553,19 +543,7 @@
       saveSvg();
       return;
     }
-    const fname = baseFilename();
-    win.document.write(`<!DOCTYPE html>
-<html><head><title>${fname}</title>
-<style>
-  @page { size: auto; margin: 12mm; }
-  html, body { margin: 0; padding: 0; background: ${theme === "light" ? "#fff" : "#fff"}; }
-  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
-  svg { max-width: 100%; height: auto; }
-  @media print { body { display: block; } svg { width: 100%; height: auto; } }
-</style></head>
-<body>${svg}
-<script>window.addEventListener('load', () => setTimeout(() => window.print(), 50));<\/script>
-</body></html>`);
+    win.document.write(printablePage(svg, baseFilename()));
     win.document.close();
   }
 
