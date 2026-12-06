@@ -40,11 +40,10 @@
     isWindowSlice,
     unshiftableReason,
     voxelCentreMm,
-    voxelOffsetsPpm,
     type FieldMap,
   } from "./ingest/b0Display";
   import { B0_REFERENCE, fieldMapFromB0Reference, signalImage } from "./ingest/b0Reference";
-  import { buildBandMap, type PpmBand } from "./ingest/bandMap";
+  import type { PpmBand } from "./ingest/bandMap";
   import { readNiftiMrsHeader } from "./ingest/dmi";
   import {
     drawnAffine,
@@ -77,11 +76,7 @@
     type SpectraCube,
   } from "./ingest/spectra";
   import {
-    buildSpectralVolume,
-    defaultSpectralPpm,
-    framesInPpmRange,
     frameToPpm,
-    frameWindow,
     ppmToFrame,
     spectralVolumeBytes,
     SpectralVolumeCancelled,
@@ -119,6 +114,7 @@
     summarise,
   } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
+  import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     plotTraces,
@@ -1245,10 +1241,6 @@
     };
   });
 
-  /** Largest frame volume the spectral-point view holds. NiiVue keeps its own
-   *  copy of the file's data, so the page holds about twice this. */
-  const SPECTRAL_VOLUME_BUDGET = 512 * 1024 ** 2;
-
   /** The series the map side can show at one ppm: those with geometry to
    *  place them on the image and more than one spectral point. */
   const spectralChoices = $derived(
@@ -1504,40 +1496,30 @@
     phase: number,
     mask: Uint8Array | undefined,
   ): Promise<void> {
-    const T = cube.shape[3];
     let at = spectralPpm;
     if (at === null) {
-      const t = voxelTraces.find((v) => v.item.kind !== "residual" && v.item.cube === cube.name);
-      const mag = t ? rotatedProjection(t.re, t.im, "abs", 0) : null;
-      at = defaultSpectralPpm(cube, ppm, mag, effectivePpmRange);
+      at = startPpm(cube, voxelTraces, ppm, effectivePpmRange);
       spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
     }
-    const maxFrames = Math.floor(SPECTRAL_VOLUME_BUDGET / spectralVolumeBytes(cube, 1));
-    const shown = effectivePpmRange ? framesInPpmRange(cube, effectivePpmRange) : null;
-    const frames = frameWindow(T, maxFrames, shown, ppmToFrame(cube, at));
+    const frames = pointFrames(cube, at, effectivePpmRange);
     spectralError = null;
     spectralProgress = 0;
     try {
-      const vol = await buildSpectralVolume(cube, {
+      const image = await readPointImage(cube, {
         affine,
         frames,
         component,
         phase,
+        mask,
         onProgress: (f) => {
           if (read === spectralRead) spectralProgress = f;
         },
         cancelled: () => read !== spectralRead,
-        mask,
       });
       if (read !== spectralRead) return;
-      spectralVolume = vol;
+      spectralVolume = image.volume;
       bandShown = null;
-      const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
-      spectralOverlay = {
-        name: `spectral:${read}`,
-        label: `${cube.name} (${what}${mask ? ", masked" : ""})`,
-        niftiFile: vol.file,
-      };
+      spectralOverlay = { name: `spectral:${read}`, label: image.label, niftiFile: image.volume.file };
     } catch (e: unknown) {
       if (e instanceof SpectralVolumeCancelled || read !== spectralRead) return;
       spectralError = `Reading ${cube.name} for the spectral-point view failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -1558,53 +1540,30 @@
     spectralError = null;
     spectralProgress = 0;
     try {
-      const notes: string[] = [];
-      let offsetPpm: Float32Array | undefined;
+      let shift: { offsetPpm?: Float32Array; notes: string[] } = { notes: [] };
       if (opts.field) {
         const { corrected } = await b0DecisionOf(cube);
         if (read !== spectralRead) return;
-        const offsets = corrected === false ? voxelOffsetsPpm(cube, gridGeom, opts.field) : null;
-        if (corrected !== false) {
-          notes.push(
-            corrected
-              ? `${cube.name} is B0-corrected already, so the band stays where it is.`
-              : `Whether ${cube.name} is B0-corrected is not recorded, so the band stays where it is.`,
-          );
-        } else if (!offsets) {
-          notes.push(`${cube.name} has no geometry to place ${opts.field.name} with, so the band stays where it is.`);
-        } else {
-          offsetPpm = offsets.offset;
-          notes.push(`The band follows ${opts.field.name} per voxel.`);
-          if (offsets.missing > 0) {
-            notes.push(`${offsets.missing} voxels without a value there keep the band where it is.`);
-          }
-        }
+        shift = bandShift(cube, corrected, gridGeom, opts.field);
       }
-      const map = await buildBandMap(cube, {
+      const image = await readBandImage(cube, {
         affine,
         band: opts.band,
         component,
         phase,
         baseline: opts.baseline,
-        offsetPpm,
         log: opts.log,
         mask,
+        shift,
         onProgress: (f) => {
           if (read === spectralRead) spectralProgress = f;
         },
         cancelled: () => read !== spectralRead,
       });
       if (read !== spectralRead) return;
-      if (map.offAxis > 0) notes.push(`${map.offAxis} voxels whose band lies off the spectral axis read empty.`);
       spectralVolume = null;
-      bandShown = { band: opts.band, log: opts.log, note: notes.length ? notes.join(" ") : null };
-      const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
-      const extras = [what, opts.baseline ? "baseline removed" : "", opts.log ? "log10" : "", mask ? "masked" : ""];
-      spectralOverlay = {
-        name: `spectral:${read}`,
-        label: `${cube.name} ${fmtBand(opts.band)} area (${extras.filter(Boolean).join(", ")})`,
-        niftiFile: map.file,
-      };
+      bandShown = { band: opts.band, log: opts.log, note: image.note };
+      spectralOverlay = { name: `spectral:${read}`, label: image.label, niftiFile: image.file };
     } catch (e: unknown) {
       if (e instanceof SpectralVolumeCancelled || read !== spectralRead) return;
       spectralError = `Reading ${cube.name} for the band image failed: ${e instanceof Error ? e.message : String(e)}`;
