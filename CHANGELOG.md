@@ -12,6 +12,6 @@ All notable changes to this project are documented in this file. The format foll
 - SAVE offers the spectrum as a Python script: the points in the ppm window with the plot's lines, colours,
   reference lines and ranges, drawn with matplotlib. Run it to show the plot, or with a file name to write a PNG,
   SVG or PDF.
-- A MINC build (`npm run build:minc`) reads MINC 1 and MINC 2 maps with NiiVue's MINC loader. Because the
-  loader is AGPL-3.0-or-later, that page is AGPL-3.0-or-later as a whole; it carries the AGPL text, links to
-  its source and comes with a source archive. The default page stays MIT and does not read MINC.
+- The ratio map tCho/tNAA (DICOM in percent, NIfTI in thousandths) opens on a fixed window from 0 to 1.0
+  (0 to 100 %), at 3 T and 7 T. It never serves as the mask of the spectral image.
+- Uncertainty maps (`_crlb`, `_sd`) of a ratio open on the uncertainty window, not on the ratio's fixed window.
