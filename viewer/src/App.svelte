@@ -81,16 +81,7 @@
     studyMapSources,
   } from "./ui/mapSources";
   import { nextWindow } from "./ui/overlayWindow";
-  import {
-    fmtBand,
-    fmtBandValue,
-    fmtMapValue,
-    fmtMm,
-    fmtRepetition,
-    fmtSpectralValue,
-    sizeLabel,
-    summarise,
-  } from "./ui/format";
+  import { fmtBand, fmtBandValue, fmtMapValue, fmtRepetition, fmtSpectralValue, sizeLabel } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import { readPick } from "./ui/spectrumPick";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
@@ -116,6 +107,10 @@
   import { fieldStrengthT, studyNucleus } from "./ingest/nucleus";
   import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
   import VersionBadge from "./ui/VersionBadge.svelte";
+  import AddWarning from "./ui/AddWarning.svelte";
+  import AppHeader from "./ui/AppHeader.svelte";
+  import Manifest from "./ui/Manifest.svelte";
+  import ShortcutsPanel from "./ui/ShortcutsPanel.svelte";
 
   let folderName = $state<string | null>(null);
   let studies = $state<StudyPackage[]>([]);
@@ -1799,29 +1794,7 @@
 <VersionBadge />
 
 <main>
-  <header>
-    <div class="header-title-row">
-      <h1>VoxelSpectrum</h1>
-      {#if studies.length > 1}
-        <div class="study-select-container">
-          <label for="study-select">Active Study:</label>
-          <select id="study-select" bind:value={selectedStudyIndex}>
-            {#each studies as study, idx}
-              <option value={idx}>{study.name}</option>
-            {/each}
-          </select>
-        </div>
-      {/if}
-    </div>
-    <p class="ruo-notice">
-      Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.
-    </p>
-    <p class="tagline">
-      {#if DRAG_DROP_ENABLED}Drag or choose an MRSI study folder to begin.
-      {:else}Choose an MRSI study folder to begin.{/if}
-      Everything happens locally — no upload.
-    </p>
-  </header>
+  <AppHeader {studies} bind:selected={selectedStudyIndex} dragDrop={DRAG_DROP_ENABLED} />
 
   <div class="intake-row">
     <div class="intake-left">
@@ -1901,14 +1874,7 @@
           </p>
         {/if}
         {#if pendingAdd}
-          <div class="add-warn" role="alert">
-            <p>⚠ This looks like a different acquisition.</p>
-            <p class="reason">{pendingAdd.match.reason}</p>
-            <div class="add-warn-actions">
-              <button type="button" class="confirm" onclick={confirmPendingAdd}>Add anyway</button>
-              <button type="button" onclick={cancelPendingAdd}>Cancel</button>
-            </div>
-          </div>
+          <AddWarning reason={pendingAdd.match.reason} onconfirm={confirmPendingAdd} oncancel={cancelPendingAdd} />
         {/if}
 
         {#if DRAG_DROP_ENABLED && dragOver}
@@ -1929,67 +1895,14 @@
     </div>
 
     {#if studyGroup}
-      <section class="manifest">
-        <h2>Manifest</h2>
-        <ul>
-          <li>{studyGroup.anatomicals.size} anatomical series</li>
-          <li>
-            {studyGroup.maps.size} metabolite map series
-          </li>
-          <li>
-            {#if lcmodelLoad}
-              {spectraCubes.size} series from {lcmodelLoad.voxels} of {lcmodelLoad.files}
-              LCModel voxel fits (<code>.coord</code>)
-            {:else}
-              {spectraCubes.size}/{studyGroup.spectra.size} spectroscopy cubes loaded
-            {/if}
-          </li>
-          {#if lcmodelLoad}
-            <li>
-              {lcmodelLoad.geometry.dims.join(" × ")} grid,
-              {#if lcmodelLoad.geometry.voxelMm}
-                {fmtMm(lcmodelLoad.geometry.voxelMm)} mm voxels
-              {:else}
-                <strong>voxel size unknown</strong> — index grid, not scanner space
-              {/if}
-              <span class="muted">(from {lcmodelLoad.geometry.source})</span>
-            </li>
-            {#if lcmodelLoad.skipped.length > 0}
-              <li class="alert">
-                {lcmodelLoad.skipped.length}
-                <code>.coord</code> skipped: {summarise(lcmodelLoad.skipped)}
-              </li>
-            {/if}
-            {#if lcmodelLoad.notes.length > 0}
-              <li class="alert">{summarise(lcmodelLoad.notes)}</li>
-            {/if}
-          {/if}
-          {#if nucleus === "2H" || repCount > 1}
-            <li>{nucleus}{repCount > 1 ? `, ${repCount} repetitions` : ""}</li>
-          {/if}
-          {#if lcmodelUnused > 0}
-            <li class="alert">
-              {lcmodelUnused} LCModel <code>.coord</code> not loaded: this folder also ships spectroscopy series, which are
-              shown instead
-            </li>
-          {/if}
-          {#if studyGroup.lcmodelTables.length > 0}
-            <li class="muted">
-              {studyGroup.lcmodelTables.length} LCModel <code>.table</code> (not read)
-            </li>
-          {/if}
-          {#if studyGroup.lcmodelParams}
-            <li class="muted">Parameters.mat present</li>
-          {/if}
-          {#if studyGroup.gridSidecars.size > 0}
-            <li>{studyGroup.gridSidecars.size} grid.json sidecars</li>
-          {/if}
-          {#if studyGroup.metaJson}<li>meta.json present</li>{/if}
-          {#if studyGroup.ignored > 0}
-            <li class="muted">{studyGroup.ignored} ignored (.ima/.IceHead/etc.)</li>
-          {/if}
-        </ul>
-      </section>
+      <Manifest
+        study={studyGroup}
+        cubes={spectraCubes.size}
+        lcmodel={lcmodelLoad}
+        unused={lcmodelUnused}
+        {nucleus}
+        {repCount}
+      />
     {/if}
   </div>
 
@@ -2549,36 +2462,7 @@
         }}
       />
       {#if showShortcuts}
-        <div class="shortcuts" role="note">
-          <div class="sc-head">
-            <span>Shortcuts</span>
-            <button type="button" class="sc-close" onclick={() => (showShortcuts = false)} aria-label="Close shortcuts">
-              ×
-            </button>
-          </div>
-          <table>
-            <tbody>
-              <tr><th colspan="2">Mouse</th></tr>
-              <tr><td>Scroll wheel</td><td>move through slices</td></tr>
-              <tr><td>Left-click</td><td>set voxel (updates spectrum)</td></tr>
-              <tr><td>Left-drag</td><td>move the crosshair</td></tr>
-              <tr><td>Right-drag</td><td>brightness / contrast</td></tr>
-              <tr><th colspan="2">Keyboard (hover the image first)</th></tr>
-              <tr><td><kbd>H</kbd> / <kbd>L</kbd></td><td>crosshair left / right</td></tr>
-              <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>crosshair down / up</td></tr>
-              <tr><th colspan="2">Keyboard (anywhere)</th></tr>
-              <tr><td><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></td><td>axial / sagittal / coronal view</td></tr>
-              <tr><td><kbd>4</kbd></td><td>render view</td></tr>
-              <tr><td><kbd>5</kbd></td><td>multiplanar + render view</td></tr>
-              <tr><td><kbd>6</kbd></td><td>multiplanar view</td></tr>
-              <tr><td><kbd>V</kbd></td><td>next view</td></tr>
-              <tr><td><kbd>D</kbd></td><td>developer mode: show / hide the controls for checking a pipeline</td></tr>
-              <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated (developer mode)</td></tr>
-              <tr><td><kbd>R</kbd></td><td>radiological / neurological convention</td></tr>
-              <tr><td><kbd>I</kbd></td><td>a drag on the spectrum zooms / chooses the band (From spectra)</td></tr>
-            </tbody>
-          </table>
-        </div>
+        <ShortcutsPanel onclose={() => (showShortcuts = false)} />
       {/if}
     </div>
     <div class="spectrum-column">
@@ -2648,57 +2532,6 @@
     max-width: 1400px;
     margin: 0 auto;
     padding: 1.5rem;
-  }
-  header h1 {
-    margin: 0 0 0.25rem;
-  }
-  .header-title-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 1rem;
-  }
-  .study-select-container {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    background: #1a1a1a;
-    padding: 0.35rem 0.75rem;
-    border-radius: 6px;
-    border: 1px solid #333;
-  }
-  .study-select-container label {
-    font-size: 0.85rem;
-    color: #aaa;
-  }
-  .study-select-container select {
-    background: #222;
-    color: #eee;
-    border: 1px solid #444;
-    border-radius: 4px;
-    font: inherit;
-    padding: 0.25rem 0.5rem;
-    cursor: pointer;
-    outline: none;
-    max-width: 300px;
-    text-overflow: ellipsis;
-  }
-  .study-select-container select:hover {
-    border-color: #555;
-  }
-  .study-select-container select:focus {
-    border-color: #5a86c2;
-  }
-  .ruo-notice {
-    margin: 0 0 0.35rem;
-    color: #f0c674;
-    font-size: 0.85rem;
-    font-weight: 600;
-  }
-  .tagline {
-    color: #888;
-    margin-top: 0;
   }
   /* Intake: chooser (+ add control) on the left, Manifest on the right. */
   .intake-row {
@@ -2808,43 +2641,6 @@
     color: #fff;
     border-color: #5a86c2;
   }
-  .add-warn {
-    margin-top: 0.6rem;
-    border: 1px solid #7a5a1f;
-    background: #2a2310;
-    border-radius: 6px;
-    padding: 0.5rem 0.75rem;
-    font-size: 0.85rem;
-  }
-  .add-warn p {
-    margin: 0 0 0.35rem;
-  }
-  .add-warn .reason {
-    color: #cba;
-    font-size: 0.8rem;
-  }
-  .add-warn-actions {
-    display: flex;
-    gap: 0.5rem;
-  }
-  .add-warn-actions button {
-    background: #222;
-    color: #ddd;
-    border: 1px solid #444;
-    border-radius: 4px;
-    padding: 0.2rem 0.7rem;
-    font: inherit;
-    font-size: 0.8rem;
-    cursor: pointer;
-  }
-  .add-warn-actions button.confirm {
-    background: #3a2f12;
-    border-color: #8a6a2a;
-    color: #f1d9a0;
-  }
-  .add-warn-actions button:hover {
-    border-color: #777;
-  }
   .folder {
     margin: 0.25rem 0;
     color: #ccc;
@@ -2862,28 +2658,6 @@
     margin: 0.25rem 0;
     max-width: 60ch;
     line-height: 1.35;
-  }
-  .manifest {
-    flex: 1 1 18rem;
-    align-self: stretch;
-    background: #1a1a1a;
-    border-radius: 8px;
-    padding: 0.75rem 1rem;
-    font-size: 0.9rem;
-  }
-  .manifest h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1rem;
-  }
-  .manifest ul {
-    margin: 0;
-    padding-left: 1.5rem;
-  }
-  .manifest .muted {
-    color: #777;
-  }
-  .manifest .alert {
-    color: #fc6;
   }
   /* Controls grid mirrors the brain | spectrum layout below, so each set
      sits visually above the panel it affects. Same breakpoint as .layout. */
@@ -3128,70 +2902,5 @@
     height: 520px;
     overflow: hidden;
     position: relative;
-  }
-
-  .shortcuts {
-    position: absolute;
-    top: 0.6rem;
-    right: 0.6rem;
-    z-index: 5;
-    background: rgba(20, 20, 24, 0.92);
-    border: 1px solid #3a3a44;
-    border-radius: 6px;
-    padding: 0.5rem 0.6rem;
-    font-size: 0.74rem;
-    color: #cfcfd6;
-    max-width: 17rem;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-  }
-  .shortcuts .sc-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    font-size: 0.72rem;
-    color: #fff;
-    margin-bottom: 0.35rem;
-  }
-  .shortcuts .sc-close {
-    background: none;
-    border: none;
-    color: #aaa;
-    font-size: 1rem;
-    line-height: 1;
-    cursor: pointer;
-    padding: 0 0.2rem;
-  }
-  .shortcuts .sc-close:hover {
-    color: #fff;
-  }
-  .shortcuts table {
-    border-collapse: collapse;
-    width: 100%;
-  }
-  .shortcuts th {
-    text-align: left;
-    color: #8ab4f8;
-    font-size: 0.68rem;
-    padding: 0.3rem 0 0.1rem;
-    font-weight: 600;
-  }
-  .shortcuts td {
-    padding: 0.08rem 0.5rem 0.08rem 0;
-    vertical-align: top;
-  }
-  .shortcuts td:first-child {
-    white-space: nowrap;
-    color: #fff;
-  }
-  .shortcuts kbd {
-    background: #2a2a32;
-    border: 1px solid #44444f;
-    border-radius: 3px;
-    padding: 0 0.3rem;
-    font-family: inherit;
-    font-size: 0.7rem;
   }
 </style>
