@@ -84,6 +84,15 @@ describe("mapLabels", () => {
     expect(mapLabels(source, [[...source, "NAA_tCr"], source]).map((e) => e.label)).toEqual(["Cr", "NAA"]);
   });
 
+  it("keeps both names of tCho/tNAA, also when every map starts with tCho", () => {
+    expect(mapLabels(["proto_tCho/tNAA_walrus", "proto_tNAA_walrus"]).map((e) => e.label)).toEqual(["tCho/tNAA", "tNAA"]);
+    const labels = mapLabels(["tCho_tNAA_walrus_phive", "tCho_crlb_walrus_phive"]);
+    expect(labels.find((e) => e.name.startsWith("tCho_tNAA"))?.label).toBe("tCho_tNAA");
+    expect(mapLabels(["tCho_tNAA_walrus", "tCho_tNAA_walrus (DICOM)", "tCho_tCr"]).map((e) => e.label)).toContain(
+      "tCho_tNAA (DICOM)",
+    );
+  });
+
   it("names Part2's LCModel maps by metabolite alone", () => {
     expect(mapLabels(["Cr+PCr_walrus_lcmodel_clip", "Cr+PCr_sd_walrus_lcmodel_clip"]).map((e) => e.label)).toEqual([
       "Cr+PCr",
