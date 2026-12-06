@@ -49,7 +49,9 @@ describe("renderSpectrumPython", () => {
       traces: [trace("a", 'Fit "PHIVE"', [1, 1, 1, 1, 1], 2, [4, 2]), trace("b", "Spectrum", [2, 2, 2, 2, 2], 0)],
     });
     expect(py.indexOf('label="Fit \\"PHIVE\\""')).toBeLessThan(py.indexOf('label="Spectrum"'));
-    expect(py).toMatch(/label="Fit \\"PHIVE\\"",\n {8}color="#eeeeee",\n {8}linewidth=1\.125,\n {8}dashes=\(4\.5, 2\.25\),\n {8}zorder=3,/);
+    expect(py).toMatch(
+      /label="Fit \\"PHIVE\\"",\n {8}color="#eeeeee",\n {8}linewidth=1\.125,\n {8}dashes=\(4\.5, 2\.25\),\n {8}zorder=3,/,
+    );
     expect(py).toMatch(/label="Spectrum",[\s\S]*?dashes=None,\n {8}zorder=2,/);
     expect(py).toContain("SHOW_LEGEND = True");
   });
@@ -58,7 +60,10 @@ describe("renderSpectrumPython", () => {
     const py = renderSpectrumPython({
       ...base,
       voxel: { x: 1, y: 2, z: 3 },
-      refs: [{ ppm: 3.03, label: "tCr" }, { ppm: 4.7, label: "HDO" }],
+      refs: [
+        { ppm: 3.03, label: "tCr" },
+        { ppm: 4.7, label: "HDO" },
+      ],
       traces: [trace("s", "Spectrum", [1, 2, 3, 4, 5])],
     });
     expect(py).toContain('TITLE = "voxel (1, 2, 3)"');

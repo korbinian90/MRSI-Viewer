@@ -120,7 +120,15 @@ describe("canonicalSpectraName", () => {
   });
 
   it("leaves names outside the spectra vocabulary alone", () => {
-    for (const n of ["Spectra_walrus", "Spectra_window", "Spectra_tmppca", "spectra_tmppca", "Fits_walrus", "NAA", "MRSpectra"]) {
+    for (const n of [
+      "Spectra_walrus",
+      "Spectra_window",
+      "Spectra_tmppca",
+      "spectra_tmppca",
+      "Fits_walrus",
+      "NAA",
+      "MRSpectra",
+    ]) {
       expect(canonicalSpectraName(n)).toBe(n);
     }
     // The suffixes are not matched case-insensitively.

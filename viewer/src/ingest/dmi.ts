@@ -103,9 +103,7 @@ export interface NiftiMrsHeader extends NiftiMrsProvenance {
   nucleus?: Nucleus;
 }
 
-export async function readNiftiMrsHeader(
-  file: File,
-): Promise<NiftiMrsHeader | null> {
+export async function readNiftiMrsHeader(file: File): Promise<NiftiMrsHeader | null> {
   try {
     const buf = await readNiftiHeadBuffer(file);
     const h = parseNifti1Header(buf);
@@ -143,11 +141,7 @@ export async function readNiftiMrsHeader(
   }
 }
 
-export async function loadDmi(
-  niftiFile: File,
-  meta: DmiSidecar,
-  name = "DMI",
-): Promise<DmiLoad> {
+export async function loadDmi(niftiFile: File, meta: DmiSidecar, name = "DMI"): Promise<DmiLoad> {
   const buf = await readNiftiBuffer(niftiFile);
   const h = parseNifti1Header(buf);
   if (h.dims[0] < 4) throw new Error(`dmi: expected a 4D+ cube, got ${h.dims[0]}D`);
@@ -237,4 +231,3 @@ export async function loadDmi(
   const baseImage = float32NiftiFile(total, [X, Y, Z], aff, `${name}_signal`);
   return { cube, baseImage, baseName: `${name}_signal` };
 }
-

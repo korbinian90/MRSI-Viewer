@@ -11,7 +11,10 @@ type Line = [amplitude: number, hz: number, phase: number, decayPerS: number];
  *  Hann-tapered below 16 points. */
 function autocorrelation(points: number, dwellS: number, hz: number): [number, number][] {
   const channels: Line[][] = [
-    [[3, hz, 0.4, 20], [0.5, hz - 190, 1.1, 40]],
+    [
+      [3, hz, 0.4, 20],
+      [0.5, hz - 190, 1.1, 40],
+    ],
     [[2, hz + 4, -1.3, 25]],
   ];
   const r = Array.from({ length: points }, (): [number, number] => [0, 0]);
@@ -40,12 +43,26 @@ function autocorrelation(points: number, dwellS: number, hz: number): [number, n
 // B0 in Hz that the pipeline's _peak_B0 finds in the FIDs of autocorrelation().
 const SCANS = [
   {
-    scan: "7T", points: 22, dwellUs: 360, larmorHz: 297.223152e6,
-    b0: [[37.3, 38.11853537443111], [-121.6, -120.78110122127924], [900, 445]],
+    scan: "7T",
+    points: 22,
+    dwellUs: 360,
+    larmorHz: 297.223152e6,
+    b0: [
+      [37.3, 38.11853537443111],
+      [-121.6, -120.78110122127924],
+      [900, 445],
+    ],
   },
   {
-    scan: "3T", points: 7, dwellUs: 1060, larmorHz: 123.231706e6,
-    b0: [[37.3, 42.53949652777778], [-121.6, -116.36061658706035], [900, -38.15542585386943]],
+    scan: "3T",
+    points: 7,
+    dwellUs: 1060,
+    larmorHz: 123.231706e6,
+    b0: [
+      [37.3, 42.53949652777778],
+      [-121.6, -116.36061658706035],
+      [900, -38.15542585386943],
+    ],
   },
 ];
 
@@ -119,7 +136,11 @@ describe("fieldMapFromB0Reference", () => {
 
 describe("signalImage", () => {
   const cube = (opts: { timeDomain: boolean }) =>
-    storedCube([2, 3, 2, 4], (x, y, z, t) => (t === 0 ? [3 * (1 + x + 2 * y + 6 * z), 4 * (1 + x + 2 * y + 6 * z)] : [1e6, 0]), opts);
+    storedCube(
+      [2, 3, 2, 4],
+      (x, y, z, t) => (t === 0 ? [3 * (1 + x + 2 * y + 6 * z), 4 * (1 + x + 2 * y + 6 * z)] : [1e6, 0]),
+      opts,
+    );
   const data = async (c: SpectraCube) => {
     const buf = await (await signalImage(c))!.arrayBuffer();
     return Array.from(new Float32Array(buf, parseNifti1Header(buf).voxOffset));

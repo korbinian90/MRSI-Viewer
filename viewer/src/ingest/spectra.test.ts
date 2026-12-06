@@ -97,7 +97,9 @@ describe("checkSpectralGrids", () => {
    * bit-exact zeros, which is what end-padding a short FID looks like.
    */
   function paddedCube(T: number, support: number): SpectraCube {
-    const X = 4, Y = 4, Z = 2;
+    const X = 4,
+      Y = 4,
+      Z = 2;
     const buf = new ArrayBuffer(X * Y * Z * T * 8);
     const dv = new DataView(buf);
     for (let v = 0; v < X * Y * Z; v++) {
@@ -176,7 +178,11 @@ describe("checkSpectralGrids", () => {
       file: {
         name: "x.dcm",
         size: 10,
-        slice: () => ({ arrayBuffer: async () => { throw new Error("nope"); } }),
+        slice: () => ({
+          arrayBuffer: async () => {
+            throw new Error("nope");
+          },
+        }),
       } as unknown as File,
     });
     expect(await checkSpectralGrids(new Map([["Fits_walinet", bad]]))).toBeNull();
@@ -199,19 +205,12 @@ function enhancedMrFile(zs = [30, 35, 40]): File {
       el(0x0028, 0x0030, "DS", ascii("2\\3")), // PixelSpacing = [row, column]
     ),
   );
-  const planeOrient = sq1(
-    0x0020,
-    0x9116,
-    el(0x0020, 0x0037, "DS", ascii("1\\0\\0\\0\\1\\0")),
-  );
-  const planePos = (z: number) =>
-    sq1(0x0020, 0x9113, el(0x0020, 0x0032, "DS", ascii(`10\\20\\${z}`)));
+  const planeOrient = sq1(0x0020, 0x9116, el(0x0020, 0x0037, "DS", ascii("1\\0\\0\\0\\1\\0")));
+  const planePos = (z: number) => sq1(0x0020, 0x9113, el(0x0020, 0x0032, "DS", ascii(`10\\20\\${z}`)));
 
   // Three frames, each carrying its own geometry. The shared group is present
   // but deliberately holds none of it.
-  const frames = zs.map((z) =>
-    sqItem(bytes(planePos(z), planeOrient, pixelMeasures)),
-  );
+  const frames = zs.map((z) => sqItem(bytes(planePos(z), planeOrient, pixelMeasures)));
   const perFrame = elLong(0x5200, 0x9230, "SQ", bytes(...frames));
   const shared = sq1(0x5200, 0x9229, el(0x0008, 0x0008, "CS", ascii("DERIVED")));
 
@@ -247,7 +246,10 @@ function imageSliceFile(ipp: number[]): File {
  * Padded so (5600,0020) lands past the 4096-byte mark the scanner expects.
  */
 function spectroscopyFile(): File {
-  const X = 2, Y = 2, Z = 1, T = 4;
+  const X = 2,
+    Y = 2,
+    Z = 1,
+    T = 4;
   const f64 = (v: number) => {
     const b = new Uint8Array(8);
     new DataView(b.buffer).setFloat64(0, v, true);
@@ -289,7 +291,16 @@ function csaHeader(items: Record<string, string[]>): number[] {
   for (const name of names) {
     const nameBytes = new Array(64).fill(0);
     [...name].forEach((c, i) => (nameBytes[i] = c.charCodeAt(0)));
-    out.push(...nameBytes, ...u32(items[name].length), ...ascii("DS"), 0, 0, ...u32(3), ...u32(items[name].length), ...u32(77));
+    out.push(
+      ...nameBytes,
+      ...u32(items[name].length),
+      ...ascii("DS"),
+      0,
+      0,
+      ...u32(3),
+      ...u32(items[name].length),
+      ...u32(77),
+    );
     for (const v of items[name]) {
       const value = [...v].map((c) => c.charCodeAt(0)).concat(0);
       out.push(...u32(value.length), ...u32(value.length), ...u32(77), ...u32(value.length), ...value);
@@ -318,11 +329,15 @@ function csaSliceFile(slice: number, ipp: number[], stdTags = false): File {
     DataPointColumns: ["4"],
     PixelSpacing: ["3", "2"],
     SliceThickness: ["5"],
-    ...(stdTags ? {} : { ImagePositionPatient: ipp.map(String), ImageOrientationPatient: ["1", "0", "0", "0", "1", "0"] }),
+    ...(stdTags
+      ? {}
+      : { ImagePositionPatient: ipp.map(String), ImageOrientationPatient: ["1", "0", "0", "0", "1", "0"] }),
   });
   const dataset = bytes(
     el(0x0008, 0x0016, "UI", ascii("1.3.12.2.1107.5.9.1\0")),
-    ...(stdTags ? [el(0x0020, 0x0032, "DS", ascii(ipp.join("\\"))), el(0x0020, 0x0037, "DS", ascii("1\\0\\0\\0\\1\\0"))] : []),
+    ...(stdTags
+      ? [el(0x0020, 0x0032, "DS", ascii(ipp.join("\\"))), el(0x0020, 0x0037, "DS", ascii("1\\0\\0\\0\\1\\0"))]
+      : []),
     elLong(0x0029, 0x1110, "OB", csa.length % 2 ? [...csa, 0] : csa),
     // Filler so the data tag sits past byte 4096; zeros never match the pattern.
     elLong(0x0029, 0x1220, "OB", new Array(4300).fill(0)),
@@ -338,15 +353,22 @@ describe("classic CSA spectroscopy geometry", () => {
     expect(cube.shape).toEqual([2, 2, 2, 4]);
     // LPS steps (2, 0, 0), (0, 3, 0), (0, 0, 5); the stored (-10, -20, 30) is the in-plane edge, so the
     // first voxel's centre is half a voxel further, (-9, -18.5, 30). RAS negates x and y.
-    expect(Array.from(cube.voxelToRasMm!, (v) => v + 0)).toEqual([-2, 0, 0, 9, 0, -3, 0, 18.5, 0, 0, 5, 30, 0, 0, 0, 1]);
+    expect(Array.from(cube.voxelToRasMm!, (v) => v + 0)).toEqual([
+      -2, 0, 0, 9, 0, -3, 0, 18.5, 0, 0, 5, 30, 0, 0, 0, 1,
+    ]);
     expect(mmToCube(cube, [7, 15.5, 35])).toEqual([1, 1, 1]);
     const s = await voxelSpectrum(cube, 1, 1, 1);
     expect(Array.from(s.real)).toEqual([130, 131, 132, 133]);
   });
 
   it("takes the position and orientation from the standard tags when they are there", async () => {
-    const cube = await loadSpectraCube([csaSliceFile(1, [-10, -20, 35], true), csaSliceFile(0, [-10, -20, 30], true)], "Spectra");
-    expect(Array.from(cube.voxelToRasMm!, (v) => v + 0)).toEqual([-2, 0, 0, 9, 0, -3, 0, 18.5, 0, 0, 5, 30, 0, 0, 0, 1]);
+    const cube = await loadSpectraCube(
+      [csaSliceFile(1, [-10, -20, 35], true), csaSliceFile(0, [-10, -20, 30], true)],
+      "Spectra",
+    );
+    expect(Array.from(cube.voxelToRasMm!, (v) => v + 0)).toEqual([
+      -2, 0, 0, 9, 0, -3, 0, 18.5, 0, 0, 5, 30, 0, 0, 0, 1,
+    ]);
   });
 
   it("steps one slice thickness along the normal for a single slice", async () => {

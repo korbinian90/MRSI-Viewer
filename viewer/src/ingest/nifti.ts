@@ -52,7 +52,11 @@ export async function readNiftiHeadBuffer(file: File): Promise<ArrayBuffer> {
   }
   // The stream ends mid-member, so the reader reports a truncation error after
   // the chunks we want; take what arrived.
-  const reader = file.slice(0, 256 * 1024).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+  const reader = file
+    .slice(0, 256 * 1024)
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"))
+    .getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   let want = NIFTI_HEADER_BYTES;
@@ -130,9 +134,15 @@ function headerForms(dv: DataView, l: FormLayout, little: boolean) {
         a = Math.sqrt(a);
       }
       const rot = [
-        a * a + b * b - c * c - d * d, 2 * (b * c - a * d), 2 * (b * d + a * c),
-        2 * (b * c + a * d), a * a + c * c - b * b - d * d, 2 * (c * d - a * b),
-        2 * (b * d - a * c), 2 * (c * d + a * b), a * a + d * d - b * b - c * c,
+        a * a + b * b - c * c - d * d,
+        2 * (b * c - a * d),
+        2 * (b * d + a * c),
+        2 * (b * c + a * d),
+        a * a + c * c - b * b - d * d,
+        2 * (c * d - a * b),
+        2 * (b * d - a * c),
+        2 * (c * d + a * b),
+        a * a + d * d - b * b - c * c,
       ];
       // A qfac of -1 mirrors the third voxel axis.
       const size = [pixdim(1), pixdim(2), pixdim(3) * (pixdim(0) < 0 ? -1 : 1)];
@@ -341,7 +351,12 @@ export function writeNiftiHeader(
 }
 
 /** A float32 3D volume, x fastest, as a NIfTI file named `<name>.nii`. */
-export function float32NiftiFile(data: Float32Array, dims: [number, number, number], affine: Float64Array, name: string): File {
+export function float32NiftiFile(
+  data: Float32Array,
+  dims: [number, number, number],
+  affine: Float64Array,
+  name: string,
+): File {
   const out = new ArrayBuffer(NIFTI_HEADER_BYTES + data.length * 4);
   writeNiftiHeader(new DataView(out), dims, affine, NIFTI_FLOAT32);
   new Float32Array(out, NIFTI_HEADER_BYTES).set(data);
@@ -349,12 +364,17 @@ export function float32NiftiFile(data: Float32Array, dims: [number, number, numb
 }
 
 /** The first volume of a scalar NIfTI as float32 with its scaling applied. */
-export function firstScalarVolume(buf: ArrayBuffer, name: string): { dims: [number, number, number]; data: Float32Array } {
+export function firstScalarVolume(
+  buf: ArrayBuffer,
+  name: string,
+): { dims: [number, number, number]; data: Float32Array } {
   const h = parseNifti1Header(buf);
   const dims = spatialDims(h);
   const data = scalarValues(buf, h, dims[0] * dims[1] * dims[2]);
   if (data) return { dims, data };
   throw new Error(
-    NIFTI_READERS[h.datatype] ? `${name}: NIfTI data is truncated` : `${name}: NIfTI datatype ${h.datatype} is not a scalar image`,
+    NIFTI_READERS[h.datatype]
+      ? `${name}: NIfTI data is truncated`
+      : `${name}: NIfTI datatype ${h.datatype} is not a scalar image`,
   );
 }

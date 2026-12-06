@@ -22,12 +22,7 @@
 //    size in a display that offers nothing to contradict it.
 
 import { float32NiftiFile } from "./nifti";
-import {
-  parseCoord,
-  parseVoxelName,
-  type CoordFooter,
-  type LcmodelCoord,
-} from "./lcmodel";
+import { parseCoord, parseVoxelName, type CoordFooter, type LcmodelCoord } from "./lcmodel";
 import { matScalar, readMatFile } from "./matfile";
 import { centredAffine, invertAffine4 } from "./affine";
 import type { SpectraCube } from "./spectra";
@@ -84,10 +79,7 @@ export interface LcmodelStudyLoad {
  * leaves out either way; dropping a whole layout without a word is what this
  * choice exists to prevent.
  */
-export function chooseSpectralSource(
-  loadedSeries: number,
-  coordFiles: number,
-): "series" | "lcmodel" | "none" {
+export function chooseSpectralSource(loadedSeries: number, coordFiles: number): "series" | "lcmodel" | "none" {
   if (loadedSeries > 0) return "series";
   return coordFiles > 0 ? "lcmodel" : "none";
 }
@@ -150,18 +142,14 @@ export async function loadLcmodelStudy(
     if (clash) {
       // Overwriting would leave both files in the count while only one is
       // drawn, and nothing in the viewer could say which.
-      skipped.push(
-        `${f.name}: voxel x${v.x} y${v.y} z${v.z} already loaded from ${clash.file}`,
-      );
+      skipped.push(`${f.name}: voxel x${v.x} y${v.y} z${v.z} already loaded from ${clash.file}`);
       continue;
     }
     placed.set(key, { ...v, coord, file: f.name });
   }
 
   if (!axis || !grid || placed.size === 0) {
-    throw new Error(
-      `lcmodel: no usable .coord files (${files.length} seen, ${skipped.length} skipped)`,
-    );
+    throw new Error(`lcmodel: no usable .coord files (${files.length} seen, ${skipped.length} skipped)`);
   }
 
   const voxels = [...placed.values()];
@@ -265,9 +253,7 @@ function ppmGridOf(coord: LcmodelCoord): PpmGrid {
   const end = coord.footer.ppmEnd ?? coord.ppm[ny - 1];
   const length = Math.round((start - end) / step) + 1;
   if (length < ny || length > MAX_GRID_BINS) {
-    throw new Error(
-      `lcmodel: ${ny} ppm values do not fit a ${length}-bin ${start}..${end} ppm grid`,
-    );
+    throw new Error(`lcmodel: ${ny} ppm values do not fit a ${length}-bin ${start}..${end} ppm grid`);
   }
 
   const bins = new Int32Array(ny);
@@ -275,9 +261,7 @@ function ppmGridOf(coord: LcmodelCoord): PpmGrid {
   for (let k = 0; k < ny; k++) {
     const bin = Math.round((start - coord.ppm[k]) / step);
     if (Math.abs(start - bin * step - coord.ppm[k]) > step / 4) {
-      throw new Error(
-        `lcmodel: ppm value ${coord.ppm[k]} is off the ${step.toPrecision(4)} ppm grid`,
-      );
+      throw new Error(`lcmodel: ppm value ${coord.ppm[k]} is off the ${step.toPrecision(4)} ppm grid`);
     }
     if (bin <= prev || bin >= length) {
       throw new Error(`lcmodel: ppm value ${coord.ppm[k]} is outside the fitted range`);
@@ -344,9 +328,7 @@ async function resolveGeometry(
     return indexGrid;
   }
   if (!declared) {
-    notes.push(
-      `${parameters.name}: no Par.CSI matrix and field of view; voxel size unknown`,
-    );
+    notes.push(`${parameters.name}: no Par.CSI matrix and field of view; voxel size unknown`);
     return indexGrid;
   }
   for (let i = 0; i < 3; i++) {

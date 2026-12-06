@@ -80,15 +80,11 @@ export function renderSpectrumSvg(input: SvgInput): string {
 
   const xLo = Math.min(input.ppmRange[0], input.ppmRange[1]);
   const xHi = Math.max(input.ppmRange[0], input.ppmRange[1]);
-  const [yLo, yHi] = input.yRange[0] <= input.yRange[1]
-    ? input.yRange
-    : [input.yRange[1], input.yRange[0]];
+  const [yLo, yHi] = input.yRange[0] <= input.yRange[1] ? input.yRange : [input.yRange[1], input.yRange[0]];
 
   // x runs high → low (MRS convention): higher ppm on the left.
-  const xPx = (ppm: number): number =>
-    margin.left + (plotW * (xHi - ppm)) / (xHi - xLo);
-  const yPx = (y: number): number =>
-    margin.top + (plotH * (yHi - y)) / (yHi - yLo);
+  const xPx = (ppm: number): number => margin.left + (plotW * (xHi - ppm)) / (xHi - xLo);
+  const yPx = (y: number): number => margin.top + (plotH * (yHi - y)) / (yHi - yLo);
 
   // ----- traces ----------------------------------------------------------
   const ppm = input.ppm;
@@ -165,9 +161,12 @@ export function renderSpectrumSvg(input: SvgInput): string {
   const yLabel = `<text x="${r(18)}" y="${r(margin.top + plotH / 2)}" font-size="${axisLabelFs}" fill="${p.text}" text-anchor="middle" font-family="system-ui, sans-serif" transform="rotate(-90 18 ${r(margin.top + plotH / 2)})">Signal (a.u.)</text>`;
 
   // ----- title ----------------------------------------------------------
-  const titleText = input.title && input.title.trim()
-    ? input.title
-    : (input.voxel ? `voxel (${input.voxel.x}, ${input.voxel.y}, ${input.voxel.z})` : "");
+  const titleText =
+    input.title && input.title.trim()
+      ? input.title
+      : input.voxel
+        ? `voxel (${input.voxel.x}, ${input.voxel.y}, ${input.voxel.z})`
+        : "";
   const titleFs = fs + 2;
   const titleEl = titleText
     ? `<text x="${r(margin.left)}" y="${r(margin.top - 14)}" font-size="${titleFs}" fill="${p.text}" font-family="system-ui, sans-serif" font-weight="600">${escapeText(titleText)}</text>`
@@ -244,8 +243,5 @@ export function renderSpectrumSvg(input: SvgInput): string {
 }
 
 function escapeText(s: string): string {
-  return s.replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;");
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

@@ -6,10 +6,15 @@ import { mapLabels } from "../ui/mapSources";
 
 const IDENTITY = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
-function scalarMap(dims: [number, number, number], affine: Float64Array, value: (i: number, j: number, k: number) => number): FieldMap {
+function scalarMap(
+  dims: [number, number, number],
+  affine: Float64Array,
+  value: (i: number, j: number, k: number) => number,
+): FieldMap {
   const [X, Y, Z] = dims;
   const hz = new Float32Array(X * Y * Z);
-  for (let k = 0; k < Z; k++) for (let j = 0; j < Y; j++) for (let i = 0; i < X; i++) hz[(k * Y + j) * X + i] = value(i, j, k);
+  for (let k = 0; k < Z; k++)
+    for (let j = 0; j < Y; j++) for (let i = 0; i < X; i++) hz[(k * Y + j) * X + i] = value(i, j, k);
   return { name: "NAA", dims, hz, rasMmToVoxel: invertAffine4(affine) };
 }
 
@@ -44,14 +49,18 @@ describe("maskMapName", () => {
         { key: "b", names: ["Cr_walrus_spreg", "NAA_walrus_spreg", "B0map_Hz"] },
       ]),
     ).toBe("NAA_walrus_spreg");
-    expect(pick([{ key: "a", names: ["proto_Cr_walrus_phive", "proto_NAA_walrus_phive", "proto_NAA_crlb_walrus_phive (DICOM)"] }])).toBe(
-      "proto_NAA_walrus_phive",
-    );
+    expect(
+      pick([
+        { key: "a", names: ["proto_Cr_walrus_phive", "proto_NAA_walrus_phive", "proto_NAA_crlb_walrus_phive (DICOM)"] },
+      ]),
+    ).toBe("proto_NAA_walrus_phive");
   });
 
   it("falls back to total creatine, then to the first amplitude map", () => {
     expect(pick([{ key: "a", names: ["Glu_walrus", "Cr+PCr_walrus"] }])).toBe("Cr+PCr_walrus");
-    expect(pick([{ key: "a", names: ["proto_Glu_walrus_phive", "proto_tCr_walrus_phive"] }])).toBe("proto_tCr_walrus_phive");
+    expect(pick([{ key: "a", names: ["proto_Glu_walrus_phive", "proto_tCr_walrus_phive"] }])).toBe(
+      "proto_tCr_walrus_phive",
+    );
     expect(pick([{ key: "a", names: ["Glu_walrus", "Asp_walrus"] }])).toBe("Asp_walrus");
     expect(pick([{ key: "a", names: ["B0map_Hz"] }])).toBeNull();
   });

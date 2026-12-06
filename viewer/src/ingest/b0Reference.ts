@@ -128,10 +128,7 @@ export async function fieldMapFromB0Reference(
 
 /** An image of the signal, the size of every voxel's first FID point, for a
  *  study without any image. Null when the cube is no FID or has no geometry. */
-export async function signalImage(
-  cube: SpectraCube,
-  stop: () => boolean = () => false,
-): Promise<File | null> {
+export async function signalImage(cube: SpectraCube, stop: () => boolean = () => false): Promise<File | null> {
   const [X, Y, Z, T] = cube.shape;
   if (!cube.isTimeDomain || !cube.voxelToRasMm) return null;
   // The first point of an autocorrelation is a power.

@@ -17,7 +17,11 @@ function block(values: number[]): string[] {
   const lines: string[] = [];
   for (let i = 0; i < values.length; i += 10) {
     lines.push(
-      "  " + values.slice(i, i + 10).map((v) => v.toExponential(5).padStart(13)).join(" "),
+      "  " +
+        values
+          .slice(i, i + 10)
+          .map((v) => v.toExponential(5).padStart(13))
+          .join(" "),
     );
   }
   return lines;
@@ -30,10 +34,7 @@ function series(ny: number, f: (i: number) => number): number[] {
 /** A structurally faithful .coord with an arbitrary NY, ending in the
  *  diagnostic table that closes a real file. */
 function makeCoord(ny: number, over: Overrides = {}, name = "NoName_x07_y07_z03"): string {
-  const conc = over.concentrationRows ?? [
-    " 1.22E-05  85%   0.000 Glc",
-    "    0.000 999%   0.500 NAA",
-  ];
+  const conc = over.concentrationRows ?? [" 1.22E-05  85%   0.000 Glc", "    0.000 999%   0.500 NAA"];
   const lines = [
     " LCModel (Version 6.3-1R) Copyright: S.W. Provencher.",
     ` ${name}`,
@@ -147,11 +148,7 @@ describe("parseCoord", () => {
     // spectrum.
     const c = parseCoord(
       makeCoord(4, {
-        concentrationRows: [
-          " ******** 85%   0.000 Glc",
-          "    0.000 999% NAA",
-          " nonsense",
-        ],
+        concentrationRows: [" ******** 85%   0.000 Glc", "    0.000 999% NAA", " nonsense"],
       }),
     );
     expect(Array.from(c.data)).toEqual([1, 2, 3, 4]);
@@ -166,18 +163,14 @@ describe("parseCoord", () => {
       sdPercent: 999,
       ratio: NaN,
     });
-    expect(c.concentrationWarnings).toEqual([
-      'unreadable concentration row "nonsense"',
-    ]);
+    expect(c.concentrationWarnings).toEqual(['unreadable concentration row "nonsense"']);
   });
 
   it("names the section a file is missing", () => {
     expect(() => parseCoord(makeCoord(4, { dropBackground: true }))).toThrow(
       /missing the "NY background values follow" section/,
     );
-    expect(() => parseCoord("not a coord file\nat all\nreally\n")).toThrow(
-      /missing the "concentration table" section/,
-    );
+    expect(() => parseCoord("not a coord file\nat all\nreally\n")).toThrow(/missing the "concentration table" section/);
   });
 });
 

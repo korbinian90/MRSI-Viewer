@@ -53,7 +53,12 @@ describe("dataArrays", () => {
 describe("drawOrder", () => {
   it("draws by layer and keeps the given order within a layer", () => {
     const t = (key: string, layer: number) => ({ key, layer });
-    expect(drawOrder([t("main", 1), t("other", 0), t("fit", 2), t("raw", 0)]).map((x) => x.key)).toEqual(["other", "raw", "main", "fit"]);
+    expect(drawOrder([t("main", 1), t("other", 0), t("fit", 2), t("raw", 0)]).map((x) => x.key)).toEqual([
+      "other",
+      "raw",
+      "main",
+      "fit",
+    ]);
   });
 });
 
@@ -65,13 +70,22 @@ describe("dragRanges", () => {
   const H = 50;
 
   it("takes a sideways drag as a ppm section only", () => {
-    expect(dragRanges({ left: 20, top: 0, width: 40, height: H }, W, H, xAt, yAt)).toEqual({ ppm: [4, 2], signal: null });
+    expect(dragRanges({ left: 20, top: 0, width: 40, height: H }, W, H, xAt, yAt)).toEqual({
+      ppm: [4, 2],
+      signal: null,
+    });
   });
   it("takes an up-or-down drag as a signal range only", () => {
-    expect(dragRanges({ left: 0, top: 10, width: W, height: 20 }, W, H, xAt, yAt)).toEqual({ ppm: null, signal: [-2, 6] });
+    expect(dragRanges({ left: 0, top: 10, width: W, height: 20 }, W, H, xAt, yAt)).toEqual({
+      ppm: null,
+      signal: [-2, 6],
+    });
   });
   it("takes a diagonal box as both", () => {
-    expect(dragRanges({ left: 20, top: 10, width: 40, height: 20 }, W, H, xAt, yAt)).toEqual({ ppm: [4, 2], signal: [-2, 6] });
+    expect(dragRanges({ left: 20, top: 10, width: 40, height: 20 }, W, H, xAt, yAt)).toEqual({
+      ppm: [4, 2],
+      signal: [-2, 6],
+    });
   });
   it("ignores a click", () => {
     expect(dragRanges({ left: 20, top: 0, width: 3, height: H }, W, H, xAt, yAt)).toEqual({ ppm: null, signal: null });

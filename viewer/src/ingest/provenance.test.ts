@@ -20,10 +20,34 @@ import {
 const ECODE44: NiftiMrsProvenance = {
   conversionMethod: "deepMRSI",
   processingApplied: [
-    { Time: "2026-09-11T10:05:18+00:00", Program: "deepMRSI", Version: "0.1", Method: "Coil combination", Details: "MUSICAL (mrs_utils.coil_combine)" },
-    { Time: "2026-09-11T10:05:18+00:00", Program: "deepMRSI", Version: "0.1", Method: "B0 correction", Details: "applied by the caller before this pipeline" },
-    { Time: "2026-09-11T10:05:18+00:00", Program: "deepMRSI", Version: "0.1", Method: "Spectral fitting", Details: "gpufit, 7T basis set" },
-    { Time: "2026-09-11T10:05:18+00:00", Program: "deepMRSI", Version: "0.1", Method: "Brain masking", Details: "external mask" },
+    {
+      Time: "2026-09-11T10:05:18+00:00",
+      Program: "deepMRSI",
+      Version: "0.1",
+      Method: "Coil combination",
+      Details: "MUSICAL (mrs_utils.coil_combine)",
+    },
+    {
+      Time: "2026-09-11T10:05:18+00:00",
+      Program: "deepMRSI",
+      Version: "0.1",
+      Method: "B0 correction",
+      Details: "applied by the caller before this pipeline",
+    },
+    {
+      Time: "2026-09-11T10:05:18+00:00",
+      Program: "deepMRSI",
+      Version: "0.1",
+      Method: "Spectral fitting",
+      Details: "gpufit, 7T basis set",
+    },
+    {
+      Time: "2026-09-11T10:05:18+00:00",
+      Program: "deepMRSI",
+      Version: "0.1",
+      Method: "Brain masking",
+      Details: "external mask",
+    },
   ],
 };
 
@@ -150,22 +174,18 @@ describe("fromMetaJson", () => {
   });
 
   it("names the WALRUS model and the L2 beta", () => {
-    expect(
-      fromMetaJson({ settings: { walrus: true, walrus_model: "7T_Final" } }).flags
-        .waterLipidRemoval,
-    ).toBe("WALRUS model 7T_Final");
-    expect(
-      fromMetaJson({ settings: { walrus: false, lipidSuppression_beta: 1e-5 } }).flags
-        .waterLipidRemoval,
-    ).toBe("L2, beta=0.00001");
+    expect(fromMetaJson({ settings: { walrus: true, walrus_model: "7T_Final" } }).flags.waterLipidRemoval).toBe(
+      "WALRUS model 7T_Final",
+    );
+    expect(fromMetaJson({ settings: { walrus: false, lipidSuppression_beta: 1e-5 } }).flags.waterLipidRemoval).toBe(
+      "L2, beta=0.00001",
+    );
   });
 
   // Current builds write walrus keys; studies from before the rename carry walinet.
   it.each(["walrus", "walinet"])("reads the %s keys on their own", (k) => {
     const removal = (meta: unknown) => fromMetaJson(meta).flags.waterLipidRemoval;
-    expect(removal({ settings: { [k]: true, [`${k}_model`]: "7T_Final" } })).toBe(
-      "WALRUS model 7T_Final",
-    );
+    expect(removal({ settings: { [k]: true, [`${k}_model`]: "7T_Final" } })).toBe("WALRUS model 7T_Final");
     expect(removal({ settings: { [k]: false } })).toBe("none");
     expect(removal({ [`${k}_applied`]: true })).toBe("WALRUS");
     expect(removal({ [`${k}_applied`]: false })).toBe("none");
@@ -173,9 +193,7 @@ describe("fromMetaJson", () => {
 
   it("prefers the walrus key where both spellings are present", () => {
     const removal = (meta: unknown) => fromMetaJson(meta).flags.waterLipidRemoval;
-    expect(removal({ settings: { walrus: false, walinet: true, walinet_model: "7T_Final" } })).toBe(
-      "none",
-    );
+    expect(removal({ settings: { walrus: false, walinet: true, walinet_model: "7T_Final" } })).toBe("none");
     expect(
       removal({
         settings: { walrus: true, walinet: false, walrus_model: "7T_v2", walinet_model: "7T_Final" },
@@ -184,9 +202,7 @@ describe("fromMetaJson", () => {
     expect(removal({ walrus_applied: true, walinet_applied: false })).toBe("WALRUS");
     expect(removal({ walrus_applied: false, walinet_applied: true })).toBe("none");
     // A model under the former name still names the model.
-    expect(removal({ settings: { walrus: true, walinet_model: "7T_Final" } })).toBe(
-      "WALRUS model 7T_Final",
-    );
+    expect(removal({ settings: { walrus: true, walinet_model: "7T_Final" } })).toBe("WALRUS model 7T_Final");
     // The settings beat the top-level record, whatever the spelling.
     expect(removal({ settings: { walinet: true }, walrus_applied: false })).toBe("WALRUS");
   });
@@ -203,9 +219,7 @@ describe("parseIsmrmrdMeta", () => {
     const m = parseIsmrmrdMeta(ISMRMRD_XML);
     expect(m.get("ImageProcessingHistory")).toEqual(["ICE", "FIRE", "WALINET"]);
     expect(m.get("SequenceDescriptionAdditional")).toEqual(["NAA_walinet"]);
-    expect(m.get("ImageComments")).toEqual([
-      "MRSI pipeline (not for clinical use) | Deep-CRT-MRSI-dev",
-    ]);
+    expect(m.get("ImageComments")).toEqual(["MRSI pipeline (not for clinical use) | Deep-CRT-MRSI-dev"]);
   });
 });
 
@@ -218,9 +232,7 @@ describe("versionFromImageComments", () => {
 
   it("keeps a version that holds spaces, up to the next separator", () => {
     expect(
-      versionFromImageComments(
-        "MRSI pipeline (not for clinical use) | Deep-CRT-MRSI-2026-09-14 main 1a2b3c4",
-      ),
+      versionFromImageComments("MRSI pipeline (not for clinical use) | Deep-CRT-MRSI-2026-09-14 main 1a2b3c4"),
     ).toBe("Deep-CRT-MRSI 2026-09-14 main 1a2b3c4");
   });
 });
@@ -287,9 +299,7 @@ describe("fromDicom", () => {
   it("reads a per-step record that names WALRUS by its former name", () => {
     const old = HISTORY_SPREG.map((t) => t.replace(/^WALRUS:/, "WALINET:"));
     expect(old[3]).toBe("WALINET:7T_Final@a1b2c3d4,297.2MHz");
-    expect(fromDicom({ processingHistory: old }).flags).toEqual(
-      fromDicom({ processingHistory: HISTORY_SPREG }).flags,
-    );
+    expect(fromDicom({ processingHistory: old }).flags).toEqual(fromDicom({ processingHistory: HISTORY_SPREG }).flags);
   });
 
   it("reads absent steps as no, not as unknown", () => {
@@ -424,13 +434,7 @@ describe("buildProvenance", () => {
     const rec = buildProvenance({ dicom: DICOM_MAP, names: ["Spectra_walinet", "NAA_walinet"] });
     expect(rec.source).toBe("dicom");
     expect(rec.flags).toEqual({ waterLipidRemoval: "WALRUS", pipelineVersion: "Deep-CRT-MRSI 1.4" });
-    expect(rec.notRecorded).toEqual([
-      "B0 correction",
-      "fitter",
-      "basis set",
-      "source file",
-      "git state",
-    ]);
+    expect(rec.notRecorded).toEqual(["B0 correction", "fitter", "basis set", "source file", "git state"]);
   });
 
   it("uses the names when nothing else is there", () => {

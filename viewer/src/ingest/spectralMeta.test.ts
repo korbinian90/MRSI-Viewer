@@ -25,15 +25,19 @@ describe("spectralMetaFrom", () => {
   });
 
   it("lets a 2H study override every axis field", () => {
-    const d = spectralMetaFrom(null, {
-      SW_Hz: 5000,
-      larmor_MHz: 45.6,
-      central_voxel_peak_ppm: 4.8,
-      isTimeDomain: true,
-      ppmIncreasesWithIndex: false,
-      imagSign: -1,
-      fovMm: 220,
-    }, "DMI");
+    const d = spectralMetaFrom(
+      null,
+      {
+        SW_Hz: 5000,
+        larmor_MHz: 45.6,
+        central_voxel_peak_ppm: 4.8,
+        isTimeDomain: true,
+        ppmIncreasesWithIndex: false,
+        imagSign: -1,
+        fovMm: 220,
+      },
+      "DMI",
+    );
     expect(d.spectralWidthHz).toBe(5000);
     expect(d.spectrometerFrequencyMhz).toBe(45.6);
     expect(d.referencePpm).toBe(4.8);
@@ -60,11 +64,7 @@ describe("spectralMetaFrom", () => {
   });
 
   it("tolerates absent, null and wrongly typed documents", () => {
-    const d = spectralMetaFrom(
-      { dwelltime_ns: 360000, signal_length: "558", interval_a: null },
-      META_7T,
-      "Spectra",
-    );
+    const d = spectralMetaFrom({ dwelltime_ns: 360000, signal_length: "558", interval_a: null }, META_7T, "Spectra");
     expect(d.signalLength).toBeUndefined();
     expect(d.intervalA).toBeUndefined();
     expect(d.spectralWidthHz).toBeCloseTo(1e9 / 360000, 6);

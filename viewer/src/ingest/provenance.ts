@@ -129,8 +129,7 @@ interface SourceRecord {
 
 type Json = Record<string, unknown>;
 
-const str = (v: unknown): string | undefined =>
-  typeof v === "string" && v.length > 0 ? v : undefined;
+const str = (v: unknown): string | undefined => (typeof v === "string" && v.length > 0 ? v : undefined);
 const obj = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
 /** The first of `keys` that holds a boolean in `o`. */
 const bool = (o: Json, ...keys: string[]): boolean | undefined => {
@@ -183,9 +182,7 @@ export function fromNiftiMrs(h: NiftiMrsProvenance | null | undefined): SourceRe
   const steps = stepsFromNiftiMrs(h.processingApplied);
   const flags = flagsFromSteps(steps);
   if (h.softwareVersions) {
-    flags.pipelineVersion = h.conversionMethod
-      ? `${h.conversionMethod} ${h.softwareVersions}`
-      : h.softwareVersions;
+    flags.pipelineVersion = h.conversionMethod ? `${h.conversionMethod} ${h.softwareVersions}` : h.softwareVersions;
   }
   if (h.originalFile?.[0]) flags.sourceFile = h.originalFile[0];
   return { steps, flags };
@@ -203,8 +200,7 @@ export function fromMetaJson(meta: unknown): SourceRecord {
   else if (typeof settings.b0_correction === "boolean") flags.b0Corrected = settings.b0_correction;
 
   // Studies from before the rename carry the walinet spellings of these keys.
-  const walrus =
-    bool(settings, "walrus", "walinet") ?? bool(m, "walrus_applied", "walinet_applied");
+  const walrus = bool(settings, "walrus", "walinet") ?? bool(m, "walrus_applied", "walinet_applied");
   const beta = Number(settings.lipidSuppression_beta ?? m.lipidSuppression_beta ?? 0);
   if (walrus === true) {
     const model = str(settings.walrus_model) ?? str(settings.walinet_model);
@@ -403,11 +399,7 @@ function suppressionIs(value: string | undefined, variant: Variant): boolean {
 /** True when at least one source said something. */
 export function hasProvenance(rec: ProvenanceRecord | null | undefined): boolean {
   if (!rec) return false;
-  return (
-    rec.steps.length > 0 ||
-    rec.series.length > 0 ||
-    Object.values(rec.flags).some((v) => v !== undefined)
-  );
+  return rec.steps.length > 0 || rec.series.length > 0 || Object.values(rec.flags).some((v) => v !== undefined);
 }
 
 export const PROVENANCE_SOURCE_LABELS: Record<ProvenanceSource, string> = {

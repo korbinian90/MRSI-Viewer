@@ -103,7 +103,10 @@
     opacity: 0;
     visibility: hidden;
     transform: translateY(-3px);
-    transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s;
+    transition:
+      opacity 0.12s ease,
+      transform 0.12s ease,
+      visibility 0.12s;
   }
   .version-badge:hover .popover,
   .version-badge:focus-within .popover {

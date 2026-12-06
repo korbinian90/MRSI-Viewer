@@ -1,11 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  ppmAxis,
-  ppmAxisParams,
-  resampleOntoPpm,
-  voxelSpectrum,
-  type SpectraCube,
-} from "./spectra";
+import { ppmAxis, ppmAxisParams, resampleOntoPpm, voxelSpectrum, type SpectraCube } from "./spectra";
 
 // Typical 7T acquisition constants: dwelltime 360000 ns, 297.223001 MHz,
 // water at 4.7 ppm.
@@ -105,12 +99,7 @@ describe("storage conventions agree on physical frequency", () => {
 
     // The pipeline stores fftshift(fft(conj(fid))), read back with ppm rising.
     const [cre, cim] = tone(T, k0, true);
-    const stored = await voxelSpectrum(
-      cubeOf(cre, cim, { isTimeDomain: true, ppmIncreasesWithIndex: false }),
-      0,
-      0,
-      0,
-    );
+    const stored = await voxelSpectrum(cubeOf(cre, cim, { isTimeDomain: true, ppmIncreasesWithIndex: false }), 0, 0, 0);
     const asSpectrum = cubeOf(stored.real, stored.imag, { ppmIncreasesWithIndex: true });
 
     const viaFid = peakPpm(magnitude(fromFid), ppmAxis(asFid));
@@ -148,7 +137,9 @@ describe("model-window overlays", () => {
   });
 
   it("spans exactly the fitted window", () => {
-    const ax = ppmAxis(cubeOf(new Float32Array(137), new Float32Array(137), { ...WINDOW, ppmIncreasesWithIndex: true }));
+    const ax = ppmAxis(
+      cubeOf(new Float32Array(137), new Float32Array(137), { ...WINDOW, ppmIncreasesWithIndex: true }),
+    );
     expect(ax[0]).toBeCloseTo(1.82, 2);
     expect(ax[136]).toBeCloseTo(4.1, 2);
   });

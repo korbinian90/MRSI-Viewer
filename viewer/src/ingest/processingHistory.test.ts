@@ -274,9 +274,7 @@ describe("describeStep", () => {
     expect(words("L2:0.1")).toEqual({ label: "Lipid suppression (L2)", text: "applied, beta 0.1", absent: false });
     expect(words("L2:off").text).toBe("not applied, not requested");
     expect(words("L2:off,branch").text).toBe("not applied, this series comes from another branch of the run");
-    expect(words("L2:off,already-combined").text).toBe(
-      "not applied, skipped, the input was already coil-combined",
-    );
+    expect(words("L2:off,already-combined").text).toBe("not applied, skipped, the input was already coil-combined");
   });
 
   it("names the fitter, basis and uncertainty kind", () => {

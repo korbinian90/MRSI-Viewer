@@ -71,7 +71,10 @@ function fid(acquired: number, n: number): C {
     let r = 0;
     let s = 0;
     if (i < acquired) {
-      for (const [hz, amp] of [[-400.7, 1], [311.2, 0.6]]) {
+      for (const [hz, amp] of [
+        [-400.7, 1],
+        [311.2, 0.6],
+      ]) {
         const decay = amp * Math.exp(-i / 20);
         r += decay * Math.cos(2 * Math.PI * hz * i * dt);
         s += decay * Math.sin(2 * Math.PI * hz * i * dt);
@@ -117,7 +120,10 @@ describe("shiftSpectrum", () => {
 
   // [acquired, stored length]: a power of two with zero-fill, and a length
   // that is not one, both as the scanner reconstruction pads a whole FID.
-  for (const [acquired, n] of [[48, 64], [40, 60]]) {
+  for (const [acquired, n] of [
+    [48, 64],
+    [40, 60],
+  ]) {
     it(`matches the pipeline's correction of a NIfTI spectrum, ${acquired} points in ${n}`, () => {
       // Written as fftshift(fft(conj(fid))): ppm rises with the index.
       const f = fid(acquired, n);
@@ -202,7 +208,14 @@ describe("seriesB0", () => {
   });
 
   it("takes suppressed and fitted series as corrected", () => {
-    for (const n of ["Spectra_walrus", "Spectra_walinet", "Spectra_L2", "Spectra_window", "Fits_walrus_phive", "Baselines"]) {
+    for (const n of [
+      "Spectra_walrus",
+      "Spectra_walinet",
+      "Spectra_L2",
+      "Spectra_window",
+      "Fits_walrus_phive",
+      "Baselines",
+    ]) {
       expect(seriesB0(n)).toEqual({ corrected: true, basis: "name" });
     }
   });

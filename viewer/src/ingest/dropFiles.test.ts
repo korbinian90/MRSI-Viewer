@@ -1,9 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  assignRelativePath,
-  collectFilesFromEntries,
-  filesFromDataTransfer,
-} from "./dropFiles";
+import { assignRelativePath, collectFilesFromEntries, filesFromDataTransfer } from "./dropFiles";
 
 // --- Fake FileSystem* entries (structural; no real DOM) ----------------------
 
@@ -42,22 +38,14 @@ describe("assignRelativePath", () => {
 describe("collectFilesFromEntries", () => {
   it("recurses directories and mirrors fullPath onto webkitRelativePath", async () => {
     const tree = [
-      dirEntry("/study", [
-        [fileEntry("/study/a.dcm"), dirEntry("/study/sub", [[fileEntry("/study/sub/b.dcm")]])],
-      ]),
+      dirEntry("/study", [[fileEntry("/study/a.dcm"), dirEntry("/study/sub", [[fileEntry("/study/sub/b.dcm")]])]]),
     ];
     const files = await collectFilesFromEntries(tree);
-    expect(files.map((f) => f.webkitRelativePath).sort()).toEqual([
-      "study/a.dcm",
-      "study/sub/b.dcm",
-    ]);
+    expect(files.map((f) => f.webkitRelativePath).sort()).toEqual(["study/a.dcm", "study/sub/b.dcm"]);
   });
 
   it("drains a directory reader across multiple batches", async () => {
-    const dir = dirEntry("/d", [
-      [fileEntry("/d/1.dcm"), fileEntry("/d/2.dcm")],
-      [fileEntry("/d/3.dcm")],
-    ]);
+    const dir = dirEntry("/d", [[fileEntry("/d/1.dcm"), fileEntry("/d/2.dcm")], [fileEntry("/d/3.dcm")]]);
     const files = await collectFilesFromEntries([dir]);
     expect(files.length).toBe(3);
   });
@@ -98,7 +86,9 @@ describe("collectFilesFromEntries — drains each reader before recursing", () =
             }, 0);
           },
           hasMore: () => !broken && idx < batches.length,
-          markBroken: () => { broken = true; },
+          markBroken: () => {
+            broken = true;
+          },
         };
         return reader;
       },

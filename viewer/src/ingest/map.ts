@@ -151,7 +151,5 @@ export const FAVOURITE_COLORMAPS = ["actc", "hsv", "jet", "nih", "turbo", "x_rai
  *  Names are matched case-insensitively and returned as NiiVue spells them. */
 export function favouriteColormaps(all: string[]): string[] {
   const byLower = new Map(all.map((n) => [n.toLowerCase(), n]));
-  return FAVOURITE_COLORMAPS.map((f) => byLower.get(f)).filter(
-    (n): n is string => n !== undefined,
-  );
+  return FAVOURITE_COLORMAPS.map((f) => byLower.get(f)).filter((n): n is string => n !== undefined);
 }

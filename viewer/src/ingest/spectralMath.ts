@@ -28,10 +28,7 @@ export function rotatedProjection(
 
 /** Ppm extent `[hi, lo]` of the samples above the noise floor, or null when the
  *  trace is empty, all-zero, or the extent is too small to be useful. */
-export function activePpmRange(
-  ax: Float32Array,
-  probe: Float32Array | null,
-): [number, number] | null {
+export function activePpmRange(ax: Float32Array, probe: Float32Array | null): [number, number] | null {
   if (!probe || probe.length === 0) return null;
   let maxAbs = 0;
   for (let i = 0; i < probe.length; i++) {
@@ -45,9 +42,7 @@ export function activePpmRange(
   // zero padding is trimmed. Three consecutive samples guard against a spike.
   const threshold = maxAbs * 1e-6;
   const live = (i: number) =>
-    Math.abs(probe[i]) > threshold &&
-    Math.abs(probe[i + 1]) > threshold &&
-    Math.abs(probe[i + 2]) > threshold;
+    Math.abs(probe[i]) > threshold && Math.abs(probe[i + 1]) > threshold && Math.abs(probe[i + 2]) > threshold;
 
   let s = 0;
   while (s < probe.length - 2 && !live(s)) s++;

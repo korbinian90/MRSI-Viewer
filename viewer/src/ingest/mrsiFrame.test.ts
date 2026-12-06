@@ -13,15 +13,27 @@ import {
 import { applyAffine, invertAffine4, multiplyAffine } from "./affine";
 
 const affine = (rows: number[][]) => new Float64Array([...rows.flat(), 0, 0, 0, 1]);
-const apply = (m: Float64Array, p: number[]) => [0, 1, 2].map((r) => m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3]);
+const apply = (m: Float64Array, p: number[]) =>
+  [0, 1, 2].map((r) => m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3]);
 
 /** 3 mm MRSI grid, axis aligned with x flipped, 8 x 6 x 3 voxels. */
-const MRSI: Grid = { affine: affine([[-3, 0, 0, 12], [0, 3, 0, -9], [0, 0, 4, -4]]), dims: [8, 6, 3] };
+const MRSI: Grid = {
+  affine: affine([
+    [-3, 0, 0, 12],
+    [0, 3, 0, -9],
+    [0, 0, 4, -4],
+  ]),
+  dims: [8, 6, 3],
+};
 
 /** 1 mm base image tilted 10 degrees about x, 20 x 22 x 16 voxels. */
 const t = (10 * Math.PI) / 180;
 const BASE: Grid = {
-  affine: affine([[1, 0, 0, -10], [0, Math.cos(t), -Math.sin(t), -11], [0, Math.sin(t), Math.cos(t), -8]]),
+  affine: affine([
+    [1, 0, 0, -10],
+    [0, Math.cos(t), -Math.sin(t), -11],
+    [0, Math.sin(t), Math.cos(t), -8],
+  ]),
   dims: [20, 22, 16],
 };
 
@@ -36,12 +48,30 @@ describe("nearestOdd", () => {
 
 describe("sameAxes", () => {
   it("accepts permuted and flipped axes and rejects a tilt", () => {
-    expect(sameAxes(MRSI.affine, affine([[0, 2, 0, 0], [5, 0, 0, 0], [0, 0, -1, 0]]))).toBe(true);
+    expect(
+      sameAxes(
+        MRSI.affine,
+        affine([
+          [0, 2, 0, 0],
+          [5, 0, 0, 0],
+          [0, 0, -1, 0],
+        ]),
+      ),
+    ).toBe(true);
     expect(sameAxes(BASE.affine, MRSI.affine)).toBe(false);
   });
   it("rejects a tilt of half a degree", () => {
     const r = (0.5 * Math.PI) / 180;
-    expect(sameAxes(affine([[1, 0, 0, 0], [0, Math.cos(r), -Math.sin(r), 0], [0, Math.sin(r), Math.cos(r), 0]]), MRSI.affine)).toBe(false);
+    expect(
+      sameAxes(
+        affine([
+          [1, 0, 0, 0],
+          [0, Math.cos(r), -Math.sin(r), 0],
+          [0, Math.sin(r), Math.cos(r), 0],
+        ]),
+        MRSI.affine,
+      ),
+    ).toBe(false);
   });
 });
 
@@ -60,7 +90,12 @@ describe("frameGrid", () => {
     const p = apply(invertAffine4(g.affine)!, apply(MRSI.affine, [2, 3, 1]));
     for (const v of p) expect(Math.abs(v - Math.round(v))).toBeLessThan(1e-9);
     for (const k of [0, 5, g.dims[2] - 1]) {
-      const ks = [[0, 0], [g.dims[0] - 1, 0], [0, g.dims[1] - 1], [7, 9]].map(([i, j]) => toMrsi([i, j, k])[2]);
+      const ks = [
+        [0, 0],
+        [g.dims[0] - 1, 0],
+        [0, g.dims[1] - 1],
+        [7, 9],
+      ].map(([i, j]) => toMrsi([i, j, k])[2]);
       for (const v of ks) expect(v).toBeCloseTo(ks[0], 9);
     }
   });
@@ -90,7 +125,9 @@ describe("resample", () => {
     const f = (mm: number[]) => 2 * mm[0] - 3 * mm[1] + 0.5 * mm[2] + 7;
     const [X, Y, Z] = BASE.dims;
     const data = new Float32Array(X * Y * Z);
-    for (let z = 0; z < Z; z++) for (let y = 0; y < Y; y++) for (let x = 0; x < X; x++) data[(z * Y + y) * X + x] = f(apply(BASE.affine, [x, y, z]));
+    for (let z = 0; z < Z; z++)
+      for (let y = 0; y < Y; y++)
+        for (let x = 0; x < X; x++) data[(z * Y + y) * X + x] = f(apply(BASE.affine, [x, y, z]));
     const g = frameGrid(MRSI, BASE);
     const out = resample(data, BASE, g);
     const toBase = invertAffine4(BASE.affine)!;
@@ -135,7 +172,11 @@ describe("unrotation", () => {
   const tilted = (deg: number): Grid => {
     const a = (deg * Math.PI) / 180;
     return {
-      affine: affine([[-3, 0, 0, 20], [0, 3 * Math.cos(a), -5 * Math.sin(a), -15], [0, 3 * Math.sin(a), 5 * Math.cos(a), 10]]),
+      affine: affine([
+        [-3, 0, 0, 20],
+        [0, 3 * Math.cos(a), -5 * Math.sin(a), -15],
+        [0, 3 * Math.sin(a), 5 * Math.cos(a), 10],
+      ]),
       dims: [10, 12, 4],
     };
   };
@@ -145,7 +186,11 @@ describe("unrotation", () => {
     const r = unrotation(grid)!;
     const shown = multiplyAffine(r, grid.affine);
     // Each voxel axis along its nearest world axis and direction, sizes kept.
-    const straight = affine([[-3, 0, 0, 0], [0, 3, 0, 0], [0, 0, 5, 0]]);
+    const straight = affine([
+      [-3, 0, 0, 0],
+      [0, 3, 0, 0],
+      [0, 0, 5, 0],
+    ]);
     [0, 1, 2, 4, 5, 6, 8, 9, 10].forEach((i) => expect(shown[i]).toBeCloseTo(straight[i], 9));
     expect(det(r)).toBeCloseTo(1, 9);
     const centre = [4.5, 5.5, 1.5];
@@ -167,7 +212,14 @@ describe("unrotation", () => {
   });
 
   it("only turns a sheared grid, keeping distances", () => {
-    const r = unrotation({ affine: affine([[2, 1, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0]]), dims: [4, 4, 4] })!;
+    const r = unrotation({
+      affine: affine([
+        [2, 1, 0, 0],
+        [0, 2, 0, 0],
+        [0, 0, 2, 0],
+      ]),
+      dims: [4, 4, 4],
+    })!;
     const a = applyAffine(r, [10, -3, 7]);
     const b = applyAffine(r, [-2, 5, 1]);
     expect(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])).toBeCloseTo(Math.hypot(12, -8, 6), 9);
@@ -175,7 +227,16 @@ describe("unrotation", () => {
   });
 
   it("is null for a grid without invertible geometry", () => {
-    expect(unrotation({ affine: affine([[2, 0, 0, 0], [0, 0, 0, 0], [0, 0, 2, 0]]), dims: [4, 4, 4] })).toBeNull();
+    expect(
+      unrotation({
+        affine: affine([
+          [2, 0, 0, 0],
+          [0, 0, 0, 0],
+          [0, 0, 2, 0],
+        ]),
+        dims: [4, 4, 4],
+      }),
+    ).toBeNull();
   });
 });
 

@@ -93,7 +93,13 @@ export function mapSources(
       const v: Variant = variantIn(stripDicomTwin(m.name));
       const maker = makerOf(m.name);
       const makerLabel =
-        maker === null ? null : maker === "lcmodel" ? "LCModel" : maker === "lcmodel_clip" ? "LCModel clipped" : fitterLabels[maker];
+        maker === null
+          ? null
+          : maker === "lcmodel"
+            ? "LCModel"
+            : maker === "lcmodel_clip"
+              ? "LCModel clipped"
+              : fitterLabels[maker];
       source = { key: `${v}|${maker ?? ""}`, label: [VARIANT_LABELS[v], makerLabel].filter(Boolean).join(", ") };
       rank = [1, VARIANT_ORDER.indexOf(v), maker === null ? -1 : MAKER_ORDER.indexOf(maker)];
     }

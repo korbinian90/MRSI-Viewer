@@ -10,10 +10,22 @@ function axialAffine(n: number, nz = 1): Float64Array {
   const edgeX = 110.0;
   const edgeY = 127.977;
   return new Float64Array([
-    -step, 0, 0, edgeX - step / 2,
-    0, -step, 0, edgeY - step / 2,
-    0, 0, 111 / nz, -5.5,
-    0, 0, 0, 1,
+    -step,
+    0,
+    0,
+    edgeX - step / 2,
+    0,
+    -step,
+    0,
+    edgeY - step / 2,
+    0,
+    0,
+    111 / nz,
+    -5.5,
+    0,
+    0,
+    0,
+    1,
   ]);
 }
 
@@ -80,10 +92,22 @@ describe("voxelInSeries", () => {
   it("refuses a voxel that lies outside the other series", () => {
     // A 16-voxel grid over the central 55 mm only.
     const small = new Float64Array([
-      -3.4375, 0, 0, 27.5 - 3.4375 / 2,
-      0, -3.4375, 0, 45.477 - 3.4375 / 2,
-      0, 0, 111, -5.5,
-      0, 0, 0, 1,
+      -3.4375,
+      0,
+      0,
+      27.5 - 3.4375 / 2,
+      0,
+      -3.4375,
+      0,
+      45.477 - 3.4375 / 2,
+      0,
+      0,
+      111,
+      -5.5,
+      0,
+      0,
+      0,
+      1,
     ]);
     const fits = cube("Fits", [16, 16, 1], small);
     const r = voxelInSeries(spectra, [0, 0, 0], fits);

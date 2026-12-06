@@ -43,9 +43,9 @@ describe("stepDisplay", () => {
   });
 
   it("does not repeat an outward name the details already carry", () => {
-    expect(
-      stepDisplay({ method: "Water and lipid removal", details: "WALRUS model 7T_Final" }).details,
-    ).toBe("WALRUS model 7T_Final");
+    expect(stepDisplay({ method: "Water and lipid removal", details: "WALRUS model 7T_Final" }).details).toBe(
+      "WALRUS model 7T_Final",
+    );
     expect(stepDisplay({ method: "Water and lipid removal" }).details).toBe("WALRUS");
   });
 
@@ -55,8 +55,6 @@ describe("stepDisplay", () => {
       program: undefined,
       details: "SpatialRegu (gpufit), 7T basis set",
     });
-    expect(stepDisplay({ method: "ICE", details: "scanner reconstruction" }).details).toBe(
-      "scanner reconstruction",
-    );
+    expect(stepDisplay({ method: "ICE", details: "scanner reconstruction" }).details).toBe("scanner reconstruction");
   });
 });

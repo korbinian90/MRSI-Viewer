@@ -83,7 +83,10 @@ export function mapAgreementWarning(
     const far = off
       .map((v, i) => ({ v, i }))
       .filter(({ v }) => Math.abs(v) > MAX_OFFSET_VOXELS)
-      .map(({ v, i }) => `${Math.abs(v * size[i]).toFixed(0)} mm along the ${AXES[i]} axis (${Math.abs(v).toFixed(1)} voxels)`);
+      .map(
+        ({ v, i }) =>
+          `${Math.abs(v * size[i]).toFixed(0)} mm along the ${AXES[i]} axis (${Math.abs(v).toFixed(1)} voxels)`,
+      );
     if (far.length === 0) return null;
     return (
       `${mapLabel} and ${spectraName} share a matrix but are offset by ${far.join(" and ")}: ` +

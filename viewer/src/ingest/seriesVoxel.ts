@@ -12,8 +12,7 @@ import { anatomicalVoxelToCube, mmToCube, mmToCubeViaGrid, type GridGeometry, ty
 
 export type SeriesVoxel =
   /** `note` is null when the series shares the spectrum's grid. */
-  | { ok: true; index: Vec3; note: string | null }
-  | { ok: false; note: string };
+  { ok: true; index: Vec3; note: string | null } | { ok: false; note: string };
 
 export function spatialShape(cube: SpectraCube): Vec3 {
   return [cube.shape[0], cube.shape[1], cube.shape[2]];
@@ -95,8 +94,7 @@ export function gridMismatchNote(
   via: "geometry" | "scaling" | "none",
 ): string {
   const head =
-    `${gridName} is on a ${formatShape(grid.dims)} grid, ${cube.name} on ` +
-    `${formatShape(spatialShape(cube))}`;
+    `${gridName} is on a ${formatShape(grid.dims)} grid, ${cube.name} on ` + `${formatShape(spatialShape(cube))}`;
   if (via === "geometry") return `${head}: the voxel is found through ${cube.name}'s own geometry instead.`;
   if (via === "scaling") {
     return `${head}, and ${cube.name} carries no geometry: the voxel is estimated by scaling the pick to its grid.`;
@@ -129,7 +127,8 @@ export function pickedCubeVoxel(
   }
   if (cube.rasMmToVoxel) {
     const index = mmToCube(cube, pick.mm);
-    if (grid) return { index, notes: [gridMismatchNote(grid, "The reference image", cube, index ? "geometry" : "none")] };
+    if (grid)
+      return { index, notes: [gridMismatchNote(grid, "The reference image", cube, index ? "geometry" : "none")] };
     return { index, notes: index ? [] : outside };
   }
   const index = anatomicalVoxelToCube(pick.voxel, pick.dims, cube);

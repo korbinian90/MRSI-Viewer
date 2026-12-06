@@ -53,7 +53,11 @@ export function timeCourseCsv(
 ): string {
   const rows = values.map((row, r) => {
     const t = times[r];
-    return [r + 1, t === null ? "" : (t / 60).toFixed(3), ...row.map((v) => (Number.isFinite(v) ? v.toPrecision(6) : ""))].join(",");
+    return [
+      r + 1,
+      t === null ? "" : (t / 60).toFixed(3),
+      ...row.map((v) => (Number.isFinite(v) ? v.toPrecision(6) : "")),
+    ].join(",");
   });
   return [["repetition", "time_min", ...peaks.map((p) => p.label)].join(","), ...rows].join("\n") + "\n";
 }
