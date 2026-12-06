@@ -27,6 +27,22 @@ export function readDS(ds: DataSet | undefined | null, tag: string): number[] | 
   return v.length > 0 ? v : null;
 }
 
+/** The plane a classic slice states: position and orientation (LPS), pixel
+ *  spacing [row, column] and slice thickness; empty or NaN where absent. */
+export function sliceGeometry(ds: DataSet | undefined | null): {
+  ipp: number[];
+  iop: number[];
+  ps: number[];
+  st: number;
+} {
+  return {
+    ipp: parseDS(ds?.string("x00200032")),
+    iop: parseDS(ds?.string("x00200037")),
+    ps: parseDS(ds?.string("x00280030")),
+    st: parseDS(ds?.string("x00180050"))[0] ?? NaN,
+  };
+}
+
 function sliceNormal(iop: readonly number[]): Vec3 {
   return [iop[1] * iop[5] - iop[2] * iop[4], iop[2] * iop[3] - iop[0] * iop[5], iop[0] * iop[4] - iop[1] * iop[3]];
 }

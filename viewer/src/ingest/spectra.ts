@@ -14,7 +14,7 @@
 import type { DataSet } from "dicom-parser";
 import { applyAffine, invertAffine4, nearestVoxel } from "./affine";
 import { fftInPlace, fftshiftInPlace } from "./fft";
-import { gridAffine, multiFrameAffine, parseDS, readDS, sortAlongNormal } from "./dicomGeometry";
+import { gridAffine, multiFrameAffine, sliceGeometry, sortAlongNormal } from "./dicomGeometry";
 import { firstFrameSdiXml, parseDicomBytes, parseDicomHead, parseIsmrmrdMeta } from "./dicomHead";
 import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN, seriesNameOf } from "./variants";
 import { HDO_PPM, parseNucleus, type Nucleus } from "./nucleus";
@@ -263,12 +263,11 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
           [imageCsa, sliceCsa]
             .map((h) => (h.get(name)?.items ?? []).slice(0, n).map(parseFloat).filter(Number.isFinite))
             .find((v) => v.length >= n) ?? [];
-        let ipp = parseDS(sliceDs.string("x00200032"));
-        let iop = parseDS(sliceDs.string("x00200037"));
-        if (ipp.length < 3) ipp = fromCsa("ImagePositionPatient", 3);
-        if (iop.length < 6) iop = fromCsa("ImageOrientationPatient", 6);
-        const psStd = parseDS(sliceDs.string("x00280030"));
-        const stStd = parseDS(sliceDs.string("x00180050"));
+        const std = sliceGeometry(sliceDs);
+        const ipp = std.ipp.length >= 3 ? std.ipp : fromCsa("ImagePositionPatient", 3);
+        const iop = std.iop.length >= 6 ? std.iop : fromCsa("ImageOrientationPatient", 6);
+        const psStd = std.ps;
+        const stStd = std.st;
 
         const dataOffset = findValueOffset(buf, CSA_DATA);
         if (dataOffset < 0) {
@@ -300,7 +299,7 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
 
     const stStr = slice0.csa.get("SliceThickness")?.items || [];
     const stCsa = stStr[0] ? parseFloat(stStr[0]) : NaN;
-    const st = Number.isFinite(stCsa) ? stCsa : (slice0.stStd[0] ?? NaN);
+    const st = Number.isFinite(stCsa) ? stCsa : slice0.stStd;
 
     if (iop.length >= 6 && ipp0.length >= 3 && ps.length >= 2 && !isNaN(st)) {
       // Classic spectroscopy stores the in-plane edge of the field of view;
@@ -766,10 +765,7 @@ export async function loadGridGeometry(files: File[]): Promise<GridGeometry | nu
   const heads = await Promise.all(files.map((f) => parseDicomHead(f, 1024 * 1024)));
   const read = heads
     .map((ds) => ({
-      ipp: readDS(ds, "x00200032") ?? [],
-      iop: readDS(ds, "x00200037") ?? [],
-      ps: readDS(ds, "x00280030") ?? [],
-      st: readDS(ds, "x00180050")?.[0] ?? NaN,
+      ...sliceGeometry(ds),
       cols: ds?.uint16("x00280011") ?? 0,
       rows: ds?.uint16("x00280010") ?? 0,
     }))
