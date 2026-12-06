@@ -15,7 +15,7 @@ Production dependencies of this application (from `viewer/package-lock.json`). T
 | @jridgewell/resolve-uri | 3.1.2 | MIT |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT |
 | @jridgewell/trace-mapping | 0.3.31 | MIT |
-| @niivue/dcm2niix | 1.4.20261029 | BSD-2-Clause |
+| @niivue/dcm2niix | 1.3.20260724 | BSD-2-Clause |
 | @niivue/niivue | 1.0.0-rc.267 | BSD-2-Clause |
 | @niivue/uikit | 1.0.0-rc.253 | BSD-2-Clause |
 | @sveltejs/acorn-typescript | 1.0.13 | MIT |
