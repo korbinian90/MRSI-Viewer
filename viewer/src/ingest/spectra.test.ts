@@ -493,8 +493,8 @@ describe("ppmAxis: pipeline NIfTI grids", () => {
         bestv = r.real[j];
         peak = j;
       }
-      // The old formula spread these 137 points over 0.06-9.34 ppm; outside the
-      // fitted window the overlay must not be drawn at all.
+      // These 137 points cover 1.7-4.2 ppm, not the full 0.06-9.34 ppm axis;
+      // outside the fitted window the overlay must not be drawn at all.
       if (full[j] < 1.7 || full[j] > 4.2) expect(Number.isNaN(r.real[j])).toBe(true);
     }
     expect(full[peak]).toBeCloseTo(2.0, 1);
