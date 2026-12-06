@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readDicomProvenance } from "./provenanceDicom";
+import { cachedDicomProvenance, readDicomProvenance } from "./provenanceDicom";
 import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem } from "./dicomFixture";
 
 // The layout FIRE-produced files have: standard tags at top level, and in each
@@ -60,5 +60,20 @@ describe("readDicomProvenance", () => {
   it("returns null for a file that is not DICOM", async () => {
     const r = await readDicomProvenance(fileFromBytes("notes.txt", Uint8Array.from(ascii("hello"))));
     expect(r).toBeNull();
+  });
+});
+
+describe("cachedDicomProvenance", () => {
+  it("reads a file once and gives the same answer again", async () => {
+    const f = fireFile({ imageComments: "recon + FIRE", withXml: false });
+    const first = cachedDicomProvenance(f);
+    expect(cachedDicomProvenance(f)).toBe(first);
+    expect((await first)?.imageComments).toBe("recon + FIRE");
+  });
+
+  it("gives null without a file, for a NIfTI file and for a file that is not DICOM", async () => {
+    expect(await cachedDicomProvenance(null)).toBeNull();
+    expect(await cachedDicomProvenance(new File([new Uint8Array(400)], "Spectra.nii.gz"))).toBeNull();
+    expect(await cachedDicomProvenance(new File([new Uint8Array(400)], "notes.dcm"))).toBeNull();
   });
 });

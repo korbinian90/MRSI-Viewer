@@ -5,6 +5,15 @@ type Json = Record<string, unknown>;
 
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
 
+/** A JSON file's content, or null when it does not parse. */
+export async function readJson(f: File): Promise<unknown> {
+  try {
+    return JSON.parse(await f.text());
+  } catch {
+    return null;
+  }
+}
+
 /** Merge a `<series>.grid.json` and a study `meta.json` into a spectral axis.
  *
  * The defaults describe 1H frequency-domain series as the pipeline writes them.

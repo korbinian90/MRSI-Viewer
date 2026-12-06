@@ -4,7 +4,6 @@
   // that voxel.
   import {
     classify,
-    firstDicomFile,
     group,
     groupFilesByStudy,
     crossCheckStudy,
@@ -88,27 +87,13 @@
   } from "./ingest/spectralVolume";
   import { activePpmRange as computeActivePpmRange, rotatedProjection } from "./ingest/spectralMath";
   import { studyWindowScale } from "./ingest/windowScale";
-  import { spectralMetaFrom } from "./ingest/spectralMeta";
+  import { readJson, spectralMetaFrom } from "./ingest/spectralMeta";
   import { chooseSpectralSource, loadLcmodelStudy, type LcmodelStudyLoad } from "./ingest/lcmodelStudy";
-  import {
-    buildProvenance,
-    type DicomProvenanceFields,
-    type ProvenanceRecord,
-    type SeriesHistoryInput,
-  } from "./ingest/provenance";
-  import { readDicomProvenance } from "./ingest/provenanceDicom";
+  import type { ProvenanceRecord } from "./ingest/provenance";
+  import { cachedDicomProvenance } from "./ingest/provenanceDicom";
+  import { studyProvenance } from "./ingest/studyProvenance";
   import { pickedCubeVoxel, voxelInSeries } from "./ingest/seriesVoxel";
-  import {
-    entryForLabel,
-    fitterOf,
-    FITTER_LABELS,
-    fullSpectrumKey,
-    stripDicomTwin,
-    variantOf,
-    VARIANT_LABELS,
-    type Fitter,
-    type Variant,
-  } from "./ingest/variants";
+  import { entryForLabel, FITTER_LABELS, VARIANT_LABELS } from "./ingest/variants";
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import { nextWindow } from "./ui/overlayWindow";
   import {
@@ -123,7 +108,14 @@
   } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
-  import { plotTraces, referenceSeries, spectrumCatalog, startingSeries, toggledSeries } from "./ui/spectrumSeries";
+  import {
+    plotTraces,
+    provenanceSeries,
+    referenceSeries,
+    spectrumCatalog,
+    startingSeries,
+    toggledSeries,
+  } from "./ui/spectrumSeries";
   import { onMount, untrack } from "svelte";
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
@@ -1196,75 +1188,6 @@
     fitWindowOn = !gridWarning;
   });
 
-  // A spectra DICOM header read costs a few MB, and the panel asks again
-  // whenever the map or the checked series change.
-  const dicomProvenanceCache = new WeakMap<File, Promise<DicomProvenanceFields | null>>();
-  function dicomProvenanceOf(file: File | null | undefined): Promise<DicomProvenanceFields | null> {
-    if (!file || file.name.endsWith(".nii") || file.name.endsWith(".nii.gz")) {
-      return Promise.resolve(null);
-    }
-    let hit = dicomProvenanceCache.get(file);
-    if (!hit) {
-      hit = readDicomProvenance(file).catch(() => null);
-      dicomProvenanceCache.set(file, hit);
-    }
-    return hit;
-  }
-
-  /** Provenance of a variant's Spectra series, from its NIfTI-MRS
-   *  companion or DICOM header, the study meta.json and the series names, plus
-   *  the step record of each series on display. */
-  async function studyProvenance(
-    g: ClassifiedStudy,
-    v: Variant,
-    f: Fitter | null,
-    shown: { role: string; name: string }[],
-  ): Promise<ProvenanceRecord> {
-    const key = fullSpectrumKey(g.spectra, v, f);
-    const seriesName = g.spectra.has(key) ? key : [...g.spectra.keys()][0];
-    const first = (seriesName ? g.spectra.get(seriesName)?.[0]?.file : null) ?? null;
-    const isNifti = (file: File) => file.name.endsWith(".nii") || file.name.endsWith(".nii.gz");
-    const specDicom = first && !isNifti(first) ? first : null;
-    // Only names of this variant and fitter describe what is shown.
-    const ours = (key: string) => {
-      const n = stripDicomTwin(key);
-      return variantOf(n) === v && (!f || (fitterOf(n) ?? f) === f);
-    };
-    // A map keeps ImageComments as the pipeline set it; on a spectra series
-    // the scanner reconstruction writes its own string there.
-    const mapDicom = firstDicomFile(g.maps, [...g.maps.keys()].filter(ours));
-    const mrs = seriesName ? g.niftiMrs.get(seriesName)?.[0]?.file : undefined;
-    const shownFile = (name: string) => g.spectra.get(name)?.[0]?.file ?? g.maps.get(name)?.[0]?.file ?? null;
-    const [niftiMrs, metaJson, fromSpec, fromMap, shownDicom] = await Promise.all([
-      mrs ? readNiftiMrsHeader(mrs) : null,
-      g.metaJson ? readJson(g.metaJson.file) : null,
-      dicomProvenanceOf(specDicom),
-      dicomProvenanceOf(mapDicom),
-      Promise.all(shown.map((s) => dicomProvenanceOf(shownFile(s.name)))),
-    ]);
-    const dicom = fromSpec
-      ? {
-          ...fromSpec,
-          imageComments: fromMap?.imageComments ?? fromSpec.imageComments,
-          // A map went through the fit; the full Spectra series never does.
-          processingHistory: fromMap?.processingHistory ?? fromSpec.processingHistory,
-          pipelineImageComments: fromSpec.pipelineImageComments ?? fromMap?.pipelineImageComments,
-        }
-      : fromMap;
-    const series: SeriesHistoryInput[] = shown.map((s, i) => ({
-      ...s,
-      history: shownDicom[i]?.processingHistory,
-    }));
-    return buildProvenance({
-      niftiMrs,
-      metaJson,
-      dicom,
-      names: [...g.spectra.keys(), ...g.maps.keys()].filter(ours),
-      variant: v,
-      series,
-    });
-  }
-
   $effect(() => {
     const g = studyGroup;
     const ref = referenceSeries(catalog, checkedSeries);
@@ -1272,23 +1195,9 @@
       provenance = null;
       return;
     }
-    const on = catalog.filter((s) => checkedSeries.has(s.key));
-    // The fitter named in the record: that of the first checked fitter series,
-    // when the study has more than one.
-    const fitters = new Set(catalog.map((s) => s.fitter).filter((f) => f !== null));
-    const f = fitters.size > 1 ? (on.find((s) => s.fitter !== null)?.fitter ?? null) : null;
-    // The series on display, in the order the panel lists them.
-    const shown: { role: string; name: string }[] = [];
-    const add = (role: string, name: string | null | undefined) => {
-      if (name && !shown.some((s) => s.name === name)) shown.push({ role, name });
-    };
-    add("map", selectedMapName);
-    const ROLE = { fit: "fit", baseline: "baseline", window: "windowed spectrum", spectrum: "spectrum" } as const;
-    for (const kind of ["fit", "baseline", "window", "spectrum"] as const) {
-      for (const s of on) if (s.kind === kind) add(ROLE[kind], s.cube);
-    }
+    const { fitter, shown } = provenanceSeries(catalog, checkedSeries, selectedMapName);
     let stale = false;
-    studyProvenance(g, ref.variant, f, shown)
+    studyProvenance(g, ref.variant, fitter, shown)
       .then((rec) => {
         if (!stale) provenance = rec;
       })
@@ -1307,7 +1216,7 @@
     if (first?.b0Corrected !== undefined) return { corrected: first.b0Corrected, basis: "record" as const };
     const mrs = studyGroup?.niftiMrs.get(c.name)?.[0]?.file;
     const [dicom, header] = await Promise.all([
-      dicomProvenanceOf(first?.file),
+      cachedDicomProvenance(first?.file),
       mrs ? readNiftiMrsHeader(mrs).catch(() => null) : null,
     ]);
     return seriesB0(c.name, dicom?.processingHistory, header?.processingApplied);
@@ -2302,14 +2211,6 @@
     for (const line of lc.notes) console.warn(`[lcmodel] ${line}`);
     for (const line of lc.skipped) console.warn(`[lcmodel] skipped ${line}`);
     return { cubes: lc.cubes, base: { name: lc.baseName, niftiFile: lc.baseImage }, lcmodel: lc };
-  }
-
-  async function readJson(f: File): Promise<unknown> {
-    try {
-      return JSON.parse(await f.text());
-    } catch {
-      return null;
-    }
   }
 
   /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's

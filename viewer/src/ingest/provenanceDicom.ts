@@ -36,3 +36,18 @@ export async function readDicomProvenance(file: File): Promise<DicomProvenanceFi
   }
   return out;
 }
+
+// A spectra DICOM header read costs a few MB, and the panel asks again
+// whenever the map or the checked series change.
+const cache = new WeakMap<File, Promise<DicomProvenanceFields | null>>();
+
+/** readDicomProvenance once per file; null for no file, a NIfTI file or a failed read. */
+export function cachedDicomProvenance(file: File | null | undefined): Promise<DicomProvenanceFields | null> {
+  if (!file || file.name.endsWith(".nii") || file.name.endsWith(".nii.gz")) return Promise.resolve(null);
+  let hit = cache.get(file);
+  if (!hit) {
+    hit = readDicomProvenance(file).catch(() => null);
+    cache.set(file, hit);
+  }
+  return hit;
+}

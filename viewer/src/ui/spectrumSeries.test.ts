@@ -3,6 +3,7 @@ import type { VoxelTrace } from "./plotScale";
 import {
   defaultSelection,
   plotTraces,
+  provenanceSeries,
   referenceSeries,
   selectionFor,
   spectrumCatalog,
@@ -210,5 +211,34 @@ describe("plotTraces", () => {
     const [out] = plotTraces([trace("Baselines_walrus", [1], [0])], cat, () => 1, "real", 0);
     const item = by("Baselines_walrus");
     expect(out).toMatchObject({ key: item.key, colour: item.colour, dash: item.dash, width: item.width });
+  });
+});
+
+describe("provenanceSeries", () => {
+  const cat = spectrumCatalog(PART1, FITTERS);
+
+  it("lists the map, then the checked fits, baselines, windows and spectra, each cube once", () => {
+    const checked = new Set([
+      "Spectra_walrus",
+      "Fits_walrus_phive",
+      "residual:Fits_walrus_phive",
+      "Baselines_walrus_phive",
+      "Spectra_window_walrus_phive",
+    ]);
+    expect(provenanceSeries(cat, checked, "NAA_walrus_phive").shown).toEqual([
+      { role: "map", name: "NAA_walrus_phive" },
+      { role: "fit", name: "Fits_walrus_phive" },
+      { role: "baseline", name: "Baselines_walrus_phive" },
+      { role: "windowed spectrum", name: "Spectra_window_walrus_phive" },
+      { role: "spectrum", name: "Spectra_walrus" },
+    ]);
+    expect(provenanceSeries(cat, new Set(["Spectra"]), null).shown).toEqual([{ role: "spectrum", name: "Spectra" }]);
+  });
+
+  it("names the first checked fitter only when the study has more than one", () => {
+    expect(provenanceSeries(cat, new Set(["Spectra", "Fits_walrus_spreg"]), null).fitter).toBe("spreg");
+    expect(provenanceSeries(cat, new Set(["Spectra"]), null).fitter).toBeNull();
+    const one = spectrumCatalog(["Spectra_walrus", "Fits_walrus_phive"], FITTERS);
+    expect(provenanceSeries(one, new Set(["Fits_walrus_phive"]), null).fitter).toBeNull();
   });
 });

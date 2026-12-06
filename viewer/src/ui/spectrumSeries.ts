@@ -310,3 +310,35 @@ export function plotTraces(
     };
   });
 }
+
+const PROVENANCE_ROLE = {
+  fit: "fit",
+  baseline: "baseline",
+  window: "windowed spectrum",
+  spectrum: "spectrum",
+} as const;
+
+/**
+ * What the provenance record covers: the series on display in the order the
+ * panel lists them (the map, then the checked fits, baselines, windows and
+ * spectra, each cube once), and the fitter it names, that of the first
+ * checked fitter series when the study has more than one fitter.
+ */
+export function provenanceSeries(
+  catalog: SeriesItem[],
+  checked: ReadonlySet<string>,
+  mapName: string | null,
+): { fitter: Fitter | null; shown: { role: string; name: string }[] } {
+  const on = catalog.filter((s) => checked.has(s.key));
+  const fitters = new Set(catalog.map((s) => s.fitter).filter((f) => f !== null));
+  const fitter = fitters.size > 1 ? (on.find((s) => s.fitter !== null)?.fitter ?? null) : null;
+  const shown: { role: string; name: string }[] = [];
+  const add = (role: string, name: string | null | undefined) => {
+    if (name && !shown.some((s) => s.name === name)) shown.push({ role, name });
+  };
+  add("map", mapName);
+  for (const kind of ["fit", "baseline", "window", "spectrum"] as const) {
+    for (const s of on) if (s.kind === kind) add(PROVENANCE_ROLE[kind], s.cube);
+  }
+  return { fitter, shown };
+}
