@@ -1,0 +1,5 @@
+dist/
+dist-minc/
+package-lock.json
+minc/
+src/ingest/fixtures/
