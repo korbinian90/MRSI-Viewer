@@ -22,11 +22,12 @@ export function addNoticesToBundle(bundle: Record<string, BundleFile>, text: str
   }
 }
 
-/** Embed the licence and the third-party notices of the repository root (the
- *  parent of the Vite root) in the built page, so the single shared HTML file
- *  carries them. Runs after vite-plugin-singlefile has inlined the bundle, so
- *  notice text can never be mistaken for one of the page's own tags. */
-export function embeddedNotices(files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]): Plugin {
+/** Embed the licence and the third-party notices in the built page, so the
+ *  single shared HTML file carries them. `files` are paths from the repository
+ *  root (the parent of the Vite root); `header` goes before them. Runs after
+ *  vite-plugin-singlefile has inlined the bundle, so notice text can never be
+ *  mistaken for one of the page's own tags. */
+export function embeddedNotices(files = ["LICENSE", "THIRD_PARTY_NOTICES.md"], header = ""): Plugin {
   let repoRoot = "";
   return {
     name: "embedded-notices",
@@ -38,7 +39,8 @@ export function embeddedNotices(files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]): 
     generateBundle: {
       order: "post",
       handler(_options, bundle) {
-        const text = files.map((f) => readFileSync(resolve(repoRoot, f), "utf8").trim()).join("\n\n");
+        const parts = files.map((f) => readFileSync(resolve(repoRoot, f), "utf8").trim());
+        const text = (header ? [header, ...parts] : parts).join("\n\n");
         addNoticesToBundle(bundle as unknown as Record<string, BundleFile>, text);
       },
     },
