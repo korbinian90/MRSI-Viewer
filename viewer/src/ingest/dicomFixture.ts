@@ -39,14 +39,7 @@ export function part10(dataset: number[]): Uint8Array {
   return Uint8Array.from(bytes(new Array(128).fill(0), ascii("DICM"), meta, dataset));
 }
 
-/** A File the loaders can slice. jsdom's Blob.slice() has no arrayBuffer(),
- *  so the File is backed structurally. */
+/** A File holding `all`. */
 export function fileFromBytes(name: string, all: Uint8Array): File {
-  return {
-    name,
-    size: all.length,
-    slice: (start: number, end: number) => ({
-      arrayBuffer: async () => all.slice(start, end).buffer,
-    }),
-  } as unknown as File;
+  return new File([all as BlobPart], name);
 }

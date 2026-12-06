@@ -42,7 +42,7 @@ afterAll(() => rmSync(out, { recursive: true, force: true }));
 describe("default build", () => {
   it("leaves the MINC loader, its AGPL text and the source link out", () => {
     const html = page(mit);
-    expect(html).not.toContain("Affero");
+    expect(html).not.toMatch(/affero/i);
     expect(html).not.toContain("is not a readable MINC file");
     // The BrainBrowser NetCDF (MINC 1) and HDF5 (MINC 2) readers.
     expect(html).not.toContain("does not look like a NetCDF file");

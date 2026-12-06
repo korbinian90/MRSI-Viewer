@@ -678,7 +678,7 @@ describe("FIRE DICOMs are classified by their tags", () => {
   const SOP_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2\0";
 
   /** A FIRE-produced file: standard tags, optionally the SDI block with the
-   *  pipeline's SequenceDescriptionAdditional, backed structurally for jsdom. */
+   *  pipeline's SequenceDescriptionAdditional. */
   function fireDicom(opts: {
     name: string;
     relPath: string;

@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./dmi";
 import { parseNifti1Header } from "./nifti";
