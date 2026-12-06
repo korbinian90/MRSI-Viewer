@@ -1,8 +1,4 @@
-node_modules/
-dist/
 dist-minc/
-.svelte-kit/
-*.tsbuildinfo
 
 # Local DICOM fixtures dropped into public/ for browser-side verification.
 # Never commit patient/study data.
