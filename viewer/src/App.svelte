@@ -393,6 +393,8 @@
    *  suppression with it, so it peaks with the main one within the visible
    *  ppm range. Off: true amplitudes. */
   let matchPeaksOn = $state(false);
+  /** Figure-export settings, collapsed by default; kept here so they stay open across study loads. */
+  let showFigureSpecs = $state(false);
   /** ppm range [hi, lo] cropped to the model-fit window, or null for default. */
   let activePpmRange = $state<[number, number] | null>(null);
   /** Display mode for complex spectra. "real" = Re{·e^(iθ)}, "imag" = Im{·},
@@ -2245,6 +2247,7 @@
           bind:fontSize
           bind:pngScale
           bind:lightTheme
+          bind:showFigureSpecs
         />
       </div>
     </div>

@@ -26,6 +26,7 @@
     fontSize = $bindable(),
     pngScale = $bindable(),
     lightTheme = $bindable(),
+    showFigureSpecs = $bindable(),
   }: {
     /** Manual ppm window; null for automatic. */
     ppmHi: number | null;
@@ -52,10 +53,9 @@
     fontSize: number;
     pngScale: number;
     lightTheme: boolean;
+    /** The figure-export settings are expanded. */
+    showFigureSpecs: boolean;
   } = $props();
-
-  /** Figure-export settings, collapsed by default. */
-  let showFigureSpecs = $state(false);
 </script>
 
 <div class="figure-row">
