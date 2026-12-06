@@ -27,19 +27,19 @@
     "@niivue/minc-loader": "github:niivue/minc-loader#f8cf80a256b0b4dd5e408b0c49efb86c04ea7d66",
     "@niivue/niivue": "next",
     "dicom-parser": "^1.8.21",
-    "svelte": "^5.58.1",
+    "svelte": "^5.60.2",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tsconfig/svelte": "^5.0.9",
     "fflate": "^0.8.3",
     "prettier": "^3.10.2",
     "prettier-plugin-svelte": "^4.2.0",
-    "svelte-check": "^4.7.8",
+    "svelte-check": "^4.7.9",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8",
+    "vite": "^8.4.1",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
