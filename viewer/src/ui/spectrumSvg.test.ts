@@ -68,7 +68,9 @@ describe("renderSpectrumSvg", () => {
     const two = [trace("Fit <PHIVE>", [1, 1, 1, 1, 1]), trace("Spectrum", [2, 2, 2, 2, 2])];
     const svg = renderSpectrumSvg({ ...base, traces: two });
     const texts = [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
-    expect(texts.indexOf("Fit &lt;PHIVE&gt;")).toBeLessThan(texts.indexOf("Spectrum"));
+    const fit = texts.indexOf("Fit &lt;PHIVE&gt;");
+    expect(fit).toBeGreaterThanOrEqual(0);
+    expect(fit).toBeLessThan(texts.indexOf("Spectrum"));
     expect(renderSpectrumSvg({ ...base, traces: two, showLegend: false })).not.toContain("Fit &lt;PHIVE&gt;");
     expect(renderSpectrumSvg({ ...base, traces: [two[1]] })).not.toContain(">Spectrum<");
   });
