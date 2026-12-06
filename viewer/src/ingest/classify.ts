@@ -8,6 +8,8 @@
 // be read: scanner exports carry no series name in the file name, and an offline
 // reconstruction turns the slash of a ratio map ("NAA/tCr") into a directory.
 
+import { isB0ReferenceName } from "./b0Reference";
+import { repetitionFolder } from "./repetitions";
 import { COMPLEX_DATATYPES, parseNifti1Header, readNiftiHeadBuffer } from "./nifti";
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
 import { parseIsmrmrdMeta } from "./dicomHead";
@@ -22,12 +24,21 @@ import {
   type Part1Role,
   type Part1Settings,
 } from "./part1Layout";
+import { MAP_FUNCTION_PATTERN, stripProtocol, stripSeriesNumber } from "./variants";
+
+export { stripProtocol };
 import {
   canonicalSpectraName,
   DICOM_TWIN,
+  fitterOf,
   FITTER_SUFFIX_PATTERN,
+  isFitterSeries,
+  isMeasuredMap,
   SERIES_NAME_PATTERN,
+  stripFitter,
   VARIANT_SUFFIX_PATTERN,
+  variantIn,
+  variantOf,
   type Fitter,
 } from "./variants";
 
@@ -61,6 +72,8 @@ export interface ClassifiedFile {
   protocolName?: string;
   /** The DICOM carries the pipeline's own series name. */
   pipelineNamed?: boolean;
+  /** The image comment records ICE's scaling of an image it wrote itself. */
+  iceScaled?: boolean;
   /** An image of another scan than the study's spectra: never their pick grid. */
   otherScan?: boolean;
   studyInstanceUid?: string;
@@ -109,11 +122,13 @@ const ANATOMICAL_NAME_TOKENS = [
   // Part1's magnitude image on the spectroscopy grid.
   "magnitude",
 ];
+/** The images ICE writes itself, which FIRE sent before. */
+const ICE_IMAGE = /^(?:PrescanImage|PatrefImage)$/;
 /** Structural contrasts, as a whole word of a series name ("UNI_Images", "INV2"). */
 const STRUCTURAL_WORD = /(?:^|[^a-z0-9])(?:uni|inv[12]|t2w?|flair|swi)(?:$|[^a-z0-9])/i;
 /** A series name of the pipeline: a metabolite or field map, or any name with its suffixes. */
 const PIPELINE_MAP_NAME = new RegExp(
-  "^(?:t?NAA|NAAG|t?Cr|PCr|t?Cho|GPC|PCh|m?Ins|Glu|Gln|Glx|GSH|GABA\\+?|Asp|Tau|Glc|Lac|Gly|Ser|MM\\w*|B0\\w*)(?:[/_]|$)" +
+  `^${MAP_FUNCTION_PATTERN}` +
     `|(?:_crlb|_sd|${VARIANT_SUFFIX_PATTERN}|${FITTER_SUFFIX_PATTERN})(?:_|$)`,
 );
 
@@ -372,14 +387,15 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
   const seriesInstanceUid = ds.string("x0020000e") ?? "";
 
   // The pipeline's own name for the series, as FIRE attached it. SeriesDescription
-  // is "<protocol>_<name>" and is capped at 64 characters, so it is second.
+  // also holds the protocol and is capped at 64 characters, so it is second.
   const xml = firstFrameSdiXml(ds);
   const sdiName = xml ? parseIsmrmrdMeta(xml).get("SequenceDescriptionAdditional")?.[0] : undefined;
-  const desc =
+  const desc = stripSeriesNumber(
     sdiName ||
-    stripProtocol(seriesDescription, protocolName) ||
-    classifyDicomByName(file)?.arrayName ||
-    parentDirectory(file);
+      stripProtocol(seriesDescription, protocolName) ||
+      classifyDicomByName(file)?.arrayName ||
+      parentDirectory(file),
+  );
   const lowDesc = desc.toLowerCase();
   const common = {
     file,
@@ -387,6 +403,7 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
     seriesDescription: seriesDescription || desc,
     protocolName: protocolName || undefined,
     pipelineNamed: !!sdiName,
+    iceScaled: /(?:^|[|\s])scale=/.test(ds.string("x00204000") ?? "") || undefined,
     studyInstanceUid,
     seriesInstanceUid,
     patientName,
@@ -412,26 +429,6 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
   return { ...common, category: "ignored" };
 }
 
-/** "2d_all_off_NAA/tCr" with protocol "2d_all_off" -> "NAA/tCr".
- *
- *  SeriesDescription is capped at 64 characters, and the pipeline makes room by
- *  cutting the protocol part, by a different amount per series:
- *  "..._Test15_WatSup_GABA+_crlb_walinet_phive" beside "..._Test15_WatSupp_Asp_...".
- *  At the cap the longest cut protocol followed by "_" is the prefix. */
-export function stripProtocol(seriesDescription: string, protocolName: string): string {
-  if (!protocolName) return seriesDescription;
-  if (seriesDescription.startsWith(protocolName + "_")) {
-    return seriesDescription.slice(protocolName.length + 1);
-  }
-  if (seriesDescription.length >= 64) {
-    for (let k = protocolName.length - 1; k > 0; k--) {
-      if (seriesDescription.startsWith(protocolName.slice(0, k) + "_")) {
-        return seriesDescription.slice(k + 1);
-      }
-    }
-  }
-  return seriesDescription;
-}
 
 function parentDirectory(file: File): string {
   const parts = (file.webkitRelativePath ?? "").split("/");
@@ -456,6 +453,8 @@ export interface ClassifiedStudy {
   anatomicals: Map<string, ClassifiedFile[]>; // arrayName -> file(s)
   maps: Map<string, ClassifiedFile[]>;
   spectra: Map<string, ClassifiedFile[]>;
+  /** ICE's B0Reference series: the source of a field map, not spectra to show. */
+  b0Reference: ClassifiedFile[];
   gridSidecars: Map<string, ClassifiedFile>; // arrayName -> sidecar
   /** NIfTI-MRS companions, keyed by the series they belong to. The spectral
    *  grid lives inside these files, so they are a sidecar-free alternative to
@@ -478,6 +477,7 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
     anatomicals: new Map(),
     maps: new Map(),
     spectra: new Map(),
+    b0Reference: [],
     gridSidecars: new Map(),
     niftiMrs: new Map(),
     lcmodelCoords: [],
@@ -487,7 +487,9 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
     ignored: 0,
   };
   const isOtherScan = otherScanTest(classified);
+  const isFireCopy = fireCopyTest(classified);
   for (const cf of classified) {
+    if (isFireCopy(cf)) continue;
     switch (cf.category) {
       case "anatomical-dicom":
       case "anatomical-nifti":
@@ -505,6 +507,10 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         break;
       case "spectroscopy-dicom":
       case "spectra-nifti":
+        if (cf.category === "spectroscopy-dicom" && isB0ReferenceName(cf.arrayName ?? "")) {
+          study.b0Reference.push(cf);
+          break;
+        }
         pushTo(study.spectra, cf.arrayName ?? "spectra", cf);
         break;
       case "nifti-mrs":
@@ -534,9 +540,83 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         break;
     }
   }
+  nameImplicitVariant(study);
   study.anatomicals = splitFormats(study.anatomicals);
   study.maps = splitFormats(study.maps);
   return study;
+}
+
+/** The suppression token of a study whose fitter outputs carry none: in newer builds
+ *  a single suppressed branch names only its full spectra (`Spectra_walrus`
+ *  beside `Fits`, `NAA`). Null when the names already say it, or when there is
+ *  no single suppressed branch. */
+export function implicitVariantToken(spectra: string[], maps: string[]): string | null {
+  const tokens = new Set<string>();
+  for (const name of spectra) {
+    const m = name.match(/^Spectra_([A-Za-z0-9]+)$/);
+    if (m && variantOf(name) !== "raw") tokens.add(m[1]);
+  }
+  if (tokens.size !== 1) return null;
+  if (spectra.some((n) => isFitterSeries(n) && variantOf(n) !== "raw")) return null;
+  if (maps.some((n) => !isMeasuredMap(n) && variantIn(n) !== "raw")) return null;
+  return [...tokens][0];
+}
+
+/** `name` with the suppression token ahead of its fitter token. */
+function withVariantToken(name: string, token: string): string {
+  const fitter = fitterOf(name);
+  return `${stripFitter(name)}_${token}${fitter ? `_${fitter}` : ""}`;
+}
+
+/** Give the fitter outputs and maps of a single suppressed branch the token
+ *  that older builds wrote, so that they pair with its spectra. */
+function nameImplicitVariant(study: ClassifiedStudy): void {
+  const token = implicitVariantToken([...study.spectra.keys()], [...study.maps.keys()]);
+  if (!token) return;
+  const rename = <T>(m: Map<string, T>, applies: (name: string) => boolean, retag: (v: T, name: string) => T) =>
+    new Map([...m].map(([name, v]) => {
+      if (!applies(name)) return [name, v];
+      const named = withVariantToken(name, token);
+      return [named, retag(v, named)];
+    }));
+  const files = (list: ClassifiedFile[], name: string) => list.map((cf) => ({ ...cf, arrayName: name }));
+  const fitterSeries = (n: string) => isFitterSeries(n) && variantOf(n) === "raw";
+  study.spectra = rename(study.spectra, fitterSeries, files);
+  study.niftiMrs = rename(study.niftiMrs, fitterSeries, files);
+  study.gridSidecars = rename(study.gridSidecars, fitterSeries, (cf, name) => ({ ...cf, arrayName: name }));
+  study.maps = rename(study.maps, (n) => !isMeasuredMap(n), files);
+}
+
+/** Whether an image is FIRE's copy of one that ICE wrote too, of the same scan.
+ *  A record or comment in one file counts for its whole series. */
+function fireCopyTest(classified: ClassifiedFile[]): (cf: ClassifiedFile) => boolean {
+  type Series = { fire: boolean; scaled: boolean };
+  const scans = new Map<string, Map<string | undefined, Series>>();
+  const scanOf = (cf: ClassifiedFile) =>
+    cf.category === "anatomical-dicom" && ICE_IMAGE.test(cf.arrayName ?? "")
+      ? `${cf.studyInstanceUid}|${cf.protocolName}|${repetitionFolder(cf.file)}|${cf.arrayName}`
+      : null;
+  for (const cf of classified) {
+    const scan = scanOf(cf);
+    if (scan === null) continue;
+    const series = scans.get(scan) ?? new Map<string | undefined, Series>();
+    scans.set(scan, series);
+    const s = series.get(cf.seriesInstanceUid);
+    series.set(cf.seriesInstanceUid, {
+      fire: !!s?.fire || !!cf.pipelineNamed,
+      scaled: !!s?.scaled || !!cf.iceScaled,
+    });
+  }
+  return (cf) => {
+    const series = scans.get(scanOf(cf) ?? "");
+    const own = series?.get(cf.seriesInstanceUid);
+    if (!series || !own) return false;
+    const all = [...series.values()];
+    // Without the comment, a series without a FIRE record beside one with it is ICE's.
+    const anyFire = all.some((s) => s.fire);
+    const fromIce = (s: Series) => !s.fire && (s.scaled || anyFire);
+    return !fromIce(own) && all.some(fromIce);
+  };
 }
 
 /** Whether an image DICOM is structural because it comes from another scan: its
