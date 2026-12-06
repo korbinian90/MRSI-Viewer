@@ -1,10 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
 import { alignGrid, gridCentre, halfVoxelShift, imageShift, spectraCentre } from "./halfVoxel";
 import { float32NiftiFile, parseNifti1Header, readNiftiHeadBuffer, shiftNiftiFile } from "./nifti";
-import { loadGridGeometry, type SpectraCube } from "./spectra";
-
-vi.mock("./spectra", () => ({ loadGridGeometry: vi.fn() }));
+import { classicImageSlice } from "./dicomFixture";
+import { testCube } from "./cubeFixture";
 
 const D = 6.875;
 const N = 32;
@@ -52,7 +51,7 @@ describe("halfVoxelShift", () => {
 
 describe("spectraCentre", () => {
   it("takes the first cube that carries a position", () => {
-    const cube = (aff: Float64Array | null) => ({ voxelToRasMm: aff, shape: [N, N, 1, 512] }) as unknown as SpectraCube;
+    const cube = (aff: Float64Array | null) => testCube({ voxelToRasMm: aff, shape: [N, N, 1, 512] });
     expect(spectraCentre([cube(null)])).toBeNull();
     close(spectraCentre([cube(null), cube(grid(N, D, [1, 2, 3]))])!, [1, 2, 3]);
   });
@@ -69,13 +68,19 @@ describe("alignGrid", () => {
 });
 
 describe("imageShift", () => {
-  const dicom = [new File([], "IM0001.dcm")];
-  const native = (fwd: Float64Array) =>
-    vi.mocked(loadGridGeometry).mockResolvedValueOnce({ inv: invertAffine4(fwd)!, dims: [N, N, 1] });
+  /** The DICOM slice of `fwd`, an axial grid as `grid` makes it. */
+  const native = (fwd: Float64Array) => [
+    classicImageSlice({
+      ipp: [-fwd[3], -fwd[7], fwd[11]],
+      spacing: [-fwd[5], -fwd[0]],
+      thickness: fwd[10],
+      rows: N,
+      cols: N,
+    }),
+  ];
 
   it("measures the native DICOM grid, and the shift moves its NIfTI onto the spectra centre", async () => {
-    native(preFix(N, D));
-    const { shift, geometry } = await imageShift(dicom, [0, 0, 0]);
+    const { shift, geometry } = await imageShift(native(preFix(N, D)), [0, 0, 0]);
     expect(geometry).toBe("corrected");
     // The converted file of the same grid, its rows flipped.
     const flipped = preFix(N, D);
@@ -87,10 +92,9 @@ describe("imageShift", () => {
   });
 
   it("keeps a post-fix series, and marks one it cannot check", async () => {
-    native(grid(N, D));
-    expect(await imageShift(dicom, [0, 0, 0])).toEqual({});
-    vi.mocked(loadGridGeometry).mockRejectedValueOnce(new Error("no geometry"));
-    expect(await imageShift(dicom, [0, 0, 0])).toEqual({});
-    expect(await imageShift(dicom, null)).toEqual({ geometry: "unconfirmed" });
+    expect(await imageShift(native(grid(N, D)), [0, 0, 0])).toEqual({});
+    const unreadable = [new File([new Uint8Array(16)], "IM0001.dcm")];
+    expect(await imageShift(unreadable, [0, 0, 0])).toEqual({});
+    expect(await imageShift(native(preFix(N, D)), null)).toEqual({ geometry: "unconfirmed" });
   });
 });

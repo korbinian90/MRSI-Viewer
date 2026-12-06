@@ -12,12 +12,22 @@ import {
   voxelSpectrum,
   type SpectraCube,
 } from "./spectra";
-import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem, u16, u32 } from "./dicomFixture";
+import { testCube } from "./cubeFixture";
+import {
+  ascii,
+  bytes,
+  classicImageSlice,
+  el,
+  elLong,
+  fileFromBytes,
+  part10,
+  sq1,
+  sqItem,
+  u16,
+  u32,
+} from "./dicomFixture";
 
-/** Minimal SpectraCube literal for the pure ppm / geometry helpers. */
-function cube(partial: Partial<SpectraCube>): SpectraCube {
-  return partial as unknown as SpectraCube;
-}
+const cube = testCube;
 
 // step = sw / (T * f0) = 400 / (4 * 100) = 1 ppm/point; half = 2; ref = 4.7
 const C = cube({
@@ -228,16 +238,7 @@ function enhancedMrFile(zs = [30, 35, 40]): File {
 /** One slice of a classic MR Image series (VE): 5 columns, 4 rows, pixel
  *  spacing 2 (rows) by 3 (columns), 5 mm slices, axial. */
 function imageSliceFile(ipp: number[]): File {
-  const dataset = bytes(
-    el(0x0008, 0x0016, "UI", ascii("1.2.840.10008.5.1.4.1.1.4\0")),
-    el(0x0018, 0x0050, "DS", ascii("5")),
-    el(0x0020, 0x0032, "DS", ascii(ipp.join("\\"))),
-    el(0x0020, 0x0037, "DS", ascii("1\\0\\0\\0\\1\\0")),
-    el(0x0028, 0x0010, "US", u16(4)),
-    el(0x0028, 0x0011, "US", u16(5)),
-    el(0x0028, 0x0030, "DS", ascii("2\\3")),
-  );
-  return fileFromBytes(`image_${ipp[2]}.IMA`, part10(dataset));
+  return classicImageSlice({ ipp, spacing: [2, 3], thickness: 5, rows: 4, cols: 5 });
 }
 
 /**
@@ -473,8 +474,8 @@ describe("ppmAxis: pipeline NIfTI grids", () => {
   });
 
   it("confines the 137-point model window to 1.82-4.10 ppm", () => {
-    // Fits_walinet.grid.json: signal_length 558, interval [107,244). Building
-    // the axis from the slice's own length instead spread it over 0.06-9.34.
+    // A model window of signal_length 558, interval [107, 244): the axis takes
+    // the parent grid's step, not one spread over the window's own length.
     const ax = ppmAxis(cube(137, { signal_length: 558, interval_a: 107, interval_b: 244 }, true));
     expect(ax.length).toBe(137);
     expect(ax[0]).toBeCloseTo(1.82, 2);
@@ -482,22 +483,20 @@ describe("ppmAxis: pipeline NIfTI grids", () => {
   });
 
   it("keeps water at 4.7 ppm after an 840-point FID is padded to 1024", () => {
-    // The .mrs companion is a time-domain FID, so loadDmi zero-fills 840 -> 1024
-    // and water moves from index 418 to 418*1024/840. Pairing those padded
-    // samples with the unpadded 840 grid drew water at 3.7 ppm instead.
+    // A time-domain FID zero-filled from 840 to 1024 points moves water from
+    // index 418 to 418*1024/840; the axis is built for the padded length.
     const ax = ppmAxis(cube(1024, { signal_length: 1024, interval_a: 0, interval_b: 1024 }, false));
     expect(ax[Math.round((418 * 1024) / 840)]).toBeCloseTo(4.7, 1);
     expect(ax[0]).toBeCloseTo(9.37, 1);
     expect(ax[1023]).toBeCloseTo(0.04, 1);
   });
 
-  it("keeps a windowed cube's step tied to the parent grid", () => {
-    // shape[3] instead of signal_length makes the bin 558/137 = 4.07x too wide,
-    // which windowMagIntegral then reports as a 0.246 scale between the grids.
-    const p = ppmAxisParams(cube(137, { signal_length: 558, interval_a: 107, interval_b: 244 }, true));
-    expect(p.step).toBeCloseTo(SW / (558 * F0), 9);
-    expect(p.offset).toBe(107);
-    expect(p.half).toBe(279);
+  it("puts a windowed cube on the points of its parent grid", () => {
+    const window = cube(137, { signal_length: 558, interval_a: 107, interval_b: 244 }, true);
+    const parent = ppmAxis(cube(558, { signal_length: 558, interval_a: 0, interval_b: 558 }, true));
+    const ax = ppmAxis(window);
+    for (const k of [0, 68, 136]) expect(ax[k]).toBeCloseTo(parent[107 + k], 9);
+    expect(ppmAxisParams(window).step).toBeCloseTo(SW / (558 * F0), 9);
   });
 
   it("resamples a windowed fit onto the ppm it was fitted at", () => {

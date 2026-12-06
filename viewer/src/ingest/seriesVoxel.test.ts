@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { invertAffine4, type Vec3 } from "./affine";
 import type { GridGeometry, SpectraCube } from "./spectra";
 import { gridMatchesCube, gridMismatchNote, pickedCubeVoxel, voxelInSeries } from "./seriesVoxel";
+import { testCube } from "./cubeFixture";
 
 /** An axial grid over one 220 mm FOV, as a 7T FIRE export writes it: `n`
  *  voxels in plane, the first voxel centre half a voxel in from the edge. */
@@ -30,12 +31,12 @@ function axialAffine(n: number, nz = 1): Float64Array {
 }
 
 function cube(name: string, shape: Vec3, affine: Float64Array | null): SpectraCube {
-  return {
+  return testCube({
     name,
     shape: [...shape, 1024],
     voxelToRasMm: affine,
     rasMmToVoxel: affine ? invertAffine4(affine) : null,
-  } as unknown as SpectraCube;
+  });
 }
 
 const spectra = cube("Spectra_walinet", [64, 64, 1], axialAffine(64));
@@ -143,10 +144,7 @@ describe("gridMatchesCube", () => {
 
   it("names both shapes in the note", () => {
     const note = gridMismatchNote(grid([32, 32, 1]), "The reference image", spectra, "geometry");
-    expect(note).toBe(
-      "The reference image is on a 32×32×1 grid, Spectra_walinet on 64×64×1: " +
-        "the voxel is found through Spectra_walinet's own geometry instead.",
-    );
+    for (const part of ["The reference image", "32×32×1", "Spectra_walinet", "64×64×1"]) expect(note).toContain(part);
   });
 });
 

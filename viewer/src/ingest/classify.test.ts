@@ -5,7 +5,6 @@ import {
   groupFilesByStudy,
   crossCheckStudy,
   firstDicomFile,
-  implicitVariantToken,
   stripProtocol,
   type ClassifiedFile,
 } from "./classify";
@@ -191,10 +190,9 @@ describe("classify (Part1 / LCModel layout)", () => {
 
   it("surfaces both layouts when one folder holds both", async () => {
     // Part1 writes its CoordFiles under the same spectra/ directory a NIfTI
-    // bundle uses, so a folder can carry real series AND per-voxel fits.
-    // Treating the .coord files as proof there is nothing else to load is what
-    // dropped the series; group has to report both and the loader has to
-    // choose (see chooseSpectralSource).
+    // bundle uses, so a folder can carry real series AND per-voxel fits. The
+    // .coord files do not hide the series: group reports both and the loader
+    // chooses (see chooseSpectralSource).
     const mixed = group(
       await classify(
         ["chain/spectra/Spectra.nii", "chain/spectra/CoordFiles/NoName_x02_y02_z01.coord"].map((rel) =>
@@ -207,9 +205,9 @@ describe("classify (Part1 / LCModel layout)", () => {
   });
 
   it("keeps the two-deep CoordFiles subfolder in one study", async () => {
-    // The generic study-dir rule takes the third path segment from the end,
-    // which for spectra/CoordFiles/*.coord is "spectra" and would split the
-    // coords off from maps/ and the study root.
+    // The generic study-dir rule, the third path segment from the end, gives
+    // "spectra" for spectra/CoordFiles/*.coord; these coords still join maps/
+    // and the study root.
     const pkgs = groupFilesByStudy(await classifyPart1());
     expect(pkgs.length).toBe(1);
     expect(pkgs[0].name).toBe("chain");
@@ -362,23 +360,10 @@ describe("seriesNameOf", () => {
 
 describe("implicit suppression branch", () => {
   const nifti = (n: string) => makeFile(n, `out/${n}`);
-  const run = (names: string[]) =>
-    group(
-      names.map((n) => {
-        const arrayName = n.replace(/\.(nii\.gz|grid\.json|mrs\.nii\.gz)$/, "");
-        const category = n.endsWith(".grid.json")
-          ? "grid-sidecar"
-          : n.endsWith(".mrs.nii.gz")
-            ? "nifti-mrs"
-            : /^(Spectra|Fits|Baselines)/.test(n)
-              ? "spectra-nifti"
-              : "map-nifti";
-        return { file: nifti(n), category, arrayName: arrayName.replace(/\.mrs$/, "") } as ClassifiedFile;
-      }),
-    );
+  const run = async (names: string[]) => group(await classify(names.map(nifti)));
 
-  it("names the fitter outputs and maps of WALRUS alone as WALRUS", () => {
-    const g = run([
+  it("names the fitter outputs and maps of WALRUS alone as WALRUS", async () => {
+    const g = await run([
       "Spectra.nii.gz",
       "Spectra_walrus.nii.gz",
       "Spectra_walrus.mrs.nii.gz",
@@ -403,22 +388,29 @@ describe("implicit suppression branch", () => {
     expect(g.spectra.get("Fits_walrus")?.[0].arrayName).toBe("Fits_walrus");
   });
 
-  it("puts the token ahead of the fitter, and keeps the DICOM twin apart", () => {
-    expect(implicitVariantToken(["Spectra_walrus", "Fits_phive", "Fits_spreg"], ["NAA_phive"])).toBe("walrus");
-    const g = run(["Spectra_walrus.nii.gz", "Fits_phive.nii.gz", "NAA_spreg.nii.gz"]);
+  it("puts the token ahead of the fitter, and keeps the DICOM twin apart", async () => {
+    const g = await run(["Spectra_walrus.nii.gz", "Fits_phive.nii.gz", "NAA_spreg.nii.gz"]);
     expect([...g.spectra.keys()].sort()).toEqual(["Fits_walrus_phive", "Spectra_walrus"]);
     expect([...g.maps.keys()]).toEqual(["NAA_walrus_spreg"]);
   });
 
-  it("leaves names alone that say their branch, or with no single suppressed branch", () => {
-    expect(
-      implicitVariantToken(["Spectra", "Spectra_walrus", "Fits", "Fits_walrus"], ["NAA", "NAA_walrus"]),
-    ).toBeNull();
-    expect(implicitVariantToken(["Spectra_walrus", "Fits_walrus"], ["NAA_walrus"])).toBeNull();
-    expect(implicitVariantToken(["Spectra", "Fits"], ["NAA"])).toBeNull();
-    expect(implicitVariantToken(["Spectra_walrus", "Spectra_L2", "Fits"], ["NAA"])).toBeNull();
-    expect(implicitVariantToken(["Spectra_walrus", "Fits"], ["NAA_walrus"])).toBeNull();
-    expect(implicitVariantToken(["Spectra_walinet", "Fits"], ["NAA"])).toBe("walinet");
+  it("leaves names alone that say their branch, or with no single suppressed branch", async () => {
+    for (const names of [
+      ["Spectra", "Spectra_walrus", "Fits", "Fits_walrus", "NAA", "NAA_walrus"],
+      ["Spectra_walrus", "Fits_walrus", "NAA_walrus"],
+      ["Spectra", "Fits", "NAA"],
+      ["Spectra_walrus", "Spectra_L2", "Fits", "NAA"],
+      ["Spectra_walrus", "Fits", "NAA_walrus"],
+    ]) {
+      const g = await run(names.map((n) => `${n}.nii.gz`));
+      expect([...g.spectra.keys(), ...g.maps.keys()].sort()).toEqual([...names].sort());
+    }
+  });
+
+  it("names the branch by the token the series carry, the former WALINET included", async () => {
+    const g = await run(["Spectra_walinet.nii.gz", "Fits.nii.gz", "NAA.nii.gz"]);
+    expect([...g.spectra.keys()].sort()).toEqual(["Fits_walinet", "Spectra_walinet"]);
+    expect([...g.maps.keys()]).toEqual(["NAA_walinet"]);
   });
 });
 

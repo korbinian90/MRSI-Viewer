@@ -5,6 +5,29 @@ import type { SpectraCube } from "./spectra";
 
 export const AFFINE = new Float64Array([-2, 0, 0, 10, 0, 3, 0, -20, 0, 0, 4, 30, 0, 0, 0, 1]);
 
+/** A cube with no samples: 1 x 1 x 1 voxel of 8 points, 800 Hz wide at 100 MHz
+ *  around 4.7 ppm, ppm falling with the index, on `AFFINE`; `over` replaces
+ *  any field. */
+export function testCube(over: Partial<SpectraCube> = {}): SpectraCube {
+  const shape = over.shape ?? [1, 1, 1, 8];
+  return {
+    name: "Spectra",
+    shape,
+    grid: { signal_length: shape[3], dwelltime_ns: 1e9 / 800, interval_a: 0, interval_b: shape[3] },
+    spectrometerFrequencyMhz: 100,
+    referencePpm: 4.7,
+    spectralWidthHz: 800,
+    isTimeDomain: false,
+    ppmIncreasesWithIndex: false,
+    imagSign: 1,
+    voxelToRasMm: AFFINE,
+    rasMmToVoxel: null,
+    file: new File([], "cube.dcm"),
+    dataOffset: 0,
+    ...over,
+  };
+}
+
 /**
  * A cube stored as the DICOM path stores it, voxel spectra contiguous in
  * [Z, Y, X, T] order, interleaved complex float32. Sample (re, im) of voxel
@@ -28,19 +51,7 @@ export function storedCube(
     return out;
   };
   const pad = new Uint8Array(opts.dataOffset ?? 0);
-  const base = {
-    name: "Spectra",
-    shape,
-    grid: { signal_length: T, dwelltime_ns: 1e9 / 800, interval_a: 0, interval_b: T },
-    spectrometerFrequencyMhz: 100,
-    referencePpm: 4.7,
-    spectralWidthHz: 800,
-    isTimeDomain: opts.timeDomain ?? false,
-    ppmIncreasesWithIndex: false,
-    imagSign: 1 as const,
-    voxelToRasMm: AFFINE,
-    rasMmToVoxel: null,
-  };
+  const base = testCube({ shape, isTimeDomain: opts.timeDomain ?? false });
   if (opts.perSliceFiles) {
     const files = Array.from({ length: Z }, (_, z) => new File([pad, slab(z)], `s${z}.ima`));
     return { ...base, file: files[0], dataOffset: pad.length, files, dataOffsets: files.map(() => pad.length) };

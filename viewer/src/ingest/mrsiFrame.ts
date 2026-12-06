@@ -108,7 +108,7 @@ export function unrotation(mrsi: Grid): Float64Array | null {
 }
 
 /** The odd integer nearest to `x`, at least 1. */
-export function nearestOdd(x: number): number {
+function nearestOdd(x: number): number {
   return Math.max(1, 2 * Math.round((x - 1) / 2) + 1);
 }
 

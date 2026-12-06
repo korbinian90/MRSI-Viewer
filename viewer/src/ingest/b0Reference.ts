@@ -27,7 +27,7 @@ const STEP_HZ = 1;
 const DWELL_RASTER_US = 10;
 
 /** The dwell time of a full spectrum in us, as the pipeline rounds it. */
-export function pipelineDwellUs(cube: SpectraCube): number {
+function pipelineDwellUs(cube: SpectraCube): number {
   return Math.round(1e6 / cube.spectralWidthHz / DWELL_RASTER_US) * DWELL_RASTER_US;
 }
 
