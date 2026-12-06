@@ -8,10 +8,11 @@
 //               files under viewer/src/).
 //   2. GUARD B  the tag v{version} must not already exist.
 //   3. BUILD    `npm run build` and `npm run build:minc` with RELEASE_BUILD=1.
-//   4. TAG      annotated tag v{version} with the latest changelog section.
+//   4. TAG      annotated tag v{version}.
 //
 // The version is the single source of truth in package.json. Bump it there
-// (and move CHANGELOG [Unreleased] items into a dated section) before releasing.
+// before releasing. The release notes are GitHub's, generated from the titles
+// of the pull requests merged since the last release.
 import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -123,11 +124,9 @@ for (const path of [`dist/${artifact}`, `dist-minc/${mincArtifact}`, `dist-minc/
 }
 
 // ---------------------------------------------------------------------------
-// TAG (annotated, message carries the latest changelog section).
+// TAG (annotated).
 // ---------------------------------------------------------------------------
-const tagBody = info.changelog
-  ? `Release ${tag}\n\n${info.changelog}`
-  : `Release ${tag}`;
+const tagBody = `Release ${tag}`;
 try {
   execSync(`git tag -a ${tag} -F -`, {
     cwd: root,
@@ -154,5 +153,5 @@ console.log("");
 console.log("Next steps:");
 console.log(`  - Share viewer/dist/${artifact} with users.`);
 console.log(`  - Attach viewer/dist-minc/${mincArtifact} and ${mincSource} to the same release.`);
-console.log(`  - If/when a remote is configured: git push && git push --tags`);
+console.log(`  - git push origin ${tag}, then draft the GitHub release from the tag with generated notes.`);
 console.log("");

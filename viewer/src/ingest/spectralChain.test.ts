@@ -213,8 +213,8 @@ describe("scanner DICOM route is unchanged", () => {
   // Real scanner exports carry no WindowSignalLength/IntervalA/IntervalB in their
   // SDI XML, so readWindowMeta yields null and every cube is its own parent;
   // the fit ships full length with zeros outside the model window. Under those
-  // grids the shared inverse must reduce to the formula that shipped before.
-  it("matches the legacy inverse on an unwindowed descending cube", () => {
+  // grids the shared inverse must reduce to the plain full-length inverse.
+  it("reduces to the full-length inverse on an unwindowed descending cube", () => {
     const T = 1024;
     const re = new Float32Array(T);
     const im = new Float32Array(T);

@@ -1,23 +1,6 @@
-# Python
-__pycache__/
-*.pyc
-*.pyo
-*.egg-info/
-.eggs/
-build/
-*.whl
-
 # Node / Vite
 node_modules/
-viewer/dist/
-.svelte-kit/
-*.tsbuildinfo
-
-# Generic build output
 dist/
-
-# Marimo runtime state
-__marimo__/
 
 # Editor / OS
 .DS_Store
@@ -28,14 +11,5 @@ Thumbs.db
 # Agent / editor local config
 .claude/
 
-# Loose dev screenshots, not referenced by README, docs or CHANGELOG
+# Loose dev screenshots, not referenced by README or docs
 screenshot*.png
-
-# One-off CSA / DICOM header investigation scripts
-viewer/check_*.py
-viewer/inspect_*.py
-viewer/search_*.py
-viewer/test_sv10.py
-viewer/extract_transcript_code.py
-viewer/recovered_parser.js
-viewer/csa_tags.txt

@@ -53,14 +53,3 @@ export function frameStats(
     median: Number.isFinite(median) ? median : null,
   };
 }
-
-/** The 2-98 % range of `frameStats`. */
-export function robustRange(
-  img: ArrayLike<number>,
-  start: number,
-  end: number,
-  slope = 1,
-  inter = 0,
-): [number, number] | null {
-  return frameStats(img, start, end, slope, inter).robust;
-}

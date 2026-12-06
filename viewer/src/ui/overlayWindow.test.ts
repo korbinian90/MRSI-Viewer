@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { frameStats, nextWindow, robustRange } from "./overlayWindow";
+import { frameStats, nextWindow } from "./overlayWindow";
+
+const robustRange = (...a: Parameters<typeof frameStats>) => frameStats(...a).robust;
 
 describe("nextWindow", () => {
   it("starts from the robust range when automatic", () => {
@@ -16,7 +18,7 @@ describe("nextWindow", () => {
   });
 });
 
-describe("robustRange", () => {
+describe("frameStats robust range", () => {
   it("ignores a few huge values that would swallow a histogram", () => {
     const img = new Float32Array(1000);
     for (let i = 0; i < 1000; i++) img[i] = 1000 + i;

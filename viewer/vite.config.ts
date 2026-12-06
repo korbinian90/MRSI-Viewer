@@ -9,7 +9,7 @@ import { debugFs } from "./vite/debugFs.ts";
 import { embeddedNotices } from "./vite/embeddedNotices.ts";
 import { MINC_NOTICE_FILES, sourceArchive, sourceHeader, sourceLink } from "./vite/mincBuild.ts";
 
-// Read version / git / changelog once at config-load time and bake the values
+// Read version and git state once at config-load time and bake the values
 // in as compile-time constants. The badge in the UI reads these globals.
 const v = getVersionInfo();
 
@@ -55,8 +55,7 @@ export default defineConfig(({ command, mode }) => {
       __BUILD_DATE__: JSON.stringify(v.buildDate),
       __IS_DIRTY__: JSON.stringify(v.dirty),
       __IS_RELEASE__: JSON.stringify(v.isRelease),
-      __CHANGELOG__: JSON.stringify(v.changelog),
-      __CHANGELOG_SHORT__: JSON.stringify(v.changelogShort),
+      __REPO_URL__: JSON.stringify(repo),
       __MINC__: JSON.stringify(minc),
       __SOURCE_URL__: JSON.stringify(sourceUrl),
     },
