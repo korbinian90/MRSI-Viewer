@@ -24,15 +24,11 @@
   import type { ImageGeometry } from "./ingest/halfVoxel";
   import { anatomicalLabel } from "./ingest/anatomicalNames";
   import {
-    b0ShiftPpm,
-    fieldAtMm,
     fieldMapFromNifti,
     isB0MapName,
     seriesB0,
-    shiftSpectrum,
     isWindowSlice,
     unshiftableReason,
-    voxelCentreMm,
     type FieldMap,
   } from "./ingest/b0Display";
   import { fieldMapFromB0Reference } from "./ingest/b0Reference";
@@ -58,14 +54,7 @@
     type MapReading,
     type MetaboliteMap,
   } from "./ingest/map";
-  import {
-    ppmAxis,
-    resampleOntoPpm,
-    voxelSpectrum,
-    cubeToWorldAffine,
-    type GridGeometry,
-    type SpectraCube,
-  } from "./ingest/spectra";
+  import { voxelSpectrum, cubeToWorldAffine, type GridGeometry, type SpectraCube } from "./ingest/spectra";
   import {
     frameToPpm,
     ppmToFrame,
@@ -75,15 +64,13 @@
     type SpectralComponent,
     type SpectralVolume,
   } from "./ingest/spectralVolume";
-  import { activePpmRange as computeActivePpmRange, rotatedProjection } from "./ingest/spectralMath";
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
-  import { pickedCubeVoxel, voxelInSeries } from "./ingest/seriesVoxel";
-  import { entryForLabel, FITTER_LABELS, VARIANT_LABELS } from "./ingest/variants";
+  import { entryForLabel, FITTER_LABELS } from "./ingest/variants";
   import {
     isSpectraSource,
     pickerEntries as mapPickerEntries,
@@ -105,6 +92,7 @@
     summarise,
   } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
+  import { readPick } from "./ui/spectrumPick";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
@@ -125,9 +113,8 @@
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
-  import { DEUTERIUM_PEAKS, fieldStrengthT, studyNucleus } from "./ingest/nucleus";
+  import { fieldStrengthT, studyNucleus } from "./ingest/nucleus";
   import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
-  import { peakIntegrals } from "./ingest/timeCourse";
   import VersionBadge from "./ui/VersionBadge.svelte";
 
   let folderName = $state<string | null>(null);
@@ -1133,8 +1120,6 @@
     };
   });
 
-  type Complex = { real: Float32Array; imag: Float32Array };
-
   /** Whether a series is B0-corrected already, from what its files record. */
   async function b0DecisionOf(c: SpectraCube) {
     const first = studyGroup?.spectra.get(c.name)?.[0];
@@ -1711,62 +1696,6 @@
     }
   }
 
-  /**
-   * The display B0 correction at one voxel: each target spectrum shifted by
-   * the voxel's B0 map value where its series is not corrected yet (null where
-   * it is left as it is), a status line for what was done, and a warning in
-   * `notes` for every series that should have been shifted but could not be.
-   */
-  async function b0Corrected(
-    map: FieldMap,
-    refCube: SpectraCube,
-    index: [number, number, number],
-    targets: [SpectraCube, Complex][],
-    notes: string[],
-  ): Promise<{ shifted: (Complex | null)[]; status: string | null }> {
-    const decisions = await Promise.all(targets.map(([c]) => b0DecisionOf(c)));
-    const at = fieldAtMm(map, voxelCentreMm(refCube, gridGeom, index));
-    const out: (Complex | null)[] = targets.map(() => null);
-    const shifted: SpectraCube[] = [];
-    const kept: string[] = [];
-    let byName = false;
-    targets.forEach(([c, v], i) => {
-      const d = decisions[i];
-      if (d.corrected) {
-        kept.push(c.name);
-        return;
-      }
-      const why =
-        d.corrected === null
-          ? "Nothing records whether it is B0-corrected already."
-          : !at.ok
-            ? at.note
-            : unshiftableReason(c);
-      if (why || !at.ok) {
-        notes.push(`B0 correction (display): ${c.name} is not shifted. ${why}`);
-        return;
-      }
-      out[i] = shiftSpectrum(v, c, at.hz);
-      shifted.push(c);
-      byName ||= d.basis === "name";
-    });
-    const parts: string[] = [];
-    if (shifted.length > 0 && at.ok) {
-      const ppmShift = b0ShiftPpm(at.hz, shifted[0]);
-      const signed = (x: number, digits: number) => `${x >= 0 ? "+" : "-"}${Math.abs(x).toFixed(digits)}`;
-      parts.push(
-        `${shifted.map((c) => c.name).join(" and ")} shifted by ${signed(ppmShift, 3)} ppm ` +
-          `(${map.name} ${signed(at.hz, 1)} Hz at voxel (${at.index.join(", ")}))`,
-      );
-      if (byName) parts.push("no B0 step recorded, so taken as uncorrected by name");
-    }
-    if (kept.length > 0) parts.push(`${kept.join(" and ")} already B0-corrected`);
-    return {
-      shifted: out,
-      status: parts.length > 0 ? `B0 correction (display): ${parts.join("; ")}.` : null,
-    };
-  }
-
   function clearSpectrumPanel(): void {
     ppm = null;
     voxelTraces = [];
@@ -1795,159 +1724,34 @@
 
   async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
     const myToken = ++pickToken;
-    const cat = catalog;
-    const on = cat.filter((s) => checkedSeries.has(s.key));
-    const ref = referenceSeries(cat, checkedSeries);
-    const refCube = ref ? spectraCubes.get(ref.cube) : undefined;
-    if (!ref || !refCube) {
-      clearSpectrumPanel();
-      voxelNotes = [];
-      return;
-    }
-
-    // Map the world-mm pick onto the cube through the PatrefImage companion
-    // geometry: the sequence reconstructs the PatrefImage and the spectra on
-    // identical voxels, so `patref_affine^-1 . mm` is the exact spectra voxel.
-    // This needs no spectroscopy header (often absent on classic VE exports)
-    // and is immune to NiiVue's RAS voxel reordering, since it works purely in
-    // world mm. When the companion grid is unavailable or not on the cube's
-    // grid we fall back to the cube's own affine, then to proportional index
-    // scaling.
-    // A null index means the click is outside the spectroscopy FOV: the panel is
-    // cleared rather than filled from a less precise mapping.
-    const { index: cubeIdx, notes } = pickedCubeVoxel(gridGeom, refCube, picked);
-    voxelNotes = notes;
-    if (!cubeIdx) {
-      clearSpectrumPanel();
-      cubeVoxel = null;
-      return;
-    }
-    const [sx, sy, sz] = cubeIdx;
-    cubeVoxel = { x: sx, y: sy, z: sz };
-
-    // Every other series is read at the voxel that shows the same place, which
-    // is the same index only when it shares the reference's grid.
-    const idx = cubeIdx;
-    const voxelOf = (cube: SpectraCube): [number, number, number] | null => {
-      if (cube === refCube) return idx;
-      const r = voxelInSeries(refCube, idx, cube);
-      if (r.note && !notes.includes(r.note)) notes.push(r.note);
-      return r.ok ? r.index : null;
-    };
-    const reads = new Map<string, Promise<Complex | null>>();
-    const read = (name: string | undefined): Promise<Complex | null> => {
-      const cube = name ? spectraCubes.get(name) : undefined;
-      if (!name || !cube) return Promise.resolve(null);
-      let hit = reads.get(name);
-      if (!hit) {
-        const at = voxelOf(cube);
-        hit = at ? getVoxel(cube, ...at) : Promise.resolve(null);
-        reads.set(name, hit);
-      }
-      return hit;
-    };
-
-    // Calibration per fitter group: one factor for the study brings the
-    // window, fit, baseline and residual onto the full series' scale. Skipped
-    // when the windowed series are flagged mis-scaled (gridWarning), whose ppm
-    // positions make that factor meaningless.
-    const groups = new Map<string, { full: SpectraCube; window: SpectraCube; label: string }>();
-    for (const s of on) {
-      if (s.kind === "spectrum" || !s.full || gridWarning) continue;
-      const g = `${s.variant}|${s.fitter ?? ""}`;
-      if (groups.has(g)) continue;
-      const win = cat.find((w) => w.kind === "window" && w.variant === s.variant && w.fitter === s.fitter);
-      const full = spectraCubes.get(s.full);
-      const window = win ? spectraCubes.get(win.cube) : undefined;
-      if (!full || !window) continue;
-      groups.set(g, { full, window, label: s.fitter ? FITTER_LABELS[s.fitter] : VARIANT_LABELS[s.variant] });
-    }
-    voxelNotes = [...notes];
-
-    // The display B0 correction shifts each uncorrected full spectrum drawn,
-    // also where a residual is taken from it.
-    const b0Cubes = b0DisplayOn && fieldMap ? b0Targets : [];
-
-    try {
-      const values = await Promise.all(on.map((s) => Promise.all([read(s.cube), read(s.input)])));
-      const cal = await Promise.all(
-        [...groups.entries()].map(async ([g, { full, window, label }]) => {
-          const k = await windowScaleOf(full, window);
-          if (k === null) {
-            const note =
-              `The ${label} series are drawn without scale calibration: ` +
-              `no voxel of ${window.name} could be compared with ${full.name}.`;
-            if (!notes.includes(note)) notes.push(note);
-          }
-          return [g, k ?? 1] as const;
-        }),
-      );
-      const b0Values = await Promise.all(b0Cubes.map((c) => read(c.name)));
-      // A newer pick (or a change of the checked series) superseded us.
-      if (myToken !== pickToken) return;
-      const calibration = new Map<string, number>(cal);
-      const b0Pairs: [SpectraCube, Complex][] = [];
-      b0Cubes.forEach((c, i) => {
-        const v = b0Values[i];
-        if (v) b0Pairs.push([c, v]);
-      });
-      const b0 = fieldMap && b0Pairs.length > 0 ? await b0Corrected(fieldMap, refCube, idx, b0Pairs, notes) : null;
-      if (myToken !== pickToken) return;
-      const shifted = new Map<string, Complex>();
-      b0?.shifted.forEach((v, i) => {
-        if (v) shifted.set(b0Pairs[i][0].name, v);
-      });
-      voxelNotes = [...notes];
-      b0Status = b0?.status ?? null;
-
-      const ax = ppmAxis(refCube);
-      const onAxis = (name: string | undefined, v: Complex | null): Complex | null => {
-        const cube = name ? spectraCubes.get(name) : undefined;
-        if (!name || !cube || !v) return null;
-        const shown = shifted.get(name) ?? v;
-        return cube === refCube ? shown : resampleOntoPpm(shown, cube, ax);
-      };
-      const traces: typeof voxelTraces = [];
-      on.forEach((item, i) => {
-        const [v, input] = values[i];
-        const k = item.kind === "spectrum" ? 1 : (calibration.get(`${item.variant}|${item.fitter ?? ""}`) ?? 1);
-        if (item.kind === "residual") {
-          const fit = onAxis(item.cube, v);
-          const data = onAxis(item.input, input);
-          if (fit && data) {
-            traces.push({ item, re: data.real, im: data.imag, fitRe: fit.real, fitIm: fit.imag, calibration: k });
-          }
-          return;
-        }
-        const data = onAxis(item.cube, v);
-        if (data) traces.push({ item, re: data.real, im: data.imag, calibration: k });
-      });
-      ppm = ax;
-      voxelTraces = traces;
-      // All repetitions of a series share its grid, so `idx` is the voxel in each.
-      const reps = nucleus === "2H" ? (seriesReps.get(ref.cube) ?? []) : [];
-      if (new Set(reps).size > 1) {
-        const all = await Promise.all(reps.map((c) => (c ? getVoxel(c, ...idx) : null)));
-        if (myToken !== pickToken) return;
-        timeCourse = {
-          label: ref.label,
-          values: all.map((v, i) =>
-            v ? peakIntegrals(ppmAxis(reps[i]!), v.real, v.imag) : DEUTERIUM_PEAKS.map(() => NaN),
-          ),
-        };
-      } else {
-        timeCourse = null;
-      }
-      // Auto-crop the x-axis to the reference's own non-zero extent (magnitude,
-      // so it's phase-independent). The full Spectra is non-zero across the
-      // whole acquired range, so auto shows the full spectrum and only trims
-      // exact-zero padding; a windowed/masked series would trim its zero tails.
-      const main = traces.find((t) => t.item.key === ref.key) ?? traces[0];
-      activePpmRange = main ? computeActivePpmRange(ax, rotatedProjection(main.re, main.im, "abs", 0)) : null;
-    } catch (e: unknown) {
-      if (myToken !== pickToken) return;
-      console.error("voxelSpectrum failed:", e);
-    }
+    await readPick(
+      picked,
+      {
+        catalog,
+        checked: checkedSeries,
+        cubes: () => spectraCubes,
+        geometry: () => gridGeom,
+        misScaled: () => !!gridWarning,
+        b0Cubes: () => (b0DisplayOn && fieldMap ? b0Targets : []),
+        fieldMap: () => fieldMap,
+        nucleus: () => nucleus,
+        seriesReps: () => seriesReps,
+      },
+      { voxel: getVoxel, windowScale: windowScaleOf, b0Decision: b0DecisionOf },
+      {
+        notes: (notes) => (voxelNotes = notes),
+        voxel: (index) => (cubeVoxel = index ? { x: index[0], y: index[1], z: index[2] } : null),
+        clear: clearSpectrumPanel,
+        b0Status: (status) => (b0Status = status),
+        traces: (axis, traces) => {
+          ppm = axis;
+          voxelTraces = traces;
+        },
+        timeCourse: (course) => (timeCourse = course),
+        activeRange: (range) => (activePpmRange = range),
+      },
+      () => myToken === pickToken,
+    );
   }
 
   /** The map side's sources, and the source of each map. */
