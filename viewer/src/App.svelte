@@ -112,6 +112,17 @@
   import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
   import type { PlotTrace } from "./ui/plotData";
   import { nextWindow } from "./ui/overlayWindow";
+  import {
+    fmtBand,
+    fmtBandValue,
+    fmtGain,
+    fmtMapValue,
+    fmtMm,
+    fmtRepetition,
+    fmtSpectralValue,
+    sizeLabel,
+    summarise,
+  } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
@@ -327,11 +338,7 @@
   /** True when the spectra record no chemical-shift reference (2H of the scanner reconstruction). */
   const assumedReference = $derived([...spectraCubes.values()].some((c) => c.assumedReference));
   /** "Repetition 3/8 · 13:54" for the slider. */
-  const repLabel = $derived.by(() => {
-    const t = repTimes[repetition];
-    const at = t == null ? "" : ` · ${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
-    return `Repetition ${repetition + 1}/${repCount}${at}`;
-  });
+  const repLabel = $derived(fmtRepetition(repetition, repCount, repTimes[repetition]));
   /** The 2H peak integrals of the picked voxel in every repetition. */
   let timeCourse = $state.raw<{ label: string; values: number[][] } | null>(null);
   // Native voxel->RAS geometry of the PatrefImage companion, which shares the
@@ -514,10 +521,6 @@
   const matchable = $derived(
     catalog.filter((s) => checkedSeries.has(s.key) && (s.kind === "spectrum" || s.kind === "window")).length > 1,
   );
-
-  function fmtGain(k: number): string {
-    return k >= 100 || k < 0.01 ? k.toExponential(1) : k.toPrecision(2);
-  }
 
   /** The plotted lines, in catalog order: projected, calibrated and matched. */
   const plotTraces = $derived.by((): PlotTrace[] => {
@@ -1779,8 +1782,6 @@
     }
   }
 
-  const fmtBand = ([hi, lo]: PpmBand) => `${hi.toFixed(2)} to ${lo.toFixed(2)} ppm`;
-
   /** Which part of the spectral axis the view holds, when not all of it. */
   const spectralCropNote = $derived.by(() => {
     const v = spectralVolume;
@@ -1940,8 +1941,6 @@
     cubesOnDisk.reduce((n, c) => n + (c.files ? c.files.reduce((m, f) => m + f.size, 0) : c.file.size), 0),
   );
   let preloading = $state(false);
-  const sizeLabel = (bytes: number) =>
-    bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
 
   /** Read the spectra files into memory, so voxel picks no longer go back to disk. */
   async function preloadSpectra(): Promise<void> {
@@ -2345,41 +2344,6 @@
     for (const line of lc.notes) console.warn(`[lcmodel] ${line}`);
     for (const line of lc.skipped) console.warn(`[lcmodel] skipped ${line}`);
     return { cubes: lc.cubes, base: { name: lc.baseName, niftiFile: lc.baseImage }, lcmodel: lc };
-  }
-
-  /** Manifest text for a list of ingest complaints: the first few in full and
-   *  then a count, so a study with many does not crowd out the rest. */
-  function summarise(lines: string[], max = 3): string {
-    if (lines.length <= max) return lines.join("; ");
-    return `${lines.slice(0, max).join("; ")}; +${lines.length - max} more`;
-  }
-
-  /** "13.75 × 13.75 × 24" from a voxel size, trimmed to two decimals. */
-  function fmtMm(v: number[]): string {
-    return v.map((x) => String(Math.round(x * 100) / 100)).join(" × ");
-  }
-
-  /** A map value for the crosshair readout. NaN is a voxel the pipeline marked
-   *  undefined, e.g. an uncertainty it could not estimate. */
-  function fmtMapValue(v: number | null): string {
-    if (v === null) return "-";
-    if (Number.isNaN(v)) return "undefined";
-    return Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3)
-      ? v.toExponential(3)
-      : String(Number(v.toPrecision(5)));
-  }
-
-  /** A voxel the masked spectral image leaves out reads NaN. */
-  function fmtSpectralValue(v: number | null): string {
-    return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v)
-      ? "outside the mask"
-      : fmtMapValue(v);
-  }
-
-  /** The band area at the crosshair; a log image shows its value back in linear terms. */
-  function fmtBandValue(v: number | null, log: boolean): string {
-    if (v === null || Number.isNaN(v)) return fmtSpectralValue(v);
-    return log ? `${fmtMapValue(10 ** v)} (log10 ${v.toFixed(2)})` : fmtMapValue(v);
   }
 
   async function readJson(f: File): Promise<unknown> {
@@ -2808,7 +2772,13 @@
           {#if spectralOverlay && bandShown && lastPick}
             <span class="map-value" title="Area of the band at the crosshair, in signal x ppm">
               {fmtBand(bandShown.band)} at crosshair:
-              <code>{fmtBandValue(selectedMapValue(mapValue, spectralOverlay.name), bandShown.log)}</code>
+              <code>
+                {fmtBandValue(
+                  selectedMapValue(mapValue, spectralOverlay.name),
+                  bandShown.log,
+                  shownMapSource === SPECTRA_MASKED_SOURCE,
+                )}
+              </code>
             </span>
           {:else if spectralOverlay && spectralShownPpm !== null && lastPick}
             <span class="map-value" title="Value of the spectral-point image at the crosshair">
@@ -2823,7 +2793,12 @@
                 title="Type a ppm and press Enter, or step one point with the arrow keys"
               />
               ppm at crosshair:
-              <code>{fmtSpectralValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
+              <code>
+                {fmtSpectralValue(
+                  selectedMapValue(mapValue, spectralOverlay.name),
+                  shownMapSource === SPECTRA_MASKED_SOURCE,
+                )}
+              </code>
             </span>
           {/if}
         {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && lastPick}
