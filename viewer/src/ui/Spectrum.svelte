@@ -8,7 +8,8 @@
   import { onMount } from "svelte";
   import uPlot, { type Options } from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { renderSpectrumSvg } from "./spectrumSvg";
+  import { renderSpectrumPython } from "./spectrumPython";
+  import { renderSpectrumSvg, type SvgInput } from "./spectrumSvg";
 
   let {
     ppm = null,
@@ -487,7 +488,8 @@
     }, "image/png");
   }
 
-  function buildSvg(): string | null {
+  /** The plot as on screen, for the vector and script exports. */
+  function exportInput(): SvgInput | null {
     if (!ppm) return null;
     // Mirror what's currently showing on screen: same ppm window, same y
     // window (auto-fitted if no fixed yRange), same theme.
@@ -503,7 +505,7 @@
         yHi = s.max as number;
       }
     }
-    return renderSpectrumSvg({
+    return {
       ppm,
       traces: legendSeries,
       ppmRange,
@@ -516,7 +518,19 @@
       showZeroLine,
       lineWidth,
       fontSize,
-    });
+    };
+  }
+
+  function buildSvg(): string | null {
+    const input = exportInput();
+    return input ? renderSpectrumSvg(input) : null;
+  }
+
+  function savePython(): void {
+    const input = exportInput();
+    if (!input) return;
+    const filename = `${baseFilename()}.py`;
+    downloadBlob(renderSpectrumPython({ ...input, filename, version: __APP_VERSION__ }), filename, "text/x-python");
   }
 
   function saveSvg(): void {
@@ -553,10 +567,11 @@
     win.document.close();
   }
 
-  function onSave(format: "png" | "svg" | "pdf"): void {
+  function onSave(format: "png" | "svg" | "pdf" | "py"): void {
     menuOpen = false;
     if (format === "png") savePng();
     else if (format === "svg") saveSvg();
+    else if (format === "py") savePython();
     else savePdf();
   }
 
@@ -625,7 +640,7 @@
         disabled={!ppm}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        title="Download the current spectrum as PNG / SVG / PDF"
+        title="Download the current spectrum as PNG / SVG / PDF, or as a Python script that draws it"
       >SAVE ▾</button>
       {#if menuOpen}
         <div class="save-menu" role="menu">
@@ -634,6 +649,7 @@
           </button>
           <button type="button" role="menuitem" onclick={() => onSave("svg")}>SVG <span class="meta">vector</span></button>
           <button type="button" role="menuitem" onclick={() => onSave("pdf")}>PDF <span class="meta">via print</span></button>
+          <button type="button" role="menuitem" onclick={() => onSave("py")}>Python <span class="meta">matplotlib</span></button>
         </div>
       {/if}
     </div>
