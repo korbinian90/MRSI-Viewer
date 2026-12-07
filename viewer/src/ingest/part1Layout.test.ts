@@ -3,6 +3,7 @@ import { part1Fitters, part1Layout, part1Role, part1SeriesName, loadSpecMap, typ
 import { classify, group, groupFilesByStudy } from "./classify";
 import { ppmAxis, voxelSpectrum } from "./spectra";
 import { unshiftableReason } from "./b0Display";
+import { writeMatFile } from "./matfileFixture";
 
 const walrus: Part1Settings = { suppression: "_walrus", larmorHz: 297.2e6, b0Corrected: true };
 
@@ -62,11 +63,27 @@ describe("part1Role", () => {
     expect(part1Role("run/maps/Orig/registered_NAA+NAAG_amp_map.mnc")).toMatchObject({ kind: "unused" });
   });
 
+  it("reads the parts of a run chosen without its run folder", () => {
+    expect(part1Role("maps/Orig/NAA_amp_map.nii")).toMatchObject({ kind: "map", run: "", folder: "Orig" });
+    expect(part1Role("Orig_SpatialRegu/NAA_iu_map.nii.gz")).toMatchObject({
+      kind: "map",
+      run: "",
+      folder: "Orig_SpatialRegu",
+      quantity: "iu",
+    });
+    expect(part1Role("SpecMAP/SpecMap_PHIVEFit_real.nii.gz")).toMatchObject({ kind: "specmap", run: "" });
+    expect(part1Role("SpecMap_Raw_imag.nii.gz")).toMatchObject({ kind: "specmap", run: "", part: "imag" });
+    expect(part1Role("maps/mask.nii.gz")).toMatchObject({ kind: "unused", run: "" });
+  });
+
   it("leaves everything else alone", () => {
     expect(part1Role("run/rep_1/NAA_walrus.nii.gz")).toBeNull();
-    expect(part1Role("maps/Orig/NAA_amp_map.nii")).toBeNull();
     expect(part1Role("run/maps/magnitude.nii.gz")).toBeNull();
     expect(part1Role("run/maps/Orig_SpatialRegu/notes.txt")).toBeNull();
+    expect(part1Role("run/maps/WaterReference/Water_amp_map.nii.gz")).toBeNull();
+    // A map's folder names its fitter: a loose map file is not read as Part1's.
+    expect(part1Role("NAA_amp_map.nii.gz")).toBeNull();
+    expect(part1Role("mask.nii.gz")).toBeNull();
   });
 });
 
@@ -216,6 +233,32 @@ describe("a Part1 run dropped as a folder", () => {
         .map((cf) => cf.specmapPart)
         .sort(),
     ).toEqual(["imag", "real"]);
+  });
+
+  it("reads the maps folder and loose spectral maps with the drop's Parameters.mat as one run", async () => {
+    const params = writeMatFile({
+      Par: {
+        Flags: { LipidDecon_flag: 1, AlignFreq_flag: 1 },
+        Settings: { LipidDecon_MethodAndNoOfLoops: "WALRUS 1" },
+        CSI: { LarmorFreq: 297221816 },
+      },
+    });
+    const files = [
+      file("maps/Orig_SpatialRegu/NAA_amp_map.nii.gz"),
+      file("maps/Orig_PHIVE/NAA_amp_map.nii.gz"),
+      file("SpecMap_Processed_real.nii.gz"),
+      file("SpecMap_PHIVEFit_real.nii.gz"),
+      file("Parameters.mat", params.buffer),
+    ];
+    const res = await classify(files);
+    expect(res.map((cf) => cf.arrayName)).toEqual([
+      "NAA_walrus_spreg",
+      "NAA_walrus_phive",
+      "Spectra_walrus",
+      "Fits_walrus_phive",
+      undefined,
+    ]);
+    expect(res[2].larmorHz).toBe(297221816);
   });
 
   it("marks LCModel's maps beside a fitter's and drops the processed spectra without lipid removal", async () => {

@@ -194,26 +194,35 @@ interface Part1Run {
 }
 
 /** Part1 runs in the drop, each with the settings its Parameters.mat records and the
- *  fitters its maps name; read once, before any file is named. */
+ *  fitters its maps name; read once, before any file is named. Parts chosen without
+ *  their run folder (run "") belong to the one run the drop names, if it names one. */
 async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
+  const found = files.flatMap((f) => {
+    const role = part1Role(f.webkitRelativePath || f.name);
+    return role ? [{ path: f.webkitRelativePath || f.name, role }] : [];
+  });
+  const known = new Set(found.map(({ role }) => role.run).filter((run) => run !== ""));
+  const runOf = (run: string) => run || (known.size === 1 ? [...known][0] : "");
   const roles = new Map<string, Part1Role[]>();
   const niftiMaps = new Map<string, Set<string>>();
-  for (const f of files) {
-    const path = f.webkitRelativePath || f.name;
-    const role = part1Role(path);
-    if (!role) continue;
-    const list = roles.get(role.run) ?? [];
+  for (const { path, role } of found) {
+    const run = runOf(role.run);
+    const list = roles.get(run) ?? [];
     list.push(role);
-    roles.set(role.run, list);
+    roles.set(run, list);
     if (role.kind === "map" && !path.endsWith(".mnc")) {
-      const set = niftiMaps.get(role.run) ?? new Set<string>();
+      const set = niftiMaps.get(run) ?? new Set<string>();
       set.add(stripNiftiSuffix(path));
-      niftiMaps.set(role.run, set);
+      niftiMaps.set(run, set);
     }
   }
   const runs = new Map<string, Part1Run>();
   for (const [run, list] of roles) {
-    const at = (name: string) => files.find((f) => f.webkitRelativePath === `${run}/${name}`) ?? null;
+    // A run of unknown folder takes the drop's only file of that name.
+    const at = (name: string) =>
+      run
+        ? (files.find((f) => f.webkitRelativePath === `${run}/${name}`) ?? null)
+        : only(files.filter((f) => f.name === name));
     const settings = await part1Settings(at("Parameters.mat"));
     // Without Parameters.mat, the copy Part1 keeps from before WALRUS still says it ran.
     if (!settings.suppression && at("CombinedCSI_beforeWalrus.mat")) settings.suppression = "_walrus";
@@ -224,7 +233,13 @@ async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
       layout: part1Layout(list),
     });
   }
+  const sole = runs.get(runOf(""));
+  if (sole) runs.set("", sole);
   return runs;
+}
+
+function only<T>(list: T[]): T | null {
+  return list.length === 1 ? list[0] : null;
 }
 
 async function classifyOne(file: File, runs: Map<string, Part1Run>): Promise<ClassifiedFile> {
