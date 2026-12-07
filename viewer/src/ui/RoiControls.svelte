@@ -18,6 +18,7 @@
     type RoiMask,
   } from "../ingest/roi";
   import { fmtMapValue } from "./format";
+  import { mapBuffer } from "./mapField";
   import ToggleButton from "./ToggleButton.svelte";
 
   export interface RoiRegion {
@@ -106,7 +107,7 @@
     const m = map;
     if (!m || !mask || mapBuf?.of === m.niftiFile) return;
     let cancelled = false;
-    readNiftiBuffer(m.niftiFile)
+    mapBuffer(m.niftiFile)
       .then((buf) => {
         if (!cancelled) mapBuf = { of: m.niftiFile, buf };
       })

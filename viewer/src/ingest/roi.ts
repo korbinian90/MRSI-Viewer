@@ -203,22 +203,22 @@ export interface RoiStats {
   n: number;
 }
 
+/** The map's value at the voxel nearest the centre of grid voxel `v`; NaN
+ *  outside the map or where it holds no finite value. */
+export function mapValueAt(map: FieldMap, gridAffine: Float64Array, v: readonly number[]): number {
+  const inv = map.rasMmToVoxel;
+  const at = inv ? nearestVoxel(applyAffine(inv, applyAffine(gridAffine, v)), map.dims) : null;
+  if (!at) return NaN;
+  const value = map.hz[(at[2] * map.dims[1] + at[1]) * map.dims[0] + at[0]];
+  return Number.isFinite(value) ? value : NaN;
+}
+
 /**
- * Mean and SD of `map` over the grid voxels `members`, each taking the map's
- * value at the voxel nearest its centre. Voxels outside the map or without a
- * finite value there are left out. Null when none has one.
+ * Mean and SD of `map` over the grid voxels `members` (see mapValueAt);
+ * voxels without a value are left out. Null when none has one.
  */
 export function roiMapStats(map: FieldMap, gridAffine: Float64Array, members: Vec3[]): RoiStats | null {
-  const inv = map.rasMmToVoxel;
-  if (!inv) return null;
-  const [mx, my] = map.dims;
-  const values: number[] = [];
-  for (const v of members) {
-    const at = nearestVoxel(applyAffine(inv, applyAffine(gridAffine, v)), map.dims);
-    if (!at) continue;
-    const value = map.hz[(at[2] * my + at[1]) * mx + at[0]];
-    if (Number.isFinite(value)) values.push(value);
-  }
+  const values = members.map((v) => mapValueAt(map, gridAffine, v)).filter(Number.isFinite);
   const n = values.length;
   if (n === 0) return null;
   const mean = values.reduce((a, b) => a + b, 0) / n;
