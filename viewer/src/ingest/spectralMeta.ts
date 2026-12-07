@@ -24,6 +24,20 @@ export async function readJson(f: File): Promise<unknown> {
  * or a carrier frequency rescales every ppm position without any visible sign.
  */
 export function spectralMetaFrom(grid: unknown, meta: unknown, seriesName: string): DmiSidecar {
+  const d = spectralMetaFields(grid, meta);
+  if (!Number.isFinite(d.spectralWidthHz) || !Number.isFinite(d.spectrometerFrequencyMhz)) {
+    throw new Error(
+      `${seriesName}: no spectral axis. Need a ${seriesName}.grid.json with ` +
+        `dwelltime_ns and a meta.json with SpectrometerFrequency, or explicit ` +
+        `SW_Hz / larmor_MHz for a non-1H study.`,
+    );
+  }
+  return d;
+}
+
+/** What the two documents say, with NaN for an axis they leave open: for a series
+ *  whose NIfTI-MRS companion carries the axis itself. */
+export function spectralMetaFields(grid: unknown, meta: unknown): DmiSidecar {
   const d: DmiSidecar = {
     spectralWidthHz: NaN,
     spectrometerFrequencyMhz: NaN,
@@ -83,14 +97,6 @@ export function spectralMetaFrom(grid: unknown, meta: unknown, seriesName: strin
   if (nucleus === "2H" && peakPpm === undefined && refPpm === undefined) {
     d.referencePpm = HDO_PPM;
     d.assumedReference = true;
-  }
-
-  if (!Number.isFinite(d.spectralWidthHz) || !Number.isFinite(d.spectrometerFrequencyMhz)) {
-    throw new Error(
-      `${seriesName}: no spectral axis. Need a ${seriesName}.grid.json with ` +
-        `dwelltime_ns and a meta.json with SpectrometerFrequency, or explicit ` +
-        `SW_Hz / larmor_MHz for a non-1H study.`,
-    );
   }
   return d;
 }
