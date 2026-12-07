@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameStats, nextWindow } from "./overlayWindow";
+import { clampFrame, frameStats, nextWindow, volumeFrameStats } from "./overlayWindow";
 
 const robustRange = (...a: Parameters<typeof frameStats>) => frameStats(...a).robust;
 
@@ -43,5 +43,32 @@ describe("frameStats", () => {
   it("reports the median of the non-zero voxels", () => {
     expect(frameStats(new Float32Array([0, 0, 0, 1, 2, 30]), 0, 6).median).toBe(2);
     expect(frameStats(new Float32Array([0, NaN]), 0, 2)).toEqual({ robust: null, median: null });
+  });
+});
+
+describe("volumeFrameStats", () => {
+  // Two 3 x 1 x 1 frames: 1, 2, 3, then 10, 20, 30.
+  const img = Float32Array.from([1, 2, 3, 10, 20, 30]);
+  const hdr = { dims: [4, 3, 1, 1, 2] };
+
+  it("reads the frame on screen", () => {
+    expect(volumeFrameStats({ img, hdr }).median).toBeCloseTo(2, 9);
+    expect(volumeFrameStats({ img, hdr, frame4D: 1 }).median).toBeCloseTo(20, 9);
+  });
+
+  it("applies the header scaling, a zero slope counting as 1", () => {
+    expect(volumeFrameStats({ img, hdr: { ...hdr, scl_slope: 2, scl_inter: 1 } }).median).toBeCloseTo(5, 9);
+    expect(volumeFrameStats({ img, hdr: { ...hdr, scl_slope: 0, scl_inter: 1 } }).median).toBeCloseTo(3, 9);
+  });
+
+  it("has no statistics without an image or a header", () => {
+    expect(volumeFrameStats({ hdr })).toEqual({ robust: null, median: null });
+    expect(volumeFrameStats({ img, hdr: null })).toEqual({ robust: null, median: null });
+  });
+});
+
+describe("clampFrame", () => {
+  it("rounds to a frame that exists", () => {
+    expect([-1, 0.4, 1.6, 9].map((f) => clampFrame(f, 3))).toEqual([0, 0, 2, 2]);
   });
 });

@@ -18,7 +18,7 @@
   import { DEFAULT_MAP_COLORMAP } from "../ingest/map";
   import { applyAffine, invertAffine4 } from "../ingest/affine";
   import { transformNiftiFile } from "../ingest/nifti";
-  import { frameStats, type FrameStats } from "./overlayWindow";
+  import { clampFrame, volumeFrameStats } from "./overlayWindow";
 
   /** "multi": the three planes and the 3D render; "planes": the three planes alone. */
   export type ViewMode = "multi" | "planes" | "axial" | "coronal" | "sagittal" | "render";
@@ -232,10 +232,6 @@
     }
   }
 
-  function clampFrame(frame: number, nFrames: number): number {
-    return Math.min(nFrames - 1, Math.max(0, Math.round(frame)));
-  }
-
   /** Recompute the overlay's range for the frame on screen and report it. */
   async function reportOverlayRange(): Promise<void> {
     if (!nv || nv.volumes.length < 2) return;
@@ -249,30 +245,8 @@
     const lo = Number(v?.globalMin);
     const hi = Number(v?.globalMax);
     if (!(Number.isFinite(lo) && Number.isFinite(hi) && hi > lo)) return;
-    const { robust, median } = frameStatsOf(v);
+    const { robust, median } = volumeFrameStats(v);
     onOverlayRange?.(lo, hi, robust ? robust[0] : lo, robust ? robust[1] : hi, loadedOverlayKey, median);
-  }
-
-  /** The robust range and median of the frame of `v` on screen, in scaled units. */
-  function frameStatsOf(v: {
-    img?: unknown;
-    frame4D?: number;
-    hdr?: { dims?: number[]; scl_slope?: number; scl_inter?: number } | null;
-  }): FrameStats {
-    const img = v.img as ArrayLike<number> | null | undefined;
-    const dims = v.hdr?.dims;
-    if (!img || !dims) return { robust: null, median: null };
-    const nVox3D = dims[1] * dims[2] * dims[3];
-    const start = (v.frame4D ?? 0) * nVox3D;
-    const slope = Number(v.hdr?.scl_slope);
-    const inter = Number(v.hdr?.scl_inter);
-    return frameStats(
-      img,
-      start,
-      start + nVox3D,
-      Number.isFinite(slope) && slope !== 0 ? slope : 1,
-      Number.isFinite(inter) ? inter : 0,
-    );
   }
 
   /** Put the parent's window back on the overlay: a load or frame change recomputes

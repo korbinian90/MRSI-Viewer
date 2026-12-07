@@ -47,3 +47,31 @@ export function frameStats(img: ArrayLike<number>, start: number, end: number, s
     median: Number.isFinite(median) ? median : null,
   };
 }
+
+/** The frame index nearest `frame` in a volume of `nFrames`. */
+export function clampFrame(frame: number, nFrames: number): number {
+  return Math.min(nFrames - 1, Math.max(0, Math.round(frame)));
+}
+
+/** The robust range and median of the frame of NiiVue volume `v` on screen, in
+ *  scaled units; a zero or missing slope counts as 1, as NIfTI says. */
+export function volumeFrameStats(v: {
+  img?: unknown;
+  frame4D?: number;
+  hdr?: { dims?: number[]; scl_slope?: number; scl_inter?: number } | null;
+}): FrameStats {
+  const img = v.img as ArrayLike<number> | null | undefined;
+  const dims = v.hdr?.dims;
+  if (!img || !dims) return { robust: null, median: null };
+  const nVox3D = dims[1] * dims[2] * dims[3];
+  const start = (v.frame4D ?? 0) * nVox3D;
+  const slope = Number(v.hdr?.scl_slope);
+  const inter = Number(v.hdr?.scl_inter);
+  return frameStats(
+    img,
+    start,
+    start + nVox3D,
+    Number.isFinite(slope) && slope !== 0 ? slope : 1,
+    Number.isFinite(inter) ? inter : 0,
+  );
+}

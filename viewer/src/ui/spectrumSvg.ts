@@ -242,6 +242,24 @@ export function renderSpectrumSvg(input: SvgInput): string {
 </svg>`;
 }
 
+/** A page that shows `svg` alone and opens the print dialog, for "Save as PDF";
+ *  the output stays vector. */
+export function printablePage(svg: string, title: string): string {
+  // "<\/script>": the bundle is inlined into the page's own <script>.
+  return `<!DOCTYPE html>
+<html><head><title>${escapeText(title)}</title>
+<style>
+  @page { size: auto; margin: 12mm; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+  svg { max-width: 100%; height: auto; }
+  @media print { body { display: block; } svg { width: 100%; height: auto; } }
+</style></head>
+<body>${svg}
+<script>window.addEventListener('load', () => setTimeout(() => window.print(), 50));<\/script>
+</body></html>`;
+}
+
 function escapeText(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
