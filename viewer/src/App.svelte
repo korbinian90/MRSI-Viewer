@@ -67,7 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
-  import { addToStudy, selectionLabel } from "./ingest/studyParts";
+  import { addToStudy, missingParts, selectionLabel } from "./ingest/studyParts";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -139,6 +139,8 @@
   let pendingAdd = $state<{ files: ClassifiedFile[]; added: number; match: StudyMatch } | null>(null);
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
+  /** What a study loaded in parts still lacks. */
+  const missing = $derived(studyGroup ? missingParts(studyGroup) : []);
   /** The base picker's second group: every map is a displayable image too. */
   const baseMapNames = $derived(
     studyGroup ? [...studyGroup.maps.keys()].filter((k) => !studyGroup.anatomicals.has(k)) : [],
@@ -1816,6 +1818,10 @@
             <input type="file" webkitdirectory multiple onchange={onPick} />
             <span>Choose a study folder…</span>
           </label>
+          <label class="file-btn add" title="Choose single files instead of a folder (several at once).">
+            <input type="file" multiple onchange={onPick} />
+            <span>Files…</span>
+          </label>
           {#if studyGroup}
             <button
               type="button"
@@ -1833,6 +1839,10 @@
               multiple
               onchange={onAddPick}
             />
+            <label class="file-btn add" title="Add single files to the loaded study (several at once).">
+              <input type="file" multiple onchange={onAddPick} />
+              <span>+ Files…</span>
+            </label>
           {/if}
         </div>
         {#if DRAG_DROP_ENABLED}
@@ -1850,6 +1860,7 @@
         {/if}
         {#if loading}<p class="info">Loading…</p>{/if}
         {#if addNote}<p class="info">✓ {addNote}</p>{/if}
+        {#if !loading}{#each missing as line}<p class="info">{line}</p>{/each}{/if}
         {#if error}<p class="err">⚠ {error}</p>{/if}
         {#if baseLoadError}<p class="err">⚠ {baseLoadError}</p>{/if}
         {#if mapLoadError}<p class="err">⚠ {mapLoadError}</p>{/if}

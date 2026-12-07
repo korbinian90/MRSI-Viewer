@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { classify, group, groupFilesByStudy, type ClassifiedFile, type ClassifiedStudy } from "./classify";
-import { addToStudy, sameFile, selectionLabel } from "./studyParts";
+import { addToStudy, missingParts, sameFile, selectionLabel } from "./studyParts";
 import { ascii, bytes, el, elLong, fileFromBytes, part10 } from "./dicomFixture";
 import { writeMatFile } from "./matfileFixture";
 
@@ -224,5 +224,37 @@ describe("selectionLabel", () => {
   it("names the folders a selection was made of", () => {
     expect(selectionLabel([file("maps/a.nii"), file("maps/Orig/b.nii"), file("SpecMAP/c.nii")])).toBe("maps + SpecMAP");
     expect(selectionLabel([file("", "a.nii"), file("", "b.nii")])).toBe("(files)");
+  });
+});
+
+describe("missingParts", () => {
+  it("says that maps came without spectra", async () => {
+    const g = group(await classify(mapFolder("Orig_SpatialRegu")));
+    expect(missingParts(g)).toEqual([expect.stringMatching(/^Maps loaded, no spectra yet: add the spectra/)]);
+  });
+
+  it("says that spectral maps came without Parameters.mat, until it is there", async () => {
+    const without = group(await classify(specMaps(false)));
+    expect(missingParts(without)).toEqual([expect.stringMatching(/without their run's Parameters\.mat/)]);
+    const withIt = group(await classify([...specMaps(false), parameters("Parameters.mat")]));
+    expect(missingParts(withIt)).toEqual([]);
+  });
+
+  it("says which sidecars pipeline NIfTI spectra lack", async () => {
+    const bare = group(await classify([file("rep_1/Spectra.nii.gz"), file("rep_1/NAA.nii.gz")]));
+    expect(missingParts(bare)).toEqual([
+      "Spectra loaded without .grid.json and meta.json: add them (or the .mrs.nii.gz files) from the same folder for the ppm axis.",
+    ]);
+    const complete = group(
+      await classify([file("rep_1/Spectra.nii.gz"), file("rep_1/Spectra.grid.json"), file("rep_1/meta.json")]),
+    );
+    expect(missingParts(complete)).toEqual([]);
+    const mrs = group(await classify([file("rep_1/Spectra.nii.gz"), file("rep_1/Spectra.mrs.nii.gz")]));
+    expect(missingParts(mrs)).toEqual([]);
+  });
+
+  it("says nothing of a whole study", async () => {
+    const g = group(await classify([...RUN.map((p) => file(`run/${p}`)), parameters("run/Parameters.mat")]));
+    expect(missingParts(g)).toEqual([]);
   });
 });

@@ -59,6 +59,32 @@ npm run typecheck    # TypeScript only
 - **Deuterium metabolic imaging (2H MRSI)** as a complex NIfTI cube with a JSON sidecar holding
   the spectral metadata, as written by [MRSI.jl](https://github.com/korbinian90/MRSI.jl).
 
+### Loading parts of a study
+
+A pipeline output does not have to be loaded whole. Choose a folder or single files (**Files…**),
+drop several folders and files at once, or load one part and add the others later with
+**+ Add to study** or by dropping them on the right half of the drop zone. The result is the
+study the whole folder gives, for the parts present: series names that depend on other files
+(a run's fitters, its lipid removal) are worked out again over all files on every addition, and
+a file added twice is read once. Folders dropped together become one study when they complement
+each other (no series in two of them, at most one DICOM StudyInstanceUID); whole studies dropped
+together stay separate studies. The browser's folder picker takes one folder at a time; drop
+several folders to load them in one step.
+
+- Runs with `maps/Orig_<Fitter>/` map folders and `maps/SpecMap_<X>_{real,imag}.nii.gz`
+  spectral maps: the `maps` folder, any map folder (`Orig_<Fitter>`, `Orig`,
+  `QualityAndOutlier_Clip`; the folder names the fitter, so choose the folder rather than its
+  files), the `SpecMap_*` files loose or in any folder, and the run's `Parameters.mat`, which
+  gives the lipid-removal label and the spectrometer frequency. Other folders such as the water
+  reference maps load as in the whole run.
+- Runs with `rep_<n>/` result folders: maps, spectra and anatomical images in any split. A
+  spectra NIfTI needs its `.grid.json` and the run's `meta.json`, or its `.mrs.nii.gz` companion.
+- DICOM: series folders in any split. A series of another acquisition (another
+  StudyInstanceUID) is added after a confirmation.
+
+The status line under the buttons says what a study loaded in parts still lacks: spectra beside
+the maps, a run's `Parameters.mat`, the sidecars of NIfTI spectra.
+
 DICOM image series are converted to NIfTI in the browser with a WebAssembly build of
 [dcm2niix](https://github.com/rordenlab/dcm2niix). The parsing of spectroscopy DICOM headers
 follows [spec2nii](https://github.com/wtclarke/spec2nii).

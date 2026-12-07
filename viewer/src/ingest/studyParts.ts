@@ -1,10 +1,10 @@
-// A study put together from parts: files added to a loaded study. Several
-// series names depend on the rest of the study (a Part1 run's fitters and
-// Parameters.mat, a suppression branch named only on its spectra), so an
-// addition classifies the whole study again, and the result is the study one
-// load of all the files would have given.
+// A study put together from parts: files added to a loaded study, and what the
+// parts present still lack. Several series names depend on the rest of the
+// study (a Part1 run's fitters and Parameters.mat, a suppression branch named
+// only on its spectra), so an addition classifies the whole study again, and
+// the result is the study one load of all the files would have given.
 
-import { classify, type ClassifiedFile } from "./classify";
+import { classify, type ClassifiedFile, type ClassifiedStudy } from "./classify";
 
 /** The folder a file was chosen in, "" for a loose file. */
 function parentFolder(file: File): string {
@@ -57,4 +57,46 @@ export async function addToStudy(existing: ClassifiedFile[], added: File[]): Pro
 export function selectionLabel(files: File[]): string {
   const roots = new Set(files.map((f) => (f.webkitRelativePath || "").split("/").slice(0, -1)[0] || "(files)"));
   return [...roots].join(" + ");
+}
+
+const PIPELINE_SPECTRA = /^(?:Spectra|Fits|Baselines)(?:_|$)/;
+const isNifti = (f: File) => f.name.endsWith(".nii") || f.name.endsWith(".nii.gz");
+
+/**
+ * What a study made of parts still lacks, as lines for the status area: no
+ * spectra beside its images, Part1 spectral maps without the run's
+ * Parameters.mat, pipeline NIfTI spectra without the sidecars of their ppm axis.
+ */
+export function missingParts(g: ClassifiedStudy): string[] {
+  const out: string[] = [];
+  const maps = g.maps.size > 0;
+  const anatomical = g.anatomicals.size > 0;
+  if (g.spectra.size === 0 && g.lcmodelCoords.length === 0 && (maps || anatomical)) {
+    const loaded = maps && anatomical ? "Maps and anatomical images" : maps ? "Maps" : "Anatomical images";
+    out.push(`${loaded} loaded, no spectra yet: add the spectra folder or files to see a voxel's spectrum.`);
+  }
+  const series = [...g.spectra.values()];
+  if (series.some((files) => files.some((cf) => cf.specmapPart && cf.larmorHz == null))) {
+    out.push(
+      "Spectral maps loaded without their run's Parameters.mat: add it for the lipid-removal labels and the spectrometer frequency.",
+    );
+  }
+  const bare = [...g.spectra]
+    .filter(([name, files]) => {
+      if (!PIPELINE_SPECTRA.test(name) || g.niftiMrs.has(name)) return false;
+      if (!files.every((cf) => isNifti(cf.file) && !cf.specmapPart)) return false;
+      return !g.gridSidecars.has(name) || !g.metaJson;
+    })
+    .map(([name]) => name);
+  if (bare.length > 0) {
+    const lacking = [
+      ...(bare.some((n) => !g.gridSidecars.has(n)) ? [".grid.json"] : []),
+      ...(g.metaJson ? [] : ["meta.json"]),
+    ];
+    out.push(
+      `${bare.join(", ")} loaded without ${lacking.join(" and ")}: add ${lacking.length > 1 ? "them" : "it"} ` +
+        `(or the .mrs.nii.gz files) from the same folder for the ppm axis.`,
+    );
+  }
+  return out;
 }
