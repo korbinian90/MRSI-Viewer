@@ -86,6 +86,8 @@
   import { readPick } from "./ui/spectrumPick";
   import { readRoi } from "./ui/roiSpectrum";
   import RoiControls, { type RoiRegion } from "./ui/RoiControls.svelte";
+  import Profile from "./ui/Profile.svelte";
+  import { axisName, type Axis } from "./ingest/profile";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
@@ -224,6 +226,9 @@
     } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid && devMode) {
       const modes = FRAME_MODES.map(([m]) => m).filter((m) => m !== "unrotated" || unrotated);
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
+    } else if ("XYZ".includes(e.key.toUpperCase()) && !e.repeat && !e.shiftKey && mrsiGrid) {
+      const axis = "XYZ".indexOf(e.key.toUpperCase()) as Axis;
+      profileAxis = profileAxis === axis ? null : axis;
     } else if (e.key.toUpperCase() === "O" && !e.repeat && !e.shiftKey && roiRegion) {
       roiAverage = !roiAverage;
     } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
@@ -349,6 +354,8 @@
   let roiProgress = $state<[number, number] | null>(null);
   let roiControls: RoiControls | undefined = $state();
   const roiShown = $derived(roiAverage && roiRegion !== null && roiRegion.members.length > 0);
+  /** The spectra grid axis the map's profile runs along; null hides the profile. */
+  let profileAxis = $state<Axis | null>(null);
 
   /** The fit mask of the masked spectral image, for one mask map, cube and cube geometry. */
   let spectralMask = $state.raw<{ of: string; affine: Float64Array; mask: Uint8Array; inside: number } | null>(null);
@@ -2099,6 +2106,20 @@
         >
           RADIOLOGICAL
         </ToggleButton>
+        {#if mrsiGrid}
+          <label
+            class="cmap-picker"
+            title="The map on screen along one axis of the spectra grid, through the crosshair or, with the ROI spectrum shown, as the ROI's mean per slice (keys X, Y, Z; the same key again hides it)"
+          >
+            Profile
+            <select bind:value={profileAxis}>
+              <option value={null}>off</option>
+              {#each [0, 1, 2] as const as a}
+                <option value={a}>{axisName(mrsiGrid.affine, a)} ({"XYZ"[a]})</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
         <RoiControls
           bind:this={roiControls}
           study={studyGroup}
@@ -2396,6 +2417,20 @@
           [mapWinLo, mapWinHi] = auto;
         }}
       />
+      {#if profileAxis !== null && mrsiGrid}
+        {#if mapOnScreen}
+          <Profile
+            axis={profileAxis}
+            grid={mrsiGrid}
+            map={mapOnScreen}
+            crosshairMm={lastPick?.mm ?? null}
+            members={roiShown ? roiRegion!.members : null}
+            theme={lightTheme ? "light" : "dark"}
+          />
+        {:else}
+          <p class="info">Profile: choose a map to show along the axis.</p>
+        {/if}
+      {/if}
       {#if showShortcuts}
         <ShortcutsPanel onclose={() => (showShortcuts = false)} />
       {/if}

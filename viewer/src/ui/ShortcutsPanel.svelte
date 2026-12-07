@@ -28,6 +28,11 @@
       <tr><td><kbd>D</kbd></td><td>developer mode: show / hide the controls for checking a pipeline</td></tr>
       <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated (developer mode)</td></tr>
       <tr><td><kbd>R</kbd></td><td>radiological / neurological convention</td></tr>
+      <tr>
+        <td><kbd>X</kbd> / <kbd>Y</kbd> / <kbd>Z</kbd></td><td>
+          map profile along that spectra grid axis; the same key again hides it
+        </td>
+      </tr>
       <tr><td><kbd>O</kbd></td><td>ROI mean spectrum / crosshair voxel spectrum (with an ROI loaded)</td></tr>
       <tr><td><kbd>I</kbd></td><td>a drag on the spectrum zooms / chooses the band (From spectra)</td></tr>
     </tbody>
