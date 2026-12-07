@@ -235,14 +235,46 @@ describe("a Part1 run dropped as a folder", () => {
     ).toEqual(["imag", "real"]);
   });
 
-  it("reads the maps folder and loose spectral maps with the drop's Parameters.mat as one run", async () => {
-    const params = writeMatFile({
+  const parametersMat = (method: string, larmorHz: number) =>
+    writeMatFile({
       Par: {
         Flags: { LipidDecon_flag: 1, AlignFreq_flag: 1 },
-        Settings: { LipidDecon_MethodAndNoOfLoops: "WALRUS 1" },
-        CSI: { LarmorFreq: 297221816 },
+        Settings: { LipidDecon_MethodAndNoOfLoops: method },
+        CSI: { LarmorFreq: larmorHz },
       },
-    });
+    }).buffer;
+
+  it("keeps two runs apart when one of them was chosen without its maps folder", async () => {
+    const res = await classify([
+      file("a/maps/SpecMap_PHIVEFit_real.nii.gz"),
+      file("a/Parameters.mat", parametersMat("WALRUS 1", 297221816)),
+      file("b/SpecMap_SpatialReguFit_real.nii.gz"),
+      file("b/Parameters.mat", parametersMat("L2 10", 123255000)),
+    ]);
+    expect(res.map((cf) => [cf.arrayName, cf.larmorHz])).toEqual([
+      ["Fits_walrus", 297221816],
+      [undefined, undefined],
+      ["Fits_L2", 123255000],
+      [undefined, undefined],
+    ]);
+  });
+
+  it("gives a run its Parameters.mat chosen loose, the run's own one first", async () => {
+    const spectra = ["SpecMap_Raw_real.nii.gz", "SpecMap_Processed_real.nii.gz"].map((n) => file(`run/maps/${n}`));
+    const loose = file("Parameters.mat", parametersMat("WALRUS 1", 297221816));
+    const res = await classify([...spectra, loose]);
+    expect(res.map((cf) => [cf.arrayName, cf.larmorHz])).toEqual([
+      ["Spectra", 297221816],
+      ["Spectra_walrus", 297221816],
+      [undefined, undefined],
+    ]);
+    const own = file("run/Parameters.mat", parametersMat("L2 10", 123255000));
+    const both = await classify([...spectra, loose, own]);
+    expect(both.map((cf) => cf.arrayName)).toEqual(["Spectra", "Spectra_L2", undefined, undefined]);
+  });
+
+  it("reads the maps folder and loose spectral maps with the drop's Parameters.mat as one run", async () => {
+    const params = { buffer: parametersMat("WALRUS 1", 297221816) };
     const files = [
       file("maps/Orig_SpatialRegu/NAA_amp_map.nii.gz"),
       file("maps/Orig_PHIVE/NAA_amp_map.nii.gz"),

@@ -193,39 +193,63 @@ interface Part1Run {
   layout: Part1Layout;
 }
 
-/** Part1 runs in the drop, each with the settings its Parameters.mat records and the
- *  fitters its maps name; read once, before any file is named. Parts chosen without
- *  their run folder (run "") belong to the one run the drop names, if it names one. */
-async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
-  const found = files.flatMap((f) => {
-    const role = part1Role(f.webkitRelativePath || f.name);
-    return role ? [{ path: f.webkitRelativePath || f.name, role }] : [];
+/** The Part1 run of each file of the drop that belongs to one, with the settings its
+ *  Parameters.mat records and the fitters its maps name; read once, before any file is
+ *  named. A part chosen without the maps/ folder above it belongs to the nearest folder
+ *  around it that is a run (named above a maps/ folder, or holding a Parameters.mat),
+ *  else to the one run the drop names, if it names one. */
+async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
+  const pathOf = (f: File) => f.webkitRelativePath || f.name;
+  const dirOf = (path: string) => path.split("/").slice(0, -1).join("/");
+  const found = files.flatMap((file) => {
+    const role = part1Role(pathOf(file));
+    return role ? [{ file, path: pathOf(file), role }] : [];
   });
-  const known = new Set(found.map(({ role }) => role.run).filter((run) => run !== ""));
-  const runOf = (run: string) => run || (known.size === 1 ? [...known][0] : "");
+  const anchors = new Set([
+    ...found.map(({ role }) => role.run),
+    ...files.filter((f) => f.name === "Parameters.mat").map((f) => dirOf(pathOf(f))),
+  ]);
+  anchors.delete("");
+  const enclosing = (path: string) => {
+    const parts = path.split("/");
+    for (let i = parts.length - 1; i >= 1; i--) {
+      const dir = parts.slice(0, i).join("/");
+      if (anchors.has(dir)) return dir;
+    }
+    return "";
+  };
+  const placed = found.map((f) => ({ ...f, run: f.role.run || enclosing(f.path) }));
+  const named = new Set(placed.map(({ run }) => run).filter((run) => run !== ""));
+  const sole = named.size === 1 ? [...named][0] : "";
+  for (const p of placed) p.run ||= sole;
+
   const roles = new Map<string, Part1Role[]>();
   const niftiMaps = new Map<string, Set<string>>();
-  for (const { path, role } of found) {
-    const run = runOf(role.run);
-    const list = roles.get(run) ?? [];
-    list.push(role);
-    roles.set(run, list);
+  for (const { path, role, run } of placed) {
+    roles.set(run, [...(roles.get(run) ?? []), role]);
     if (role.kind === "map" && !path.endsWith(".mnc")) {
       const set = niftiMaps.get(run) ?? new Set<string>();
       set.add(stripNiftiSuffix(path));
       niftiMaps.set(run, set);
     }
   }
+  const runNames = [...roles.keys()];
+  // A run's own file sits in its folder; one loose copy goes to the one run without its own.
+  const runFile = (name: string): Map<string, File | null> => {
+    const all = files.filter((f) => f.name === name);
+    const own = new Map(runNames.map((run) => [run, all.find((f) => run && pathOf(f) === `${run}/${name}`) ?? null]));
+    const loose = all.filter((f) => ![...own.values()].includes(f));
+    const without = runNames.filter((run) => !own.get(run));
+    if (without.length === 1) own.set(without[0], only(loose));
+    return own;
+  };
+  const parameters = runFile("Parameters.mat");
+  const beforeWalrus = runFile("CombinedCSI_beforeWalrus.mat");
   const runs = new Map<string, Part1Run>();
   for (const [run, list] of roles) {
-    // A run of unknown folder takes the drop's only file of that name.
-    const at = (name: string) =>
-      run
-        ? (files.find((f) => f.webkitRelativePath === `${run}/${name}`) ?? null)
-        : only(files.filter((f) => f.name === name));
-    const settings = await part1Settings(at("Parameters.mat"));
+    const settings = await part1Settings(parameters.get(run) ?? null);
     // Without Parameters.mat, the copy Part1 keeps from before WALRUS still says it ran.
-    if (!settings.suppression && at("CombinedCSI_beforeWalrus.mat")) settings.suppression = "_walrus";
+    if (!settings.suppression && beforeWalrus.get(run)) settings.suppression = "_walrus";
     runs.set(run, {
       settings,
       fitters: part1Fitters(list),
@@ -233,16 +257,14 @@ async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
       layout: part1Layout(list),
     });
   }
-  const sole = runs.get(runOf(""));
-  if (sole) runs.set("", sole);
-  return runs;
+  return new Map(placed.map(({ file, run }) => [file, runs.get(run)!]));
 }
 
 function only<T>(list: T[]): T | null {
   return list.length === 1 ? list[0] : null;
 }
 
-async function classifyOne(file: File, runs: Map<string, Part1Run>): Promise<ClassifiedFile> {
+async function classifyOne(file: File, runs: Map<File, Part1Run>): Promise<ClassifiedFile> {
   return classifyPart1(file, runs) ?? classifyAlone(file);
 }
 
@@ -303,12 +325,12 @@ async function classifyByContent(file: File): Promise<ClassifiedFile> {
 }
 
 /** A file of Part1's own layout under its viewer name, or null when it is not one. */
-function classifyPart1(file: File, runs: Map<string, Part1Run>): ClassifiedFile | null {
+function classifyPart1(file: File, runs: Map<File, Part1Run>): ClassifiedFile | null {
   const path = file.webkitRelativePath || file.name;
   const role = part1Role(path);
   if (!role) return null;
   if (role.kind === "unused") return { file, category: "ignored" };
-  const run = runs.get(role.run);
+  const run = runs.get(file);
   if (!run) return null;
   // Part2 writes its maps as MINC, and as NIfTI too with -N Both; the NIfTI is read then.
   if (role.kind === "map" && path.endsWith(".mnc") && run.niftiMaps.has(path.slice(0, -".mnc".length))) {
