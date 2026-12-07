@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { FieldMap } from "../ingest/b0Display";
-import type { LcmodelStudyLoad } from "../ingest/lcmodelStudy";
+import { loadLcmodelStudy, type LcmodelStudyLoad } from "../ingest/lcmodelStudy";
+import { coordFile } from "../ingest/lcmodelFixture";
+import { applyAffine } from "../ingest/affine";
 import { mapLabels } from "./mapSources";
 import {
   cachedReader,
   columnUnit,
   hasQcMaps,
+  lcmodelPickQuality,
   lcmodelQcTable,
   lcmodelVoxelQuality,
   qcMapSet,
@@ -211,6 +214,16 @@ describe("lcmodel tables", () => {
     } as unknown as LcmodelStudyLoad;
     expect(lcmodelVoxelQuality(load, [3, 2, 1])).toBe(quality);
     expect(lcmodelVoxelQuality(load, [0, 0, 0])).toBeNull();
+  });
+
+  it("finds the picked voxel's table through the cube's geometry, without the spectrum panel", async () => {
+    const load = await loadLcmodelStudy([coordFile("NoName_x02_y03_z01", 1)]);
+    const cube = load.cubes.get("Spectra")!;
+    const mm = applyAffine(cube.voxelToRasMm!, [1, 2, 0]);
+    const pick = { mm, voxel: [0, 0, 0] as [number, number, number], dims: [1, 1, 1] as [number, number, number] };
+    expect(lcmodelPickQuality(load, null, pick)?.snr).toBe(3);
+    const other = applyAffine(cube.voxelToRasMm!, [0, 0, 0]);
+    expect(lcmodelPickQuality(load, null, { ...pick, mm: other })).toBeNull();
   });
 
   it("shows concentration, /Cr and %SD, blank where LCModel could not quantify", () => {

@@ -8,6 +8,8 @@ import type { FieldMap } from "../ingest/b0Display";
 import type { ImageSource } from "../ingest/imageNifti";
 import type { LcmodelStudyLoad, LcmodelVoxelQuality } from "../ingest/lcmodelStudy";
 import { inferVariant, UNCERTAINTY_UNDEFINED_PERCENT } from "../ingest/map";
+import { pickedCubeVoxel, type Pick } from "../ingest/seriesVoxel";
+import type { GridGeometry } from "../ingest/spectra";
 import { DICOM_TWIN, isMeasuredMap, stripDicomTwin } from "../ingest/variants";
 import { RATIO_SCALE_OF, ratioMapScale } from "./mapWindow";
 import type { MapSource } from "./mapSources";
@@ -234,6 +236,18 @@ export async function readQcTable(
 export function lcmodelVoxelQuality(load: LcmodelStudyLoad, index: Vec3): LcmodelVoxelQuality | null {
   const [X, Y] = load.geometry.dims;
   return load.quality.get((index[2] * Y + index[1]) * X + index[0]) ?? null;
+}
+
+/** The LCModel table of the voxel a pick shows, found as the spectrum panel
+ *  finds it; null outside the grid or where LCModel fitted no voxel. */
+export function lcmodelPickQuality(
+  load: LcmodelStudyLoad,
+  grid: GridGeometry | null,
+  pick: Pick,
+): LcmodelVoxelQuality | null {
+  const cube = load.cubes.get("Spectra");
+  const index = cube ? pickedCubeVoxel(grid, cube, pick).index : null;
+  return index ? lcmodelVoxelQuality(load, index) : null;
 }
 
 /** The table of one voxel's LCModel output: concentration, /Cr and %SD per

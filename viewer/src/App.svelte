@@ -98,7 +98,7 @@
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
   import VoxelQc from "./ui/VoxelQc.svelte";
-  import { cachedReader, hasQcMaps, lcmodelVoxelQuality, qcMapSet, qcSource } from "./ui/voxelQc";
+  import { cachedReader, hasQcMaps, lcmodelPickQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
@@ -1802,11 +1802,7 @@
     });
   });
   const qcLcmodel = $derived(
-    lcmodelLoad
-      ? cubeVoxel
-        ? lcmodelVoxelQuality(lcmodelLoad, [cubeVoxel.x, cubeVoxel.y, cubeVoxel.z])
-        : null
-      : undefined,
+    lcmodelLoad ? (lastPick ? lcmodelPickQuality(lcmodelLoad, gridGeom, lastPick) : null) : undefined,
   );
   const qcAvailable = $derived(lcmodelLoad !== null || hasQcMaps(qcMaps));
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
