@@ -16,10 +16,11 @@ Production dependencies of this application (from `viewer/package-lock.json`). T
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT |
 | @jridgewell/trace-mapping | 0.3.31 | MIT |
 | @niivue/dcm2niix | 1.3.20260724 | BSD-2-Clause |
-| @niivue/niivue | 1.0.0-rc.17 | BSD-2-Clause |
+| @niivue/niivue | 1.0.0-rc.267 | BSD-2-Clause |
+| @niivue/uikit | 1.0.0-rc.253 | BSD-2-Clause |
 | @sveltejs/acorn-typescript | 1.0.13 | MIT |
 | @types/estree | 1.0.9 | MIT |
-| @zarrita/storage | 0.2.0 | MIT |
+| @webgpu/types | 0.1.74 | BSD-3-Clause |
 | acorn | 8.19.0 | MIT |
 | aria-query | 5.3.1 | Apache-2.0 |
 | axobject-query | 4.1.0 | Apache-2.0 |
@@ -27,24 +28,20 @@ Production dependencies of this application (from `viewer/package-lock.json`). T
 | cbor-x | 1.6.6 | MIT |
 | clipper2-ts | 2.0.1-18 | BSL-1.0 |
 | clsx | 2.1.1 | MIT |
-| devalue | 5.9.4 | MIT |
+| devalue | 6.0.4 | MIT |
 | dicom-parser | 1.8.21 | MIT |
 | earcut | 3.2.4 | ISC |
 | esm-env | 1.2.2 | MIT |
-| esrap | 2.4.0 | MIT |
+| esrap | 2.4.2 | MIT |
 | fflate | 0.8.3 | MIT |
 | gl-matrix | 3.4.4 | MIT |
 | is-reference | 3.0.3 | MIT |
 | locate-character | 3.0.0 | MIT |
 | magic-string | 0.30.21 | MIT |
-| nifti-reader-js | 0.8.0 | MIT |
+| nifti-reader-js | 0.8.1 | MIT |
 | node-gyp-build-optional-packages | 5.1.1 | MIT |
-| numcodecs | 0.3.2 | MIT |
-| reference-spec-reader | 0.2.0 | MIT |
-| svelte | 5.57.3 | MIT |
-| unzipit | 2.0.0 | MIT |
+| svelte | 5.60.2 | MIT |
 | uplot | 1.6.32 | MIT |
-| zarrita | 0.7.5 | MIT |
 | zimmerframe | 1.1.5 | MIT |
 
 ## Adapted code
