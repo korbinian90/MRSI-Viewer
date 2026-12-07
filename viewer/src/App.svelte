@@ -7,7 +7,6 @@
     group,
     groupFilesByStudy,
     crossCheckStudy,
-    type ClassifiedStudy,
     type ClassifiedFile,
     type StudyPackage,
     type StudyMatch,
@@ -41,12 +40,11 @@
     isWindowSlice,
     unshiftableReason,
     voxelCentreMm,
-    voxelOffsetsPpm,
     type FieldMap,
   } from "./ingest/b0Display";
   import { B0_REFERENCE, fieldMapFromB0Reference, signalImage } from "./ingest/b0Reference";
-  import { buildBandMap, type PpmBand } from "./ingest/bandMap";
-  import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./ingest/dmi";
+  import type { PpmBand } from "./ingest/bandMap";
+  import { readNiftiMrsHeader } from "./ingest/dmi";
   import {
     drawnAffine,
     firstScalarVolume,
@@ -57,7 +55,6 @@
   } from "./ingest/nifti";
   import { mapAgreementWarning, sameMatrix } from "./ingest/gridAgreement";
   import { ResliceCancelled, resliceToMrsiFrame, unrotation, type Grid } from "./ingest/mrsiFrame";
-  import { loadSpecMap } from "./ingest/part1Layout";
   import { maskFromMap } from "./ingest/spectralMask";
   import {
     DEFAULT_MAP_COLORMAP,
@@ -69,7 +66,6 @@
     type MetaboliteMap,
   } from "./ingest/map";
   import {
-    loadSpectraCube,
     ppmAxis,
     resampleOntoPpm,
     voxelSpectrum,
@@ -80,11 +76,7 @@
     type SpectraCube,
   } from "./ingest/spectra";
   import {
-    buildSpectralVolume,
-    defaultSpectralPpm,
-    framesInPpmRange,
     frameToPpm,
-    frameWindow,
     ppmToFrame,
     spectralVolumeBytes,
     SpectralVolumeCancelled,
@@ -94,8 +86,8 @@
   } from "./ingest/spectralVolume";
   import { activePpmRange as computeActivePpmRange, rotatedProjection } from "./ingest/spectralMath";
   import { studyWindowScale } from "./ingest/windowScale";
-  import { readJson, spectralMetaFrom } from "./ingest/spectralMeta";
-  import { chooseSpectralSource, loadLcmodelStudy, type LcmodelStudyLoad } from "./ingest/lcmodelStudy";
+  import { chooseSpectralSource, type LcmodelStudyLoad } from "./ingest/lcmodelStudy";
+  import { loadLcmodelCubes, loadSeriesCubes } from "./ingest/studyCubes";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -122,6 +114,7 @@
     summarise,
   } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
+  import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     plotTraces,
@@ -142,14 +135,7 @@
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
   import { DEUTERIUM_PEAKS, fieldStrengthT, studyNucleus } from "./ingest/nucleus";
-  import {
-    atRepetition,
-    filesOfRepetition,
-    onRepetitions,
-    repetitionFolder,
-    splitRepetitions,
-    studyRepetitions,
-  } from "./ingest/repetitions";
+  import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
   import { peakIntegrals } from "./ingest/timeCourse";
   import VersionBadge from "./ui/VersionBadge.svelte";
 
@@ -1255,10 +1241,6 @@
     };
   });
 
-  /** Largest frame volume the spectral-point view holds. NiiVue keeps its own
-   *  copy of the file's data, so the page holds about twice this. */
-  const SPECTRAL_VOLUME_BUDGET = 512 * 1024 ** 2;
-
   /** The series the map side can show at one ppm: those with geometry to
    *  place them on the image and more than one spectral point. */
   const spectralChoices = $derived(
@@ -1514,40 +1496,30 @@
     phase: number,
     mask: Uint8Array | undefined,
   ): Promise<void> {
-    const T = cube.shape[3];
     let at = spectralPpm;
     if (at === null) {
-      const t = voxelTraces.find((v) => v.item.kind !== "residual" && v.item.cube === cube.name);
-      const mag = t ? rotatedProjection(t.re, t.im, "abs", 0) : null;
-      at = defaultSpectralPpm(cube, ppm, mag, effectivePpmRange);
+      at = startPpm(cube, voxelTraces, ppm, effectivePpmRange);
       spectralPpm = frameToPpm(cube, ppmToFrame(cube, at));
     }
-    const maxFrames = Math.floor(SPECTRAL_VOLUME_BUDGET / spectralVolumeBytes(cube, 1));
-    const shown = effectivePpmRange ? framesInPpmRange(cube, effectivePpmRange) : null;
-    const frames = frameWindow(T, maxFrames, shown, ppmToFrame(cube, at));
+    const frames = pointFrames(cube, at, effectivePpmRange);
     spectralError = null;
     spectralProgress = 0;
     try {
-      const vol = await buildSpectralVolume(cube, {
+      const image = await readPointImage(cube, {
         affine,
         frames,
         component,
         phase,
+        mask,
         onProgress: (f) => {
           if (read === spectralRead) spectralProgress = f;
         },
         cancelled: () => read !== spectralRead,
-        mask,
       });
       if (read !== spectralRead) return;
-      spectralVolume = vol;
+      spectralVolume = image.volume;
       bandShown = null;
-      const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
-      spectralOverlay = {
-        name: `spectral:${read}`,
-        label: `${cube.name} (${what}${mask ? ", masked" : ""})`,
-        niftiFile: vol.file,
-      };
+      spectralOverlay = { name: `spectral:${read}`, label: image.label, niftiFile: image.volume.file };
     } catch (e: unknown) {
       if (e instanceof SpectralVolumeCancelled || read !== spectralRead) return;
       spectralError = `Reading ${cube.name} for the spectral-point view failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -1568,53 +1540,30 @@
     spectralError = null;
     spectralProgress = 0;
     try {
-      const notes: string[] = [];
-      let offsetPpm: Float32Array | undefined;
+      let shift: { offsetPpm?: Float32Array; notes: string[] } = { notes: [] };
       if (opts.field) {
         const { corrected } = await b0DecisionOf(cube);
         if (read !== spectralRead) return;
-        const offsets = corrected === false ? voxelOffsetsPpm(cube, gridGeom, opts.field) : null;
-        if (corrected !== false) {
-          notes.push(
-            corrected
-              ? `${cube.name} is B0-corrected already, so the band stays where it is.`
-              : `Whether ${cube.name} is B0-corrected is not recorded, so the band stays where it is.`,
-          );
-        } else if (!offsets) {
-          notes.push(`${cube.name} has no geometry to place ${opts.field.name} with, so the band stays where it is.`);
-        } else {
-          offsetPpm = offsets.offset;
-          notes.push(`The band follows ${opts.field.name} per voxel.`);
-          if (offsets.missing > 0) {
-            notes.push(`${offsets.missing} voxels without a value there keep the band where it is.`);
-          }
-        }
+        shift = bandShift(cube, corrected, gridGeom, opts.field);
       }
-      const map = await buildBandMap(cube, {
+      const image = await readBandImage(cube, {
         affine,
         band: opts.band,
         component,
         phase,
         baseline: opts.baseline,
-        offsetPpm,
         log: opts.log,
         mask,
+        shift,
         onProgress: (f) => {
           if (read === spectralRead) spectralProgress = f;
         },
         cancelled: () => read !== spectralRead,
       });
       if (read !== spectralRead) return;
-      if (map.offAxis > 0) notes.push(`${map.offAxis} voxels whose band lies off the spectral axis read empty.`);
       spectralVolume = null;
-      bandShown = { band: opts.band, log: opts.log, note: notes.length ? notes.join(" ") : null };
-      const what = component === "abs" ? "magnitude" : `real, ${Math.round((phase * 180) / Math.PI)} deg`;
-      const extras = [what, opts.baseline ? "baseline removed" : "", opts.log ? "log10" : "", mask ? "masked" : ""];
-      spectralOverlay = {
-        name: `spectral:${read}`,
-        label: `${cube.name} ${fmtBand(opts.band)} area (${extras.filter(Boolean).join(", ")})`,
-        niftiFile: map.file,
-      };
+      bandShown = { band: opts.band, log: opts.log, note: image.note };
+      spectralOverlay = { name: `spectral:${read}`, label: image.label, niftiFile: image.file };
     } catch (e: unknown) {
       if (e instanceof SpectralVolumeCancelled || read !== spectralRead) return;
       spectralError = `Reading ${cube.name} for the band image failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -2051,153 +2000,6 @@
       if (myToken !== pickToken) return;
       console.error("voxelSpectrum failed:", e);
     }
-  }
-
-  /** Every spectroscopy series of a scanner DICOM folder or a NIfTI bundle
-   *  (schema Form A / Form B). A complex NIfTI cube (2H DMI) goes through
-   *  loadDmi, which also yields a collapsed 3D base image; DICOM series go
-   *  through loadSpectraCube. */
-  async function loadSeriesCubes(g: ClassifiedStudy): Promise<{
-    reps: Map<string, (SpectraCube | undefined)[]>;
-    keys: (number | null)[];
-    times: (number | null)[];
-    warnings: string[];
-    bases: (AnatomicalVolume | undefined)[];
-  }> {
-    type Series = {
-      name: string;
-      cubes: SpectraCube[];
-      keys: (number | null)[];
-      times: (number | null)[];
-      bases: (AnatomicalVolume | undefined)[];
-    };
-    const warnings: string[] = [];
-    const grid = (c: SpectraCube) => `${c.shape}|${Array.from(c.voxelToRasMm ?? [], (v) => v.toFixed(3))}`;
-    // Part1's spectral maps inflate to hundreds of MB each, so they load one at a time.
-    let specMapTurn: Promise<unknown> = Promise.resolve();
-    const results = await Promise.all(
-      [...g.spectra.entries(), ...(g.b0Reference.length > 0 ? [[B0_REFERENCE, g.b0Reference] as const] : [])].map(
-        async ([name, files]): Promise<Series | null> => {
-          try {
-            // Part1's spectral maps: a real and an imaginary file with the ppm axis in the header.
-            const real = files.find((cf) => cf.specmapPart === "real");
-            if (real) {
-              const imag = files.find((cf) => cf.specmapPart === "imag")?.file ?? null;
-              const turn = specMapTurn.then(() => loadSpecMap(real.file, imag, name, real.larmorHz ?? null));
-              specMapTurn = turn.catch(() => undefined);
-              return { name, cubes: [await turn], keys: [null], times: [null], bases: [] };
-            }
-            const split = await splitRepetitions(files.map((cf) => cf.file));
-            const loads = await Promise.all(split.groups.map((group) => loadRepetition(g, name, group)));
-            if (split.warning) warnings.push(`${name}: ${split.warning}`);
-            const cubes = loads.map((l) => l.cube);
-            // The time course reads every repetition at one voxel index.
-            if (cubes.some((c) => grid(c) !== grid(cubes[0]))) {
-              warnings.push(`${name}: the repetitions differ in grid; only the first is shown.`);
-              return {
-                name,
-                cubes: [cubes[0]],
-                keys: [split.keys[0]],
-                times: [split.times[0]],
-                bases: [loads[0].base],
-              };
-            }
-            const bases = loads.map(({ base }, i) =>
-              base && loads.length > 1 ? { ...base, name: `${base.name} #${split.keys[i]}` } : base,
-            );
-            return { name, cubes, keys: split.keys, times: split.times, bases };
-          } catch (e: unknown) {
-            console.warn(`spectra load failed for ${name}:`, e);
-            return null;
-          }
-        },
-      ),
-    );
-    const series = results.filter((r) => r !== null);
-    const keys = studyRepetitions(series.map((s) => s.keys));
-    const longest = series.reduce<Series | null>((a, s) => (!a || s.cubes.length > a.cubes.length ? s : a), null);
-    const withBase = series.find((s) => s.bases.some((b) => b));
-    return {
-      reps: new Map(series.map((s) => [s.name, onRepetitions(keys, s.keys, s.cubes)])),
-      keys,
-      times: longest ? onRepetitions(keys, longest.keys, longest.times).map((t) => t ?? null) : [null],
-      warnings,
-      bases: withBase ? onRepetitions(keys, withBase.keys, withBase.bases) : [],
-    };
-  }
-
-  /** One repetition of a spectra series: a NIfTI cube through loadDmi, which
-   *  also yields a collapsed 3D base image, or DICOM through loadSpectraCube. */
-  async function loadRepetition(
-    g: ClassifiedStudy,
-    sname: string,
-    files: File[],
-  ): Promise<{ cube: SpectraCube; base?: AnatomicalVolume }> {
-    const first = files[0];
-    if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
-      let meta = await spectralMetaForSeries(g, sname);
-      let source = first;
-
-      // Prefer the NIfTI-MRS companion when the study ships one. It
-      // carries the FID plus its own spectral axis, so the standard
-      // transform gives the standard descending ppm axis and nothing
-      // has to know how the producer oriented its spectrum.
-      const folder = repetitionFolder(first);
-      const mrs = g.niftiMrs.get(sname)?.find((cf) => repetitionFolder(cf.file) === folder)?.file;
-      if (mrs) {
-        const h = await readNiftiMrsHeader(mrs);
-        if (h) {
-          source = mrs;
-          meta = {
-            ...meta,
-            spectralWidthHz: 1e9 / h.dwelltimeNs,
-            spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
-            isTimeDomain: true,
-            ppmIncreasesWithIndex: false,
-            nucleus: h.nucleus ?? meta.nucleus,
-          };
-          console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
-        }
-      }
-      const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
-      return { cube, base: { name: baseName, niftiFile: baseImage } };
-    }
-    return { cube: await loadSpectraCube(files, sname) };
-  }
-
-  /** A Part1 / LCModel folder (schema Form C) has one .coord per fitted voxel
-   *  and no series files at all, so the curves are reassembled into the same
-   *  Spectra / Fits / Baselines cubes the panel reads. Its grid comes from
-   *  Parameters.mat; it ships no readable anatomical (MINC), hence the
-   *  synthesized base image. */
-  async function loadLcmodelCubes(
-    g: ClassifiedStudy,
-  ): Promise<{ cubes: Map<string, SpectraCube>; base: AnatomicalVolume; lcmodel: LcmodelStudyLoad }> {
-    const lc = await loadLcmodelStudy(
-      g.lcmodelCoords.map((cf) => cf.file),
-      g.lcmodelParams?.file ?? null,
-    );
-    console.info("[lcmodel] loaded", {
-      files: lc.files,
-      voxels: lc.voxels,
-      geometry: lc.geometry,
-    });
-    for (const line of lc.notes) console.warn(`[lcmodel] ${line}`);
-    for (const line of lc.skipped) console.warn(`[lcmodel] skipped ${line}`);
-    return { cubes: lc.cubes, base: { name: lc.baseName, niftiFile: lc.baseImage }, lcmodel: lc };
-  }
-
-  /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's
-   *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
-   *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
-   *  so the reconstruction writes them alongside. */
-  async function spectralMetaForSeries(g: ClassifiedStudy, seriesName: string): Promise<DmiSidecar> {
-    const sidecar = g.gridSidecars.get(seriesName);
-    return spectralMetaFrom(
-      sidecar ? await readJson(sidecar.file) : null,
-      g.metaJson ? await readJson(g.metaJson.file) : null,
-      seriesName,
-    );
   }
 
   /** The map side's sources, and the source of each map. */
