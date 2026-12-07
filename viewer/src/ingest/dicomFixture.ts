@@ -43,3 +43,26 @@ export function part10(dataset: number[]): Uint8Array {
 export function fileFromBytes(name: string, all: Uint8Array): File {
   return new File([all as BlobPart], name);
 }
+
+/** One slice of a classic MR Image object. `ipp` and `iop` are DICOM LPS,
+ *  `spacing` is [row, column] in mm. */
+export function classicImageSlice(o: {
+  ipp: number[];
+  iop?: number[];
+  spacing: [number, number];
+  thickness: number;
+  rows: number;
+  cols: number;
+  name?: string;
+}): File {
+  const dataset = bytes(
+    el(0x0008, 0x0016, "UI", ascii("1.2.840.10008.5.1.4.1.1.4\0")),
+    el(0x0018, 0x0050, "DS", ascii(String(o.thickness))),
+    el(0x0020, 0x0032, "DS", ascii(o.ipp.join("\\"))),
+    el(0x0020, 0x0037, "DS", ascii((o.iop ?? [1, 0, 0, 0, 1, 0]).join("\\"))),
+    el(0x0028, 0x0010, "US", u16(o.rows)),
+    el(0x0028, 0x0011, "US", u16(o.cols)),
+    el(0x0028, 0x0030, "DS", ascii(o.spacing.join("\\"))),
+  );
+  return fileFromBytes(o.name ?? `image_${o.ipp[2]}.IMA`, part10(dataset));
+}

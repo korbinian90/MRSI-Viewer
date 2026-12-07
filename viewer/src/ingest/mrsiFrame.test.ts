@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   frameGrid,
   int16Nifti,
-  nearestOdd,
   readScalarNifti,
   resample,
   resliceToMrsiFrame,
@@ -36,15 +35,6 @@ const BASE: Grid = {
   ]),
   dims: [20, 22, 16],
 };
-
-describe("nearestOdd", () => {
-  it("rounds to an odd split of at least 1", () => {
-    expect(nearestOdd(5.06)).toBe(5);
-    expect(nearestOdd(3.9)).toBe(3);
-    expect(nearestOdd(4.2)).toBe(5);
-    expect(nearestOdd(0.4)).toBe(1);
-  });
-});
 
 describe("sameAxes", () => {
   it("accepts permuted and flipped axes and rejects a tilt", () => {
@@ -111,6 +101,19 @@ describe("frameGrid", () => {
         });
       }
     }
+  });
+
+  it("does not split an MRSI voxel finer than the base image's voxels", () => {
+    const fine: Grid = {
+      affine: affine([
+        [0.4, 0, 0, 0],
+        [0, 0.4, 0, 0],
+        [0, 0, 0.4, 0],
+      ]),
+      dims: [4, 4, 4],
+    };
+    const f = frameGrid(fine, BASE);
+    for (const c of [0, 1, 2]) expect(Math.hypot(f.affine[c], f.affine[4 + c], f.affine[8 + c])).toBeCloseTo(0.4, 12);
   });
 
   it("splits coarser to stay under the voxel limit", () => {

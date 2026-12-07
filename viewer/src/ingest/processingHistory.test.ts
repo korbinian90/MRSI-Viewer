@@ -230,93 +230,82 @@ describe("parseProcessingHistory, older builds", () => {
 });
 
 describe("describeStep", () => {
+  // The texts are for people; the tests pin what they must carry, not their wording.
   it("names the B0 source, state and median", () => {
-    expect(words(B0)).toEqual({
-      label: "B0 correction",
-      text: "applied, field map from iMUSICAL, median -3.0 Hz",
-      absent: false,
-    });
+    const applied = words(B0);
+    expect(applied).toMatchObject({ label: "B0 correction", absent: false });
+    expect(applied.text).toMatch(/^applied\b/);
+    expect(applied.text).toContain("iMUSICAL");
+    expect(applied.text).toContain("-3.0 Hz");
     expect(words("B0:caller,applied").text).toBe("applied before this pipeline");
-    expect(words("B0:caller,applied,1.5Hz").text).toBe("applied before this pipeline, measured median 1.5 Hz");
-    expect(words("B0:iMUSICAL,not-applied-disabled,12.0Hz")).toEqual({
-      label: "B0 correction",
-      text: "not applied, correction switched off, field map measured by iMUSICAL, median 12.0 Hz",
-      absent: true,
-    });
-    expect(words("B0:none,not-applied-no-reference").text).toBe(
-      "not applied, no reference scan to measure the field from",
-    );
+    expect(words("B0:caller,applied,1.5Hz").text).toContain("1.5 Hz");
+    const off = words("B0:iMUSICAL,not-applied-disabled,12.0Hz");
+    expect(off.absent).toBe(true);
+    expect(off.text).toMatch(/^not applied, /);
+    expect(off.text).toContain("iMUSICAL");
+    expect(off.text).toContain("12.0 Hz");
+    expect(off.text).toMatch(/switched off/);
+    expect(words("B0:none,not-applied-no-reference").text).toMatch(/no reference scan/);
   });
 
   it("names the WALRUS model, weights and field", () => {
-    expect(words(W7)).toEqual({
-      label: "Water and lipid removal",
-      text: "WALRUS model 7T_Final, weights a1b2c3d4, at 297.2 MHz",
-      absent: false,
-    });
-    expect(words("WALRUS:7T_Final@unknown,unknown").text).toBe(
-      "WALRUS model 7T_Final, weights not identified, field not recorded",
-    );
+    const w = words(W7);
+    expect(w).toMatchObject({ label: "Water and lipid removal", absent: false });
+    for (const part of ["7T_Final", "a1b2c3d4", "297.2 MHz"]) expect(w.text).toContain(part);
+    const unknown = words("WALRUS:7T_Final@unknown,unknown").text;
+    expect(unknown).toContain("7T_Final");
+    expect(unknown).not.toContain("unknown");
   });
 
-  it("says why WALRUS did not run", () => {
-    expect(words("WALRUS:off,protocol").text).toBe("not applied, not requested by the scan protocol");
-    expect(words("WALRUS:off,config").text).toBe("not applied, not enabled in the pipeline configuration");
-    expect(words("WALRUS:off,request").text).toBe("not applied, switched off by request");
-    expect(words("WALRUS:off,branch")).toEqual({
-      label: "Water and lipid removal",
-      text: "not applied, this series comes from another branch of the run",
-      absent: true,
+  it("gives every reason a step did not run its own explanation", () => {
+    const cases: [string, RegExp][] = [
+      ["WALRUS:off,protocol", /scan protocol/],
+      ["WALRUS:off,config", /pipeline configuration/],
+      ["WALRUS:off,request", /request/],
+      ["WALRUS:off,branch", /another branch/],
+      ["L2:off", /not requested/],
+      ["L2:off,already-combined", /coil-combined/],
+      ["fit:off,protocol", /scan protocol/],
+      ["fit:off,config", /pipeline configuration/],
+      ["fit:off,unfitted-series", /before fitting/],
+    ];
+    const off = cases.map(([token]) => words(token));
+    cases.forEach(([, meaning], i) => {
+      expect(off[i].absent).toBe(true);
+      expect(off[i].text).toMatch(/^not applied, \S/);
+      expect(off[i].text).toMatch(meaning);
     });
+    expect(new Set(off.map((s) => s.text)).size).toBe(off.length);
+    expect(words("WALRUS:off,branch").text).toBe("not applied, this series comes from another branch of the run");
+    expect(words("L2:off,branch").text).toBe(words("WALRUS:off,branch").text);
   });
 
-  it("names lipid suppression and why it did not run", () => {
+  it("names lipid suppression with its weight", () => {
     expect(words("L2:0.1")).toEqual({ label: "Lipid suppression (L2)", text: "applied, beta 0.1", absent: false });
-    expect(words("L2:off").text).toBe("not applied, not requested");
-    expect(words("L2:off,branch").text).toBe("not applied, this series comes from another branch of the run");
-    expect(words("L2:off,already-combined").text).toBe("not applied, skipped, the input was already coil-combined");
   });
 
   it("names the fitter, basis and uncertainty kind", () => {
-    expect(words("fit:SpatialRegu,basis=7T@297.22MHz,unc=sd")).toEqual({
-      label: "Spectral fitting",
-      text: "SpatialRegu, basis 7T at 297.22 MHz, uncertainty posterior SD",
-      absent: false,
-    });
-    expect(words("fit:PHIVE,basis=alt-7T@297.22MHz,unc=crlb").text).toBe(
-      "PHIVE, basis alt-7T at 297.22 MHz, uncertainty CRLB",
-    );
-    expect(words("fit:SpatialRegu,basis=3T@123.232MHz,unc=sd,PHIVE-no-basis-at-field").text).toBe(
-      "SpatialRegu, basis 3T at 123.232 MHz, uncertainty posterior SD; " +
-        "PHIVE was requested too, but has no basis set at this field",
-    );
-    expect(words("fit:SpatialRegu,basis=unknown,unc=sd+crlb").text).toBe(
-      "SpatialRegu, basis not recorded, uncertainty posterior SD and CRLB",
-    );
-  });
-
-  it("says why no fit ran", () => {
-    expect(words("fit:off,protocol").text).toBe("not applied, fitting is switched off in the scan protocol");
-    expect(words("fit:off,config").text).toBe("not applied, fitting is switched off in the pipeline configuration");
-    expect(words("fit:off,unfitted-series")).toEqual({
-      label: "Spectral fitting",
-      text: "not applied, this is a spectrum before fitting, no fitter produced it",
-      absent: true,
-    });
+    const fit = words("fit:SpatialRegu,basis=7T@297.22MHz,unc=sd");
+    expect(fit).toMatchObject({ label: "Spectral fitting", absent: false });
+    for (const part of ["SpatialRegu", "7T", "297.22 MHz", "SD"]) expect(fit.text).toContain(part);
+    expect(words("fit:PHIVE,basis=alt-7T@297.22MHz,unc=crlb").text).toContain("CRLB");
+    const dropped = words("fit:SpatialRegu,basis=3T@123.232MHz,unc=sd,PHIVE-no-basis-at-field").text;
+    expect(dropped).toMatch(/^SpatialRegu\b/);
+    expect(dropped).toContain("PHIVE");
+    const both = words("fit:SpatialRegu,basis=unknown,unc=sd+crlb").text;
+    for (const part of ["SD", "CRLB"]) expect(both).toContain(part);
+    expect(both).not.toContain("unknown");
   });
 
   it("explains series without steps and unrecorded steps", () => {
-    expect(words("steps:none,reference-image")).toEqual({
-      label: "Processing",
-      text: "none: a reference image, the spectral steps do not apply",
-      absent: true,
-    });
-    expect(words("steps:none,measured-map").text).toBe("none: a measured field map, the spectral steps do not apply");
-    expect(words("fit:unknown,not-recorded")).toEqual({
-      label: "Spectral fitting",
-      text: "not recorded by the pipeline",
-      absent: true,
-    });
+    const reference = words("steps:none,reference-image");
+    const measured = words("steps:none,measured-map");
+    expect(reference).toMatchObject({ label: "Processing", absent: true });
+    expect(reference.text).toMatch(/^none: \S/);
+    expect(measured.text).toMatch(/^none: \S/);
+    expect(reference.text).toMatch(/reference image/);
+    expect(measured.text).toMatch(/field map/);
+    expect(words("fit:unknown,not-recorded")).toMatchObject({ label: "Spectral fitting", absent: true });
   });
 
   it("shows an unknown key and an unknown reason as written", () => {

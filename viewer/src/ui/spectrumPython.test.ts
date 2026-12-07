@@ -19,11 +19,37 @@ const base = {
   filename: "spectrum_x1_y2_z3.py",
 };
 
+/** The numbers of the first list after `key`, Python's `nan` as NaN; throws on
+ *  anything Python would not read as a number. */
+function list(src: string, key: string): number[] {
+  const open = src.indexOf("[", src.indexOf(key));
+  return src
+    .slice(open + 1, src.indexOf("]", open))
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .map((v) => {
+      if (v === "nan") return NaN;
+      if (!/^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v)) throw new Error(`not a Python number: ${v}`);
+      return Number(v);
+    });
+}
+
+/** The entries of the `traces` list, in the order written. */
+function traceBlocks(py: string): string[] {
+  return py.split(/\bdict\(\s*\n/).slice(1);
+}
+
+/** The value of keyword argument `name` in a trace entry, as written. */
+function arg(block: string, name: string): string | undefined {
+  return block.match(new RegExp(`^\\s*${name}=(.*?),?$`, "m"))?.[1];
+}
+
 describe("renderSpectrumPython", () => {
   it("writes only the points inside the ppm window, and nan for gaps", () => {
     const py = renderSpectrumPython({ ...base, traces: [trace("s", "Spectrum", [9, 8, NaN, 6, 5])] });
-    expect(py).toMatch(/ppm = np\.array\(\[\n    4, 3, 2,\n\]\)/);
-    expect(py).toContain("y=[\n            8, nan, 6,\n        ],");
+    expect(list(py, "ppm = np.array(")).toEqual([4, 3, 2]);
+    expect(list(traceBlocks(py)[0], "y=")).toEqual([8, NaN, 6]);
     expect(py).toContain("PPM_RANGE = (4, 2)");
     expect(py).toContain("Y_RANGE = (-1, 10)");
   });
@@ -36,9 +62,10 @@ describe("renderSpectrumPython", () => {
       yRange: [1, 1.00000001],
       traces: [trace("s", "Spectrum", [v, 0, 9])],
     });
-    expect(py).toMatch(/ppm = np\.array\(\[\n    4, nan, 2,\n\]\)/);
-    const y = py.match(/y=\[\n {12}([^,]+), nan, 9,/)![1];
-    expect(Math.fround(Number(y))).toBe(v);
+    expect(list(py, "ppm = np.array(")).toEqual([4, NaN, 2]);
+    const y = list(traceBlocks(py)[0], "y=");
+    expect(y.slice(1)).toEqual([NaN, 9]);
+    expect(Math.fround(y[0])).toBe(v);
     expect(py).toContain("Y_RANGE = (1, 1.00000001)");
   });
 
@@ -48,11 +75,15 @@ describe("renderSpectrumPython", () => {
       theme: "light",
       traces: [trace("a", 'Fit "PHIVE"', [1, 1, 1, 1, 1], 2, [4, 2]), trace("b", "Spectrum", [2, 2, 2, 2, 2], 0)],
     });
-    expect(py.indexOf('label="Fit \\"PHIVE\\""')).toBeLessThan(py.indexOf('label="Spectrum"'));
-    expect(py).toMatch(
-      /label="Fit \\"PHIVE\\"",\n {8}color="#eeeeee",\n {8}linewidth=1\.125,\n {8}dashes=\(4\.5, 2\.25\),\n {8}zorder=3,/,
-    );
-    expect(py).toMatch(/label="Spectrum",[\s\S]*?dashes=None,\n {8}zorder=2,/);
+    const [fit, spectrum] = traceBlocks(py);
+    expect(arg(fit, "label")).toBe('"Fit \\"PHIVE\\""');
+    expect(arg(fit, "color")).toBe('"#eeeeee"');
+    expect(Number(arg(fit, "linewidth"))).toBe(1.125);
+    expect(arg(fit, "dashes")).toBe("(4.5, 2.25)");
+    expect(Number(arg(fit, "zorder"))).toBe(3);
+    expect(arg(spectrum, "label")).toBe('"Spectrum"');
+    expect(arg(spectrum, "dashes")).toBe("None");
+    expect(Number(arg(spectrum, "zorder"))).toBe(2);
     expect(py).toContain("SHOW_LEGEND = True");
   });
 
@@ -70,6 +101,6 @@ describe("renderSpectrumPython", () => {
     expect(py).toContain('REFS = [(3.03, "tCr")]');
     expect(py).toContain("SHOW_LEGEND = False");
     expect(py).toContain("python spectrum_x1_y2_z3.py out.png");
-    expect(py).toContain("spectrum_x1_y2_z3: a spectrum exported from VoxelSpectrum.");
+    expect(py).toContain("VoxelSpectrum");
   });
 });

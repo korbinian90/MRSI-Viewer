@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { parseNifti1Header } from "./nifti";
 import { ppmAxis, voxelSpectrum, type SpectraCube } from "./spectra";
-import { AFFINE, storedCube } from "./cubeFixture";
+import { AFFINE, storedCube, testCube } from "./cubeFixture";
 import {
   buildSpectralVolume,
   defaultSpectralPpm,
@@ -16,14 +16,7 @@ import {
 
 /** Axis-only cube for the ppm / frame helpers: step 1 ppm, half 4, ref 4.7. */
 function axisCube(partial: Partial<SpectraCube> = {}): SpectraCube {
-  return {
-    shape: [1, 1, 1, 8],
-    spectralWidthHz: 800,
-    spectrometerFrequencyMhz: 100,
-    referencePpm: 4.7,
-    ppmIncreasesWithIndex: false,
-    ...partial,
-  } as unknown as SpectraCube;
+  return testCube(partial);
 }
 
 /** The 4D NIfTI's data as frame-major float32, after its header. */

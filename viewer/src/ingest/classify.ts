@@ -546,7 +546,7 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
  *  a single suppressed branch names only its full spectra (`Spectra_walrus`
  *  beside `Fits`, `NAA`). Null when the names already say it, or when there is
  *  no single suppressed branch. */
-export function implicitVariantToken(spectra: string[], maps: string[]): string | null {
+function implicitVariantToken(spectra: string[], maps: string[]): string | null {
   const tokens = new Set<string>();
   for (const name of spectra) {
     const m = name.match(/^Spectra_([A-Za-z0-9]+)$/);
