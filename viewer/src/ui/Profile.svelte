@@ -5,11 +5,11 @@
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import { invertAffine4, type Vec3 } from "../ingest/affine";
-  import type { FieldMap } from "../ingest/b0Display";
   import type { Grid } from "../ingest/mrsiFrame";
+  import { shownMapField } from "../ingest/roi";
   import { axisName, gridVoxelAt, lineProfile, profileCsv, roiProfile, type Axis } from "../ingest/profile";
   import { downloadBlob } from "./download";
-  import { mapField } from "./mapField";
+  import { mapBuffer } from "./mapField";
   import { PLOT_COLOURS, type Theme } from "./plotStyle";
   import { SLOT } from "./spectrumSeries";
 
@@ -23,7 +23,8 @@
   }: {
     axis: Axis;
     grid: Grid;
-    map: { label: string; niftiFile: File };
+    /** The map on screen and its volume shown (a 4D base image shows the repetition). */
+    map: { label: string; niftiFile: File; frame: number };
     /** The crosshair in world mm; null before a pick. */
     crosshairMm: readonly number[] | null;
     /** The ROI voxels on the grid; the profile is then the ROI's mean per slice. */
@@ -35,16 +36,16 @@
   let container: HTMLDivElement;
   let plot: uPlot | null = null;
 
-  let field = $state.raw<{ of: File; map: FieldMap } | null>(null);
+  let file = $state.raw<{ of: File; buf: ArrayBuffer } | null>(null);
   let error = $state<string | null>(null);
   $effect(() => {
     const m = map;
-    if (field?.of === m.niftiFile) return;
+    if (file?.of === m.niftiFile) return;
     let cancelled = false;
     error = null;
-    mapField(m.niftiFile, m.label)
-      .then((f) => {
-        if (!cancelled) field = { of: m.niftiFile, map: f };
+    mapBuffer(m.niftiFile)
+      .then((buf) => {
+        if (!cancelled) file = { of: m.niftiFile, buf };
       })
       .catch((e: unknown) => {
         if (!cancelled) error = `${m.label} could not be read: ${e instanceof Error ? e.message : String(e)}`;
@@ -53,6 +54,15 @@
       cancelled = true;
     };
   });
+  const field = $derived.by(() => {
+    if (file?.of !== map.niftiFile) return null;
+    try {
+      return shownMapField(file.buf, map.label, map.frame);
+    } catch (e: unknown) {
+      console.warn(`[profile] ${map.label} not read:`, e);
+      return null;
+    }
+  });
 
   const through = $derived.by((): Vec3 | null => {
     const inv = invertAffine4(grid.affine);
@@ -60,9 +70,9 @@
   });
   const inRoi = $derived(!!members && members.length > 0);
   const profile = $derived.by(() => {
-    if (field?.of !== map.niftiFile) return null;
-    if (inRoi) return roiProfile(field.map, grid, members!, axis);
-    return through ? lineProfile(field.map, grid, through, axis) : null;
+    if (!field) return null;
+    if (inRoi) return roiProfile(field, grid, members!, axis);
+    return through ? lineProfile(field, grid, through, axis) : null;
   });
   const name = $derived(axisName(grid.affine, axis));
   const xLabel = $derived(`${name}, mm`);

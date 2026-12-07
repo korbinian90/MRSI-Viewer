@@ -2422,7 +2422,7 @@
           <Profile
             axis={profileAxis}
             grid={mrsiGrid}
-            map={mapOnScreen}
+            map={{ ...mapOnScreen, frame: mapOnScreenFrame }}
             crosshairMm={lastPick?.mm ?? null}
             members={roiShown ? roiRegion!.members : null}
             theme={lightTheme ? "light" : "dark"}

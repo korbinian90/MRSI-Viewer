@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { invertAffine4, type Vec3 } from "./affine";
 import type { FieldMap } from "./b0Display";
+import { NIFTI_FLOAT32, NIFTI_HEADER_BYTES, writeNiftiHeader } from "./nifti";
+import { shownMapField } from "./roi";
 import { axisDirection, axisName, gridVoxelAt, lineProfile, profileCsv, roiProfile } from "./profile";
 
 /** 4 x 3 x 2 voxels of 2 x 3 x 5 mm, x running towards the left. */
@@ -78,5 +80,16 @@ describe("profileCsv", () => {
   it("writes one row per voxel, empty where the map has no value", () => {
     const csv = profileCsv(lineProfile(MAP, GRID, [0, 1, 0], 0), "x (L-R) mm", "NAA, mM");
     expect(csv).toBe('index,x (L-R) mm,"NAA, mM"\n0,10.000,10.0000\n1,8.000,\n2,6.000,210.000\n3,4.000,310.000\n');
+  });
+});
+
+describe("profile of a 4D map", () => {
+  it("follows the volume shown", () => {
+    const n = 24;
+    const out = new ArrayBuffer(NIFTI_HEADER_BYTES + 2 * n * 4);
+    writeNiftiHeader(new DataView(out), [4, 3, 2, 2], GRID.affine, NIFTI_FLOAT32);
+    new Float32Array(out, NIFTI_HEADER_BYTES).set(Array.from({ length: 2 * n }, (_, i) => (i < n ? 1 : 2) * (i % 4)));
+    expect(lineProfile(shownMapField(out, "NAA", 0), GRID, [0, 0, 0], 0).values).toEqual([0, 1, 2, 3]);
+    expect(lineProfile(shownMapField(out, "NAA", 1), GRID, [0, 0, 0], 0).values).toEqual([0, 2, 4, 6]);
   });
 });
