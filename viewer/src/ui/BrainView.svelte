@@ -6,7 +6,7 @@
   // *anatomical* RAS-voxel space and in *world* mm) back to the parent via
   // an `onVoxelPick` callback whenever the user clicks on a slice. A
   // `display` transform moves every volume shown, by its header alone; picks
-  // are still reported in world mm.
+  // are still reported in world mm. An `roi` region is drawn last, as an outline.
   //
   // WebGL2 backend chosen explicitly for compatibility with
   // browsers without WebGPU.
@@ -38,6 +38,7 @@
     overlay = null,
     overlayFrame = 0,
     overlayOpacity = 0.5,
+    roi = null,
     /** NiiVue colormap for the overlay. Empty string = the default map colormap. */
     colormap = "",
     /** When true, NiiVue interpolates trilinearly (smooth). When false (our
@@ -66,6 +67,8 @@
     /** Frame of a 4D overlay to show (0-based); ignored for a 3D one. */
     overlayFrame?: number;
     overlayOpacity: number;
+    /** A 0/1 region volume drawn as an outline over the image and overlay. */
+    roi?: { name: string; niftiFile: File } | null;
     colormap?: string;
     smooth?: boolean;
     radiological?: boolean;
@@ -111,6 +114,14 @@
 
   let loadedAnatomicalKey: string | null = null;
   let loadedOverlayKey: string | null = null;
+  let loadedRoiKey: string | null = null;
+  /** The label colormap the ROI outline is drawn with. */
+  let roiColormap = "";
+
+  /** Whether layer 1 is the overlay; it is the ROI when only that is shown. */
+  function hasOverlay(): boolean {
+    return !!nv && nv.volumes.length >= 2 && loadedOverlayKey !== null;
+  }
   const displayKey = $derived(display ? Array.from(display, (v) => v.toFixed(6)).join() : "");
   let loadedDisplayKey = "";
   let startedDisplayKey = "";
@@ -138,6 +149,7 @@
   /** What the newest load started was for. */
   let startedAnatomicalKey: string | null = null;
   let startedOverlayKey: string | null = null;
+  let startedRoiKey: string | null = null;
   /** Whether the crosshair has been placed, so a newly loaded overlay can
    *  report its value there without inventing a pick. */
   let crosshairPlaced = false;
@@ -155,6 +167,8 @@
       is3DCrosshairVisible: true,
       volumeIsNearestInterpolation: !smooth,
       isRadiological: radiological,
+      // A file dropped on the canvas is the parent's to handle (an ROI mask).
+      isDragDropEnabled: false,
     });
     // The spectrum always follows the CROSSHAIR. NiiVue emits `locationChange`
     // whenever the crosshair moves — left-click, left-drag, wheel scroll, and
@@ -166,7 +180,7 @@
       const d = event.detail;
       if (!d?.mm || !d?.vox) return;
       crosshairPlaced = true;
-      const overlayValue = nv && nv.volumes.length >= 2 ? d.values?.[1]?.value : undefined;
+      const overlayValue = hasOverlay() ? d.values?.[1]?.value : undefined;
       onOverlayValue?.(overlayValue ?? null, loadedOverlayKey);
       // Re-emitted only to read the new overlay's value: the pick is unchanged.
       if (reportingOverlay) return;
@@ -188,6 +202,18 @@
     nv.attachToCanvas(canvas).then(() => {
       ctx = nv!.createExtensionContext();
       nv!.addEventListener("locationChange", onLocationChange);
+      try {
+        roiColormap = nv!.addColormap("roi_outline", {
+          R: [0, 255],
+          G: [0, 230],
+          B: [0, 0],
+          A: [0, 255],
+          I: [0, 1],
+          labels: ["", "ROI"],
+        });
+      } catch (err: unknown) {
+        console.error("addColormap(roi) failed, no ROI outline:", err);
+      }
       ready = true;
       try {
         onColormaps?.(nv!.colormaps);
@@ -234,7 +260,7 @@
 
   /** Recompute the overlay's range for the frame on screen and report it. */
   async function reportOverlayRange(): Promise<void> {
-    if (!nv || nv.volumes.length < 2) return;
+    if (!nv || !hasOverlay()) return;
     // The load takes a header cal_min/cal_max as its "robust" range when
     // the file has one (dcm2niix can carry the DICOM window, which FIRE
     // writes in stored units), so the range is recomputed here. NiiVue's own
@@ -254,7 +280,7 @@
   async function applyWindow(): Promise<void> {
     const lo = calMin;
     const hi = calMax;
-    if (!nv || nv.volumes.length < 2 || lo === null || hi === null || !(hi > lo)) return;
+    if (!nv || !hasOverlay() || lo === null || hi === null || !(hi > lo)) return;
     await nv
       .setVolume(1, { calMin: lo, calMax: hi })
       .catch((err: unknown) => console.error("setVolume(window) failed:", err));
@@ -315,19 +341,28 @@
 
     const anatomicalKey = volume?.name ?? null;
     const overlayKey = overlay?.name ?? null;
+    const roiKey = roi?.name ?? null;
 
     const transform = display;
     const dk = displayKey;
     const needsReload =
-      anatomicalKey !== loadedAnatomicalKey || overlayKey !== loadedOverlayKey || dk !== loadedDisplayKey;
+      anatomicalKey !== loadedAnatomicalKey ||
+      overlayKey !== loadedOverlayKey ||
+      roiKey !== loadedRoiKey ||
+      dk !== loadedDisplayKey;
 
     // What was asked for is on screen, so an earlier failure no longer applies.
     if (!needsReload) onLoaded?.();
 
     if (needsReload && volume) {
-      const layers: { url: File; name: string; colormap?: string; opacity?: number }[] = [
-        { url: volume.niftiFile, name: volume.name },
-      ];
+      const layers: {
+        url: File;
+        name: string;
+        colormap?: string;
+        opacity?: number;
+        atlasOutline?: number;
+        isLegendVisible?: boolean;
+      }[] = [{ url: volume.niftiFile, name: volume.name }];
       if (overlay) {
         layers.push({
           url: overlay.niftiFile,
@@ -339,9 +374,20 @@
           opacity: overlayOpacity,
         });
       }
+      if (roi && roiColormap) {
+        layers.push({
+          url: roi.niftiFile,
+          name: "ROI",
+          colormap: roiColormap,
+          opacity: 1,
+          atlasOutline: 1,
+          isLegendVisible: false,
+        });
+      }
       const request = ++loadsStarted;
       startedAnatomicalKey = anatomicalKey;
       startedOverlayKey = overlayKey;
+      startedRoiKey = roiKey;
       startedDisplayKey = dk;
       const files = Promise.all(layers.map((l) => shownFile(l.url, transform, dk)));
       // A load overtaken before its turn is dropped.
@@ -360,16 +406,19 @@
           shownLoad = request;
           loadedAnatomicalKey = anatomicalKey;
           loadedOverlayKey = overlayKey;
+          loadedRoiKey = roiKey;
           loadedDisplayKey = dk;
           shownToWorld = transform ? invertAffine4(transform) : null;
           // Not what is asked for now. Unless a newer load for it is under way,
           // the request was taken as on screen already while this load ran.
           const nowAnatomical = volume?.name ?? null;
           const nowOverlay = overlay?.name ?? null;
-          if (anatomicalKey !== nowAnatomical || overlayKey !== nowOverlay || dk !== displayKey) {
+          const nowRoi = roi?.name ?? null;
+          if (anatomicalKey !== nowAnatomical || overlayKey !== nowOverlay || roiKey !== nowRoi || dk !== displayKey) {
             if (
               startedAnatomicalKey !== nowAnatomical ||
               startedOverlayKey !== nowOverlay ||
+              startedRoiKey !== nowRoi ||
               startedDisplayKey !== displayKey
             ) {
               reloadTick++;
@@ -381,7 +430,7 @@
           // A 4D base image starts on frame 0.
           void followFrame();
           // Shown by the range recalculation below, which updates the GPU.
-          const layer = nv!.volumes[1];
+          const layer = overlayKey !== null ? nv!.volumes[1] : undefined;
           if (layer && (layer.nFrame4D ?? 1) > 1) layer.frame4D = clampFrame(overlayFrame, layer.nFrame4D ?? 1);
           if (crosshairPlaced) {
             reportingOverlay = true;
@@ -399,7 +448,7 @@
           } else if (!overlay) {
             onOverlayValue?.(null, null);
           }
-          if (nv!.volumes.length < 2) return;
+          if (overlayKey === null) return;
           await reportOverlayRange();
           if (request === shownLoad) await applyWindow();
         })
@@ -412,7 +461,7 @@
           const what = overlay ? `${volume.name} with ${overlay.label}` : volume.name;
           onLoadError?.(`Could not display ${what}: ${err instanceof Error ? err.message : String(err)}`);
         });
-    } else if (nv.volumes.length >= 2 && overlay) {
+    } else if (hasOverlay() && overlay) {
       // Opacity-only update — adjust the overlay layer in place.
       nv.setVolume(1, { opacity: overlayOpacity }).catch((err: unknown) =>
         console.error("setVolume(opacity) failed:", err),
@@ -458,7 +507,7 @@
   $effect(() => {
     const lo = calMin;
     const hi = calMax;
-    if (!nv || !ready || nv.volumes.length < 2) return;
+    if (!nv || !ready || !hasOverlay()) return;
     if (lo === null || hi === null || !(hi > lo)) return;
     nv.setVolume(1, { calMin: lo, calMax: hi }).catch((err: unknown) =>
       console.error("setVolume(window) failed:", err),
@@ -469,7 +518,7 @@
   // changes, without reloading the volumes.
   $effect(() => {
     const cm = overlayColormap(); // tracks `colormap` and `overlay`
-    if (!nv || !ready || nv.volumes.length < 2) return;
+    if (!nv || !ready || !hasOverlay()) return;
     nv.setVolume(1, { colormap: cm }).catch((err: unknown) => console.error("setVolume(colormap) failed:", err));
   });
 </script>

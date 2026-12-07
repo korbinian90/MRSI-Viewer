@@ -84,6 +84,8 @@
   import { fmtBand, fmtBandValue, fmtMapValue, fmtRepetition, fmtSpectralValue, sizeLabel } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import { readPick } from "./ui/spectrumPick";
+  import { readRoi } from "./ui/roiSpectrum";
+  import RoiControls, { type RoiRegion } from "./ui/RoiControls.svelte";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
@@ -222,6 +224,8 @@
     } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid && devMode) {
       const modes = FRAME_MODES.map(([m]) => m).filter((m) => m !== "unrotated" || unrotated);
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
+    } else if (e.key.toUpperCase() === "O" && !e.repeat && !e.shiftKey && roiRegion) {
+      roiAverage = !roiAverage;
     } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
       radiological = !radiological;
     } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn && devMode) {
@@ -339,6 +343,12 @@
   // Last pick is kept so that a change of the checked series re-reads the
   // spectra at the same voxel.
   let lastPick = $state<PickedVoxel | null>(null);
+  /** The region of interest, whether the plot shows its mean, and how far that read is. */
+  let roiRegion = $state.raw<RoiRegion | null>(null);
+  let roiAverage = $state(false);
+  let roiProgress = $state<[number, number] | null>(null);
+  let roiControls: RoiControls | undefined = $state();
+  const roiShown = $derived(roiAverage && roiRegion !== null && roiRegion.members.length > 0);
 
   /** The fit mask of the masked spectral image, for one mask map, cube and cube geometry. */
   let spectralMask = $state.raw<{ of: string; affine: Float64Array; mask: Uint8Array; inside: number } | null>(null);
@@ -789,6 +799,7 @@
     activeMap = null;
     lastPick = null;
     pickToken++;
+    roiProgress = null;
     mapValue = null;
     ppm = null;
     voxelTraces = [];
@@ -981,7 +992,7 @@
 
   function handleVoxelPick(picked: PickedVoxel) {
     lastPick = picked;
-    updateSpectrumPanel(picked);
+    if (!roiShown) updateSpectrumPanel(picked);
   }
 
   /** Drag-select on the plot → pin the manual ppm window to the selection;
@@ -1003,13 +1014,13 @@
     ppmLoInput = lo;
   }
 
-  // Re-read the spectra at the same voxel when the checked series or the B0
-  // correction change.
+  // Re-read the spectra at the same voxel, or the ROI, when the checked series
+  // or the B0 correction change.
   $effect(() => {
     checkedSeries;
     b0DisplayOn;
     fieldMap;
-    if (lastPick) updateSpectrumPanel(lastPick);
+    refreshSpectrum();
   });
 
   /** The study's B0 map series (B0map_Hz), which the display correction needs. */
@@ -1713,25 +1724,83 @@
       const next = atRepetition(seriesReps, k);
       if (next.size === spectraCubes.size && [...next].every(([n, c]) => spectraCubes.get(n) === c)) return;
       spectraCubes = next;
-      if (lastPick) void updateSpectrumPanel(lastPick);
+      refreshSpectrum();
     });
   });
 
+  /** The spectrum panel again: the ROI's mean when it is shown, else the crosshair voxel. */
+  function refreshSpectrum(): void {
+    if (roiShown) void updateRoiSpectrum(roiRegion!);
+    else if (lastPick) void updateSpectrumPanel(lastPick);
+    else roiProgress = null;
+  }
+
+  function pickState() {
+    return {
+      catalog,
+      checked: checkedSeries,
+      cubes: () => spectraCubes,
+      geometry: () => gridGeom,
+      misScaled: () => !!gridWarning,
+      b0Cubes: () => (b0DisplayOn && fieldMap ? b0Targets : []),
+      fieldMap: () => fieldMap,
+      nucleus: () => nucleus,
+      seriesReps: () => seriesReps,
+    };
+  }
+
+  /** Fill the panel with the ROI's mean spectrum. A pick, another study or a cancel
+   *  (each a new pickToken) ends the read. */
+  async function updateRoiSpectrum(region: RoiRegion): Promise<void> {
+    const myToken = ++pickToken;
+    const current = () => myToken === pickToken;
+    cubeVoxel = null;
+    timeCourse = null;
+    try {
+      // Past the voxel cache, which the region would flush.
+      await readRoi(
+        region.members,
+        pickState(),
+        { voxel: voxelSpectrum, windowScale: windowScaleOf, b0Decision: b0DecisionOf },
+        {
+          notes: (notes) => (voxelNotes = notes),
+          clear: clearSpectrumPanel,
+          b0Status: (status) => (b0Status = status),
+          traces: (axis, traces) => {
+            ppm = axis;
+            voxelTraces = traces;
+          },
+          activeRange: (range) => (activePpmRange = range),
+          progress: (done, total) => (roiProgress = done < total ? [done, total] : null),
+        },
+        current,
+      );
+    } finally {
+      if (current()) roiProgress = null;
+    }
+  }
+
+  /** A NIfTI file dropped on the image is taken as the ROI. */
+  function onRoiDrop(e: DragEvent): void {
+    e.preventDefault();
+    const file = e.dataTransfer?.files[0];
+    if (!file || !studyGroup) return;
+    if (/\.nii(\.gz)?$/i.test(file.name)) void roiControls?.load(file);
+    else error = `Drop a NIfTI mask (.nii or .nii.gz) on the image to use it as the ROI; ${file.name} is not one.`;
+  }
+
+  function cancelRoi(): void {
+    pickToken++;
+    roiProgress = null;
+    roiAverage = false;
+  }
+
   async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
     const myToken = ++pickToken;
+    roiProgress = null;
     await readPick(
       picked,
-      {
-        catalog,
-        checked: checkedSeries,
-        cubes: () => spectraCubes,
-        geometry: () => gridGeom,
-        misScaled: () => !!gridWarning,
-        b0Cubes: () => (b0DisplayOn && fieldMap ? b0Targets : []),
-        fieldMap: () => fieldMap,
-        nucleus: () => nucleus,
-        seriesReps: () => seriesReps,
-      },
+      pickState(),
       { voxel: getVoxel, windowScale: windowScaleOf, b0Decision: b0DecisionOf },
       {
         notes: (notes) => (voxelNotes = notes),
@@ -2016,6 +2085,16 @@
         >
           RADIOLOGICAL
         </ToggleButton>
+        <RoiControls
+          bind:this={roiControls}
+          study={studyGroup}
+          grid={spectraCubes.size > 0 ? mrsiGrid : null}
+          map={mapOnScreen}
+          bind:average={roiAverage}
+          progress={roiProgress}
+          oncancel={cancelRoi}
+          onregion={(r) => (roiRegion = r)}
+        />
         {#if devMode}<ProvenancePanel record={provenance} />{/if}
         <label class="cmap-picker">
           Colormap
@@ -2254,7 +2333,8 @@
   {/if}
 
   <section class="layout">
-    <div class="panel">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="panel" ondragover={(e) => e.preventDefault()} ondrop={onRoiDrop}>
       <BrainView
         onLoadError={(message) => (displayError = message)}
         onLoaded={() => (displayError = null)}
@@ -2266,6 +2346,7 @@
           : 0}
         {overlayOpacity}
         colormap={mapColormap}
+        roi={roiRegion?.display ?? null}
         {smooth}
         {radiological}
         {viewMode}
@@ -2324,7 +2405,8 @@
         <Spectrum
           {ppm}
           traces={shownTraces}
-          voxel={cubeVoxel}
+          voxel={roiShown ? null : cubeVoxel}
+          region={roiShown ? `ROI mean of ${roiRegion!.members.length} voxels` : null}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}
           onYSelect={(r) => (yZoom = r)}
