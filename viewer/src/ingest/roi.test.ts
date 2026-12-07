@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { applyAffine, invertAffine4, type Vec3 } from "./affine";
+import { applyAffine, invertAffine4, nearestVoxel, type Vec3 } from "./affine";
+import { resliceToMrsiFrame } from "./mrsiFrame";
 import type { FieldMap } from "./b0Display";
-import { float32NiftiFile, NIFTI_FLOAT32, NIFTI_HEADER_BYTES, readNiftiBuffer, writeNiftiHeader } from "./nifti";
+import {
+  float32NiftiFile,
+  NIFTI_FLOAT32,
+  NIFTI_HEADER_BYTES,
+  parseNifti1Header,
+  readNiftiBuffer,
+  scalarValues,
+  spatialDims,
+  writeNiftiHeader,
+} from "./nifti";
 import {
   regionNiftiFile,
   regionVoxels,
@@ -222,6 +232,50 @@ describe("shownMapField", () => {
     const map = shownMapField(buf, "NAA");
     const grid = new Float64Array([1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     expect(roiMapStats(map, grid, [[0, 0, 0]])!.mean).toBe(10);
+  });
+
+  it("samples a base map with conflicting forms where its MRSI-frame reslice shows it", async () => {
+    // 10^3 1 mm voxels, 5 below x index 4.5 and 50 above; the qform (code 2) moves it +2 mm in x.
+    const values = Array.from({ length: 1000 }, (_, n) => (n % 10 < 4.5 ? 5 : 50));
+    const buf = niftiWith([10, 10, 10], values, (dv) => {
+      dv.setInt16(252, 2, true);
+      dv.setFloat32(268, 2, true);
+    });
+    const c = Math.cos(0.2);
+    const s = Math.sin(0.2);
+    // An oblique MRSI grid of 3^3 2 mm voxels centred on world (5.5, 5, 5).
+    const mrsi = {
+      affine: new Float64Array([
+        2 * c,
+        -2 * s,
+        0,
+        5.5 - 2 * c + 2 * s,
+        2 * s,
+        2 * c,
+        0,
+        5 - 2 * s - 2 * c,
+        0,
+        0,
+        2,
+        3,
+        0,
+        0,
+        0,
+        1,
+      ]),
+      dims: [3, 3, 3] as Vec3,
+    };
+    const framed = await readNiftiBuffer((await resliceToMrsiFrame(new File([buf], "map.nii"), mrsi, "map"))!);
+    const h = parseNifti1Header(framed);
+    const shown = scalarValues(
+      framed,
+      h,
+      spatialDims(h).reduce((a, b) => a * b),
+    )!;
+    const at = nearestVoxel(applyAffine(invertAffine4(h.affine)!, [5.5, 5, 5]), spatialDims(h))!;
+    const [fx, fy] = spatialDims(h);
+    expect(shown[(at[2] * fy + at[1]) * fx + at[0]]).toBeCloseTo(5, 2);
+    expect(roiMapStats(shownMapField(buf, "map"), mrsi.affine, [[1, 1, 1]])!.mean).toBe(5);
   });
 
   it("takes the volume shown of a 4D map, the last past its end", () => {

@@ -237,7 +237,7 @@ export function shownMapField(buf: ArrayBuffer, name: string, frame = 0): FieldM
   const f = Math.min(Math.max(0, Math.round(frame)), Math.max(1, Math.floor(voxelCount(h) / n)) - 1);
   const all = scalarValues(buf, h, n * (f + 1));
   const hz = all ? all.subarray(n * f) : firstScalarVolume(buf, name).data;
-  return { name, dims, hz, rasMmToVoxel: invertAffine4(drawnAffine(buf)) };
+  return { name, dims, hz, rasMmToVoxel: invertAffine4(h.affine) };
 }
 
 /** The region as a uint8 0/1 NIfTI on the mask's own grid, for display. */
