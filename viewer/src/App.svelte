@@ -88,6 +88,7 @@
   import RoiControls, { type RoiRegion } from "./ui/RoiControls.svelte";
   import Profile from "./ui/Profile.svelte";
   import { axisName, type Axis } from "./ingest/profile";
+  import { shownMapField } from "./ingest/roi";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
@@ -1848,6 +1849,25 @@
   /** The volume of the map on screen that is shown: a 4D base image shows the repetition. */
   const mapOnScreenFrame = $derived(!isSpectraSource(shownMapSource) && activeMap ? 0 : repetition);
 
+  /** That volume as values, while the ROI statistics or the profile need it. */
+  let mapOnScreenField = $state.raw<FieldMap | null>(null);
+  const mapFieldWanted = $derived(roiRegion !== null || profileAxis !== null);
+  $effect(() => {
+    const m = mapOnScreen;
+    const frame = mapOnScreenFrame;
+    mapOnScreenField = null;
+    if (!m || !mapFieldWanted) return;
+    let cancelled = false;
+    readNiftiBuffer(m.niftiFile)
+      .then((buf) => {
+        if (!cancelled) mapOnScreenField = shownMapField(buf, m.label, frame);
+      })
+      .catch((e: unknown) => console.warn(`[map] ${m.label} not read for the ROI or profile:`, e));
+    return () => {
+      cancelled = true;
+    };
+  });
+
   /** Maps of the shown source and the measured maps, with short labels. */
   const pickerEntries = $derived(
     studyGroup ? mapPickerEntries([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, shownMapSource) : [],
@@ -2124,7 +2144,7 @@
           bind:this={roiControls}
           study={studyGroup}
           grid={spectraCubes.size > 0 ? mrsiGrid : null}
-          map={mapOnScreen ? { ...mapOnScreen, frame: mapOnScreenFrame } : null}
+          map={mapOnScreenField}
           bind:average={roiAverage}
           progress={roiProgress}
           oncancel={cancelRoi}
@@ -2418,16 +2438,16 @@
         }}
       />
       {#if profileAxis !== null && mrsiGrid}
-        {#if mapOnScreen}
+        {#if mapOnScreenField}
           <Profile
             axis={profileAxis}
             grid={mrsiGrid}
-            map={{ ...mapOnScreen, frame: mapOnScreenFrame }}
+            map={mapOnScreenField}
             crosshairMm={lastPick?.mm ?? null}
             members={roiShown ? roiRegion!.members : null}
             theme={lightTheme ? "light" : "dark"}
           />
-        {:else}
+        {:else if !mapOnScreen}
           <p class="info">Profile: choose a map to show along the axis.</p>
         {/if}
       {/if}
