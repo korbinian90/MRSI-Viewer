@@ -1,0 +1,160 @@
+import { describe, expect, it, vi } from "vitest";
+import { classify, group, groupFilesByStudy, type ClassifiedFile, type ClassifiedStudy } from "./classify";
+import { addToStudy, sameFile } from "./studyParts";
+import { ascii, bytes, el, elLong, fileFromBytes, part10 } from "./dicomFixture";
+import { writeMatFile } from "./matfileFixture";
+
+/** A file as a folder pick or drop delivers it; "" for a loose file. */
+function file(relPath: string, name = relPath.split("/").pop()!, content: BlobPart = ""): File {
+  const f = new File([content], name, { lastModified: 1_700_000_000_000 });
+  Object.defineProperty(f, "webkitRelativePath", { value: relPath, configurable: true });
+  return f;
+}
+
+/** A Part1 run's Parameters.mat: WALRUS, frequency alignment, 7 T. */
+const parameters = (relPath: string) =>
+  file(
+    relPath,
+    "Parameters.mat",
+    writeMatFile({
+      Par: {
+        Flags: { LipidDecon_flag: 1, AlignFreq_flag: 1 },
+        Settings: { LipidDecon_MethodAndNoOfLoops: "WALRUS 1" },
+        CSI: { LarmorFreq: 297221816 },
+      },
+    }),
+  );
+
+/** One image of an MP2RAGE series, as the scanner exports it. */
+function mp2rage(relPath: string, studyUid = "1.2.3"): File {
+  const dataset = bytes(
+    el(0x0008, 0x0016, "UI", ascii("1.2.840.10008.5.1.4.1.1.4\0")),
+    el(0x0008, 0x103e, "LO", ascii("mp2rage_UNI_Images")),
+    el(0x0018, 0x1030, "LO", ascii("mp2rage")),
+    el(0x0020, 0x000d, "UI", ascii(studyUid.length % 2 ? `${studyUid}\0` : studyUid)),
+    elLong(0x7fe0, 0x0010, "OW", new Array(16).fill(0)),
+  );
+  const f = fileFromBytes(relPath.split("/").pop()!, part10(dataset));
+  Object.defineProperty(f, "webkitRelativePath", { value: relPath, configurable: true });
+  return f;
+}
+
+/** A Part1 run with two deep fitters, under `root` (no trailing slash; "" for none). */
+const RUN = [
+  "maps/Orig_SpatialRegu/NAA_amp_map.nii.gz",
+  "maps/Orig_SpatialRegu/NAA_iu_map.nii.gz",
+  "maps/Orig_PHIVE/NAA_amp_map.nii.gz",
+  "maps/Orig_PHIVE/NAA_crlb_map.nii.gz",
+  "maps/SpecMap_Raw_real.nii.gz",
+  "maps/SpecMap_Raw_imag.nii.gz",
+  "maps/SpecMap_Processed_real.nii.gz",
+  "maps/SpecMap_Processed_imag.nii.gz",
+  "maps/SpecMap_SpatialReguFit_real.nii.gz",
+  "maps/SpecMap_SpatialReguFit_imag.nii.gz",
+  "maps/SpecMap_PHIVEFit_real.nii.gz",
+  "maps/magnitude.nii.gz",
+];
+
+/** Series name of every placed file, by the file's name and folder. */
+function placement(g: ClassifiedStudy): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [kind, series] of [
+    ["anatomical", g.anatomicals],
+    ["map", g.maps],
+    ["spectra", g.spectra],
+  ] as const) {
+    for (const [name, files] of series) {
+      for (const cf of files) {
+        const parts = (cf.file.webkitRelativePath || cf.file.name).split("/");
+        out.set(
+          parts
+            .slice(-2)
+            .join("/")
+            .replace(/^maps\//, ""),
+          `${kind}:${name}`,
+        );
+      }
+    }
+  }
+  return out;
+}
+
+async function wholeRun(): Promise<Map<string, string>> {
+  const files = [...RUN.map((p) => file(`run/${p}`)), parameters("run/Parameters.mat")];
+  const pkgs = groupFilesByStudy(await classify(files));
+  expect(pkgs).toHaveLength(1);
+  return placement(group(pkgs[0].files));
+}
+
+async function load(files: File[]): Promise<ClassifiedFile[]> {
+  const pkgs = groupFilesByStudy(await classify(files));
+  expect(pkgs).toHaveLength(1);
+  return pkgs[0].files;
+}
+
+async function addSteps(first: File[], ...steps: File[][]): Promise<ClassifiedFile[]> {
+  let study = await load(first);
+  for (const step of steps) study = (await addToStudy(study, step)).files;
+  return study;
+}
+
+const specMaps = (loose: boolean) =>
+  RUN.filter((p) => p.includes("SpecMap_")).map((p) => (loose ? file("", p.split("/").pop()) : file(p)));
+const mapFolder = (fitter: string) => RUN.filter((p) => p.includes(`/${fitter}/`)).map((p) => file(p.slice(5)));
+
+describe("a Part1 run loaded in parts", () => {
+  it("names every part as the whole run does, added step by step in any order", async () => {
+    const whole = await wholeRun();
+    const orders = [
+      [mapFolder("Orig_SpatialRegu"), specMaps(true), mapFolder("Orig_PHIVE"), [parameters("Parameters.mat")]],
+      [[parameters("Parameters.mat")], specMaps(false), mapFolder("Orig_PHIVE"), mapFolder("Orig_SpatialRegu")],
+      [specMaps(true), [parameters("Parameters.mat")], mapFolder("Orig_PHIVE"), mapFolder("Orig_SpatialRegu")],
+    ];
+    for (const [first, ...rest] of orders) {
+      const parts = placement(group(await addSteps(first, ...rest)));
+      for (const [where, name] of parts) expect([where, name]).toEqual([where, whole.get(where)]);
+      expect(parts.size).toBe(whole.size - 1); // all but the magnitude image
+    }
+  });
+
+  it("takes the maps folder chosen on its own as the run's maps", async () => {
+    const g = group(await load(RUN.map((p) => file(p))));
+    expect([...g.spectra.keys()].sort()).toEqual(["Fits_phive", "Fits_spreg", "Spectra"]);
+    expect([...g.maps.keys()].sort()).toEqual(["NAA_crlb_phive", "NAA_iu_spreg", "NAA_phive", "NAA_spreg"]);
+    expect([...g.anatomicals.keys()]).toEqual(["magnitude"]);
+  });
+
+  it("adds an MP2RAGE to maps that carry no StudyInstanceUID", async () => {
+    const study = await load(mapFolder("Orig_SpatialRegu"));
+    const added = await addToStudy(study, [mp2rage("UNI/IM_0001.dcm"), mp2rage("UNI/IM_0002.dcm")]);
+    expect(added.incoming).toHaveLength(2);
+    const g = group(added.files);
+    expect([...g.anatomicals.keys()]).toEqual(["UNI_Images"]);
+    expect([...g.maps.keys()].sort()).toEqual(["NAA", "NAA_iu"]);
+  });
+
+  it("reads a DICOM's header once, not again on every addition", async () => {
+    const image = mp2rage("UNI/IM_0001.dcm");
+    const reads = vi.spyOn(image, "slice");
+    const study = await load([image]);
+    await addToStudy(study, mapFolder("Orig_SpatialRegu"));
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips files the study already holds, also when chosen loose", async () => {
+    const study = await addSteps(mapFolder("Orig_SpatialRegu"), specMaps(false));
+    const again = await addToStudy(study, [...specMaps(true), ...mapFolder("Orig_SpatialRegu")]);
+    expect(again.incoming).toEqual([]);
+    expect(again.duplicates).toBe(specMaps(true).length + mapFolder("Orig_SpatialRegu").length);
+    expect(again.files).toHaveLength(study.length);
+  });
+});
+
+describe("sameFile", () => {
+  it("knows a file chosen again by name, size, time and folder", () => {
+    expect(sameFile(file("a/maps/NAA.nii.gz"), file("maps/NAA.nii.gz"))).toBe(true);
+    expect(sameFile(file("maps/NAA.nii.gz"), file("", "NAA.nii.gz"))).toBe(true);
+    expect(sameFile(file("Orig_PHIVE/NAA.nii.gz"), file("Orig_SpatialRegu/NAA.nii.gz"))).toBe(false);
+    expect(sameFile(file("maps/NAA.nii.gz"), file("maps/NAA.nii.gz", undefined, "x"))).toBe(false);
+  });
+});

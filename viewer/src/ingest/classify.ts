@@ -243,8 +243,22 @@ function only<T>(list: T[]): T | null {
 }
 
 async function classifyOne(file: File, runs: Map<string, Part1Run>): Promise<ClassifiedFile> {
-  const part1 = classifyPart1(file, runs);
-  if (part1) return part1;
+  return classifyPart1(file, runs) ?? classifyAlone(file);
+}
+
+/** What a file is by its own name and bytes. Kept per file, so that a study classified
+ *  again when files are added to it does not read every header again. */
+const aloneCache = new WeakMap<File, { path: string; result: Promise<ClassifiedFile> }>();
+function classifyAlone(file: File): Promise<ClassifiedFile> {
+  const path = file.webkitRelativePath ?? "";
+  const hit = aloneCache.get(file);
+  if (hit && hit.path === path) return hit.result;
+  const result = classifyByContent(file);
+  aloneCache.set(file, { path, result });
+  return result;
+}
+
+async function classifyByContent(file: File): Promise<ClassifiedFile> {
   const ext = extension(file.name).toLowerCase();
   // Part1's Parameters.mat is the only geometry the layout ships in a form we
   // can read, so it is picked out before .mat lands in the ignored set.

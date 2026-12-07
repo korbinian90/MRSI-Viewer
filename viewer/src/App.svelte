@@ -67,6 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
+  import { addToStudy } from "./ingest/studyParts";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -135,7 +136,7 @@
   /** Transient confirmation note after a successful "Add files". */
   let addNote = $state<string | null>(null);
   /** Set when an "Add" looks like a different acquisition — awaits user confirm. */
-  let pendingAdd = $state<{ files: ClassifiedFile[]; match: StudyMatch } | null>(null);
+  let pendingAdd = $state<{ files: ClassifiedFile[]; added: number; match: StudyMatch } | null>(null);
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
   /** The base picker's second group: every map is a displayable image too. */
@@ -670,19 +671,22 @@
     gridWarning = null;
     loading = true;
     try {
-      const incoming = await classify(files);
-      const real = incoming.filter((cf) => cf.category !== "ignored");
-      if (real.length === 0) {
-        throw new Error("No recognizable study files in the added selection.");
+      const { files: all, incoming, duplicates } = await addToStudy(activeStudy.files, files);
+      if (incoming.length === 0) {
+        throw new Error(
+          duplicates > 0
+            ? `The study already holds the ${duplicates} added file(s).`
+            : "No recognizable study files in the added selection.",
+        );
       }
-      const match = crossCheckStudy(activeStudy.files, real);
+      const match = crossCheckStudy(activeStudy.files, incoming);
       if (match.verdict === "mismatch") {
-        pendingAdd = { files: real, match };
+        pendingAdd = { files: all, added: incoming.length, match };
         loading = false;
         return;
       }
-      mergeIncoming(real);
-      addNote = `Added ${real.length} file(s) — ${match.reason}`;
+      mergeIncoming(all);
+      addNote = `Added ${incoming.length} file(s) — ${match.reason}`;
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -690,16 +694,16 @@
     }
   }
 
-  /** Append classified files to the active study (immutable, to trigger derives). */
-  function mergeIncoming(incoming: ClassifiedFile[]): void {
-    studies = studies.map((s, i) => (i === selectedStudyIndex ? { ...s, files: [...s.files, ...incoming] } : s));
+  /** Replace the active study's files (immutable, to trigger derives). */
+  function mergeIncoming(files: ClassifiedFile[]): void {
+    studies = studies.map((s, i) => (i === selectedStudyIndex ? { ...s, files } : s));
   }
 
   function confirmPendingAdd(): void {
     if (!pendingAdd) return;
-    const { files, match } = pendingAdd;
+    const { files, added, match } = pendingAdd;
     mergeIncoming(files);
-    addNote = `Added ${files.length} file(s) despite mismatch — ${match.reason}`;
+    addNote = `Added ${added} file(s) despite mismatch — ${match.reason}`;
     pendingAdd = null;
   }
 
