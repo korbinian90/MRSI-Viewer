@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import type { FieldMap } from "../ingest/b0Display";
+import { float32NiftiFile, parseNifti1Header, readNiftiBuffer, scalarValues, voxelCount } from "../ingest/nifti";
+import {
+  criterionMaps,
+  cutNifti,
+  cutOverlayName,
+  cutStateAt,
+  defaultQcThresholds,
+  EXCLUDED,
+  fmtCoverage,
+  KEPT,
+  limitsKey,
+  mapGrid,
+  NO_DATA,
+  passesLimit,
+  qcCut,
+  readCriteria,
+  uncutName,
+  type QcCriterionRead,
+} from "./qcThreshold";
+import { qcMapSet, type QcMapRead } from "./voxelQc";
+
+const IDENTITY = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+/** A 4x1x1 map whose voxel index is its world x in mm. */
+function field(values: number[], name = "m"): FieldMap {
+  return { name, dims: [4, 1, 1], hz: Float32Array.from(values), rasMmToVoxel: IDENTITY };
+}
+
+const criterion = (values: number[], per = 1, unit = ""): QcCriterionRead => ({
+  name: "c",
+  field: field(values),
+  per,
+  unit,
+});
+
+describe("passesLimit", () => {
+  it("keeps CRLB and linewidth up to the limit and SNR from it", () => {
+    expect(passesLimit("crlb", 20, 20)).toBe(true);
+    expect(passesLimit("crlb", 21, 20)).toBe(false);
+    expect(passesLimit("linewidth", 0.12, 0.1)).toBe(false);
+    expect(passesLimit("snr", 3, 3)).toBe(true);
+    expect(passesLimit("snr", 2, 3)).toBe(false);
+  });
+  it("never keeps a missing value", () => {
+    expect(passesLimit("crlb", NaN, 20)).toBe(false);
+    expect(passesLimit("snr", NaN, 0)).toBe(false);
+  });
+  it("starts with every threshold off", () => {
+    expect(Object.values(defaultQcThresholds()).every((t) => !t.on)).toBe(true);
+  });
+});
+
+describe("criterionMaps", () => {
+  const set = qcMapSet([
+    { name: "NAA", label: "NAA" },
+    { name: "NAA_crlb", label: "NAA_CRLB" },
+    { name: "NAA/tCr", label: "NAA/tCr" },
+    { name: "Glu", label: "Glu" },
+    { name: "Glu_sd", label: "Glu_SD" },
+    { name: "SNR", label: "SNR" },
+    { name: "B0map_Hz", label: "B0map_Hz" },
+  ]);
+  it("pairs the shown map with its metabolite's CRLB, whichever of its maps is shown", () => {
+    expect(criterionMaps(set, "NAA/tCr")).toEqual({
+      crlb: { name: "NAA_crlb", quantity: "crlb" },
+      snr: { name: "SNR", quantity: "snr" },
+    });
+    expect(criterionMaps(set, "NAA_crlb").crlb?.name).toBe("NAA_crlb");
+  });
+  it("takes the SD where there is no CRLB, and none for a map of no metabolite", () => {
+    expect(criterionMaps(set, "Glu").crlb).toEqual({ name: "Glu_sd", quantity: "sd" });
+    expect(criterionMaps(set, "B0map_Hz").crlb).toBeUndefined();
+  });
+});
+
+describe("readCriteria", () => {
+  const reads: Record<string, QcMapRead> = {
+    NAA_crlb: { field: field([1]), source: "nifti", byFolder: false },
+    Glu_sd: { field: field([1]), source: "nifti", byFolder: false },
+  };
+  const read = async (n: string) => {
+    if (!reads[n]) throw new Error("gone");
+    return reads[n];
+  };
+  it("reads each map with its units", async () => {
+    const { criteria, notes } = await readCriteria({ crlb: { name: "NAA_crlb", quantity: "crlb" } }, read);
+    expect(criteria.crlb).toMatchObject({ name: "NAA_crlb", per: 10, unit: "%" });
+    expect(notes).toEqual([]);
+  });
+  it("leaves out an SD that is not in percent and a map that cannot be read", async () => {
+    const { criteria, notes } = await readCriteria(
+      { crlb: { name: "Glu_sd", quantity: "sd" }, snr: { name: "SNR", quantity: "snr" } },
+      read,
+    );
+    expect(criteria).toEqual({});
+    expect(notes).toEqual(["Glu_sd is not in percent, so there is no CRLB to cut on.", "SNR could not be read: gone"]);
+  });
+});
+
+describe("qcCut", () => {
+  it("excludes the voxels with data that fail any limit, and counts the rest", () => {
+    // Voxel 0 has no data; 1 passes both; 2 fails CRLB; 3 has no CRLB value.
+    const cut = qcCut([0, 5, 6, 7], [4, 1, 1], IDENTITY, [
+      { criterion: "crlb", read: criterion([0, 100, 300, NaN], 10, "%"), limit: 20 },
+      { criterion: "snr", read: criterion([0, 8, 9, 9]), limit: 3 },
+    ]);
+    expect(Array.from(cut.state)).toEqual([NO_DATA, KEPT, EXCLUDED, EXCLUDED]);
+    expect(cut.kept).toBe(1);
+    expect(cut.withData).toBe(3);
+    expect(fmtCoverage(cut)).toBe("1 of 3 voxels (33 %)");
+  });
+
+  it("reads a criterion map on another grid of the same place by position", () => {
+    // The criterion map has 2 mm voxels: map voxel i sits at x = 2i.
+    const coarse: FieldMap = {
+      name: "c",
+      dims: [2, 1, 1],
+      hz: Float32Array.from([1, 50]),
+      rasMmToVoxel: new Float64Array([0.5, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+    };
+    const cut = qcCut([1, 1, 1, 1], [4, 1, 1], IDENTITY, [
+      { criterion: "crlb", read: { name: "c", field: coarse, per: 1, unit: "%" }, limit: 20 },
+    ]);
+    // x = 0 reads map voxel 0, x = 1 and 2 map voxel 1 (0.5 rounds up), x = 3 lies outside it.
+    expect(Array.from(cut.state)).toEqual([KEPT, EXCLUDED, EXCLUDED, EXCLUDED]);
+  });
+});
+
+describe("cutNifti", () => {
+  it("sets the excluded voxels to NaN and keeps the rest of the map", async () => {
+    const file = float32NiftiFile(Float32Array.from([0, 5, 6, 7]), [4, 1, 1], IDENTITY, "m");
+    const buf = await readNiftiBuffer(file);
+    const grid = mapGrid(buf, "m");
+    expect(grid.dims).toEqual([4, 1, 1]);
+    const out = cutNifti(buf, Uint8Array.from([NO_DATA, KEPT, EXCLUDED, KEPT]));
+    const h = parseNifti1Header(out);
+    expect(Array.from(scalarValues(out, h, voxelCount(h))!)).toEqual([0, 5, NaN, 7]);
+    const cut = { state: Uint8Array.from([NO_DATA, KEPT, EXCLUDED, KEPT]), kept: 2, withData: 3 };
+    expect(cutStateAt({ cut, ...grid }, [2.2, 0, 0])).toBe(EXCLUDED);
+    expect(cutStateAt({ cut, ...grid }, [9, 0, 0])).toBe(NO_DATA);
+  });
+});
+
+describe("overlay names", () => {
+  it("names a cut by its limits and finds the map back", () => {
+    const key = limitsKey([
+      { criterion: "crlb", limit: 20 },
+      { criterion: "snr", limit: 3 },
+    ]);
+    expect(key).toBe("crlb<=20,snr>=3");
+    expect(uncutName(cutOverlayName("NAA/tCr_walinet", key))).toBe("NAA/tCr_walinet");
+    expect(uncutName("NAA")).toBe("NAA");
+    expect(uncutName(null)).toBeNull();
+  });
+});

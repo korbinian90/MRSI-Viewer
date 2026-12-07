@@ -98,6 +98,8 @@
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
   import VoxelQc from "./ui/VoxelQc.svelte";
+  import QcThresholds from "./ui/QcThresholds.svelte";
+  import { cutStateAt, defaultQcThresholds, EXCLUDED, QC_CRITERIA, uncutName, type CutOverlay } from "./ui/qcThreshold";
   import { cachedReader, hasQcMaps, lcmodelPickQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
@@ -377,6 +379,8 @@
   let spectralAutoScale = $state(true);
   /** The map whose window is left as it was when the map view returns. */
   let keepWindowOfMap: string | null = null;
+  /** The last overlay of a map whose range came in: a QC cut of the same map keeps its window. */
+  let lastMapOverlay: string | null = null;
 
   // Spectrum-panel data.
   let ppm = $state<Float32Array | null>(null);
@@ -824,6 +828,9 @@
     timeCourse = null;
     mapCache.clear();
     voxelCache.clear();
+    qcThresholds = defaultQcThresholds();
+    qcCutOverlay = null;
+    lastMapOverlay = null;
 
     // Log what the ingest actually saw: invaluable when a folder loads fewer
     // files than expected (partial copy, or a browser that delivered only part
@@ -1262,7 +1269,7 @@
   );
 
   /** The image on top of the base image: the spectral frames while the source is the spectra. */
-  const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : activeMap));
+  const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : mapOverlay));
 
   function setDisplayMode(m: SpectralComponent): void {
     displayMode = m;
@@ -1808,6 +1815,16 @@
     lcmodelLoad ? (lastPick ? lcmodelPickQuality(lcmodelLoad, gridGeom, lastPick) : null) : undefined,
   );
   const qcAvailable = $derived(lcmodelLoad !== null || hasQcMaps(qcMaps));
+
+  /** Quality thresholds on the map overlay, per study, and the map they cut. */
+  let qcThresholds = $state(defaultQcThresholds());
+  const qcThresholdsOn = $derived(QC_CRITERIA.some((c) => qcThresholds[c].on));
+  let qcCutOverlay = $state.raw<CutOverlay | null>(null);
+  const qcCutShown = $derived(qcCutOverlay && activeMap && qcCutOverlay.of === activeMap.name ? qcCutOverlay : null);
+  /** The map overlay: the selected map, cut where the thresholds hide voxels. */
+  const mapOverlay = $derived(
+    activeMap && qcCutShown ? { ...activeMap, name: qcCutShown.name, niftiFile: qcCutShown.niftiFile } : activeMap,
+  );
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
 
   /** Last short label the user actively chose. Lets us preserve the picker
@@ -2112,7 +2129,11 @@
         {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && lastPick}
           <span class="map-value" title="Value of the selected map at the crosshair">
             {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
-            <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
+            <code>
+              {qcCutShown && lastPick && cutStateAt(qcCutShown, lastPick.mm) === EXCLUDED
+                ? "hidden by QC"
+                : fmtMapValue(selectedMapValue(mapValue, selectedMapName))}
+            </code>
           </span>
         {/if}
         {#if qcAvailable}
@@ -2120,7 +2141,7 @@
             active={qcOpen}
             aria-pressed={qcOpen}
             onclick={() => (qcOpen = !qcOpen)}
-            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value."
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
           >
             QC
           </ToggleButton>
@@ -2246,6 +2267,15 @@
             {/if}
           </div>
         {/if}
+        {#if !isSpectraSource(shownMapSource) && activeMap && qcRead && (qcOpen || qcThresholdsOn)}
+          <QcThresholds
+            set={qcMaps}
+            map={activeMap}
+            read={qcRead}
+            bind:thresholds={qcThresholds}
+            oncut={(c) => (qcCutOverlay = c)}
+          />
+        {/if}
         {#if qcOpen && qcAvailable}
           <VoxelQc
             set={qcMaps}
@@ -2340,7 +2370,7 @@
         }}
         calMin={spectralOn ? (spectralDataRange ? spectralWinLo : null) : mapDataRange ? mapWinLo : null}
         calMax={spectralOn ? (spectralDataRange ? spectralWinHi : null) : mapDataRange ? mapWinHi : null}
-        onOverlayValue={(value, map) => (mapValue = { map, value })}
+        onOverlayValue={(value, map) => (mapValue = { map: uncutName(map), value })}
         onOverlayRange={(lo, hi, robustLo, robustHi, name, median) => {
           if (name !== null && name === spectralOverlay?.name) {
             // Each spectral point starts from its own window (their ranges differ by orders
@@ -2354,11 +2384,15 @@
             return;
           }
           // An overlay on its way out says nothing about the map's window.
-          if (name === null || name !== activeMap?.name) return;
-          const keep = name === keepWindowOfMap;
+          const map = uncutName(name);
+          if (map === null || map !== activeMap?.name) return;
+          const keep =
+            map === keepWindowOfMap ||
+            (lastMapOverlay !== null && lastMapOverlay !== name && uncutName(lastMapOverlay) === map);
           keepWindowOfMap = null;
+          lastMapOverlay = name;
           if (keep) return;
-          const auto = autoMapWindow(name, [robustLo, robustHi], median, studyFieldT, activeMap.source);
+          const auto = autoMapWindow(map, [robustLo, robustHi], median, studyFieldT, activeMap.source);
           mapDataRange = [Math.min(lo, auto[0]), Math.max(hi, auto[1])];
           mapAutoWindow = auto;
           [mapWinLo, mapWinHi] = auto;
