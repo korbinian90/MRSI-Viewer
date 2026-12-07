@@ -1827,6 +1827,9 @@
   /** The source the map picker offers: the chosen one, else the first. */
   const shownMapSource = $derived(shownSource(sourceChoices, activeMapSource));
 
+  /** The volume of the map on screen that is shown: a 4D base image shows the repetition. */
+  const mapOnScreenFrame = $derived(!isSpectraSource(shownMapSource) && activeMap ? 0 : repetition);
+
   /** Maps of the shown source and the measured maps, with short labels. */
   const pickerEntries = $derived(
     studyGroup ? mapPickerEntries([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, shownMapSource) : [],
@@ -2089,7 +2092,7 @@
           bind:this={roiControls}
           study={studyGroup}
           grid={spectraCubes.size > 0 ? mrsiGrid : null}
-          map={mapOnScreen}
+          map={mapOnScreen ? { ...mapOnScreen, frame: mapOnScreenFrame } : null}
           bind:average={roiAverage}
           progress={roiProgress}
           oncancel={cancelRoi}

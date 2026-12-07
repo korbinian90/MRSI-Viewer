@@ -5,7 +5,16 @@
 import { applyAffine, invertAffine4, multiplyAffine, nearestVoxel, type Vec3 } from "./affine";
 import type { FieldMap } from "./b0Display";
 import type { Grid } from "./mrsiFrame";
-import { drawnAffine, firstScalarVolume, NIFTI_HEADER_BYTES, writeNiftiHeader } from "./nifti";
+import {
+  drawnAffine,
+  firstScalarVolume,
+  NIFTI_HEADER_BYTES,
+  parseNifti1Header,
+  scalarValues,
+  spatialDims,
+  voxelCount,
+  writeNiftiHeader,
+} from "./nifti";
 
 export interface RoiMask {
   name: string;
@@ -215,6 +224,20 @@ export function roiMapStats(map: FieldMap, gridAffine: Float64Array, members: Ve
   const mean = values.reduce((a, b) => a + b, 0) / n;
   const sd = n > 1 ? Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : NaN;
   return { mean, sd, n };
+}
+
+/**
+ * Volume `frame` of a map NIfTI (the last one past its end) placed as NiiVue
+ * draws it, for sampling what is on screen.
+ */
+export function shownMapField(buf: ArrayBuffer, name: string, frame = 0): FieldMap {
+  const h = parseNifti1Header(buf);
+  const dims = spatialDims(h);
+  const n = dims[0] * dims[1] * dims[2];
+  const f = Math.min(Math.max(0, Math.round(frame)), Math.max(1, Math.floor(voxelCount(h) / n)) - 1);
+  const all = scalarValues(buf, h, n * (f + 1));
+  const hz = all ? all.subarray(n * f) : firstScalarVolume(buf, name).data;
+  return { name, dims, hz, rasMmToVoxel: invertAffine4(drawnAffine(buf)) };
 }
 
 /** The region as a uint8 0/1 NIfTI on the mask's own grid, for display. */

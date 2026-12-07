@@ -5,7 +5,6 @@
   // member voxels and the outline to draw; the parent reads the mean spectrum.
   import { untrack } from "svelte";
   import type { Vec3 } from "../ingest/affine";
-  import { fieldMapFromNifti, type FieldMap } from "../ingest/b0Display";
   import type { Grid } from "../ingest/mrsiFrame";
   import { readNiftiBuffer } from "../ingest/nifti";
   import {
@@ -15,6 +14,7 @@
     roiMapStats,
     roiMaskFromNifti,
     roiMembers,
+    shownMapField,
     type RoiMask,
   } from "../ingest/roi";
   import { fmtMapValue } from "./format";
@@ -39,8 +39,8 @@
     study: unknown;
     /** The spectra grid picks are mapped through; null without one. */
     grid: Grid | null;
-    /** The map on screen, whose values the ROI summarises. */
-    map: { label: string; niftiFile: File } | null;
+    /** The map on screen, whose values the ROI summarises, and its volume shown. */
+    map: { label: string; niftiFile: File; frame: number } | null;
     /** Show the ROI's mean spectrum rather than the crosshair voxel's. */
     average: boolean;
     /** Voxels read of the mean spectrum, while it is read. */
@@ -100,26 +100,30 @@
     onregion(display ? { members, display } : null);
   });
 
-  /** The map on screen, read for the statistics. */
-  let mapField = $state.raw<{ of: File; field: FieldMap } | null>(null);
+  /** The file of the map on screen, read for the statistics. */
+  let mapBuf = $state.raw<{ of: File; buf: ArrayBuffer } | null>(null);
   $effect(() => {
     const m = map;
-    if (!m || !mask || mapField?.of === m.niftiFile) return;
+    if (!m || !mask || mapBuf?.of === m.niftiFile) return;
     let cancelled = false;
     readNiftiBuffer(m.niftiFile)
       .then((buf) => {
-        if (!cancelled) mapField = { of: m.niftiFile, field: fieldMapFromNifti(buf, m.label) };
+        if (!cancelled) mapBuf = { of: m.niftiFile, buf };
       })
       .catch((e: unknown) => console.warn(`[roi] ${m.label} not read for the ROI statistics:`, e));
     return () => {
       cancelled = true;
     };
   });
-  const stats = $derived(
-    map && grid && mapField?.of === map.niftiFile && members.length > 0
-      ? roiMapStats(mapField.field, grid.affine, members)
-      : null,
-  );
+  const stats = $derived.by(() => {
+    if (!map || !grid || mapBuf?.of !== map.niftiFile || members.length === 0) return null;
+    try {
+      return roiMapStats(shownMapField(mapBuf.buf, map.label, map.frame), grid.affine, members);
+    } catch (e: unknown) {
+      console.warn(`[roi] ${map.label} not read for the ROI statistics:`, e);
+      return null;
+    }
+  });
 
   function onPick(e: Event): void {
     const el = e.currentTarget as HTMLInputElement;

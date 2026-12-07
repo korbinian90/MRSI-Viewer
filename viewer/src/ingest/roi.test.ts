@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
 import type { FieldMap } from "./b0Display";
-import { float32NiftiFile, readNiftiBuffer } from "./nifti";
+import { float32NiftiFile, NIFTI_FLOAT32, NIFTI_HEADER_BYTES, readNiftiBuffer, writeNiftiHeader } from "./nifti";
 import {
   regionNiftiFile,
   regionVoxels,
@@ -9,6 +9,7 @@ import {
   roiMapStats,
   roiMaskFromNifti,
   roiMembers,
+  shownMapField,
   type RoiMask,
 } from "./roi";
 
@@ -199,5 +200,34 @@ describe("regionNiftiFile", () => {
     expect(back.labels).toEqual([1]);
     expect(Array.from(back.affine)).toEqual(Array.from(mask.affine));
     expect(Array.from(back.data)).toEqual(Array.from(region));
+  });
+});
+
+describe("shownMapField", () => {
+  function niftiWith(dims: number[], values: number[], patch?: (dv: DataView) => void): ArrayBuffer {
+    const out = new ArrayBuffer(NIFTI_HEADER_BYTES + values.length * 4);
+    const dv = new DataView(out);
+    writeNiftiHeader(dv, dims, new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), NIFTI_FLOAT32);
+    new Float32Array(out, NIFTI_HEADER_BYTES).set(values);
+    patch?.(dv);
+    return out;
+  }
+
+  it("places the map as NiiVue draws it when sform and qform disagree", () => {
+    // sform (code 1) identity, qform (code 2) moved +1 mm in x: NiiVue draws the qform.
+    const buf = niftiWith([2, 1, 1], [10, 99], (dv) => {
+      dv.setInt16(252, 2, true);
+      dv.setFloat32(268, 1, true);
+    });
+    const map = shownMapField(buf, "NAA");
+    const grid = new Float64Array([1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    expect(roiMapStats(map, grid, [[0, 0, 0]])!.mean).toBe(10);
+  });
+
+  it("takes the volume shown of a 4D map, the last past its end", () => {
+    const buf = niftiWith([2, 1, 1, 3], [1, 2, 3, 4, 5, 6]);
+    expect(Array.from(shownMapField(buf, "NAA", 1).hz)).toEqual([3, 4]);
+    expect(Array.from(shownMapField(buf, "NAA", 7).hz)).toEqual([5, 6]);
+    expect(Array.from(shownMapField(buf, "NAA").hz)).toEqual([1, 2]);
   });
 });
