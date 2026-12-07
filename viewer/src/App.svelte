@@ -88,7 +88,7 @@
   import RoiControls, { type RoiRegion } from "./ui/RoiControls.svelte";
   import Profile from "./ui/Profile.svelte";
   import { axisName, type Axis } from "./ingest/profile";
-  import { shownMapField } from "./ingest/roi";
+  import { shownMapVolume } from "./ingest/roi";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
@@ -1858,9 +1858,9 @@
     mapOnScreenField = null;
     if (!m || !mapFieldWanted) return;
     let cancelled = false;
-    readNiftiBuffer(m.niftiFile)
-      .then((buf) => {
-        if (!cancelled) mapOnScreenField = shownMapField(buf, m.label, frame);
+    shownMapVolume(m.niftiFile, m.label, frame)
+      .then((field) => {
+        if (!cancelled) mapOnScreenField = field;
       })
       .catch((e: unknown) => console.warn(`[map] ${m.label} not read for the ROI or profile:`, e));
     return () => {

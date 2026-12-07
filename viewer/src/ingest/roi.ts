@@ -10,6 +10,7 @@ import {
   firstScalarVolume,
   NIFTI_HEADER_BYTES,
   parseNifti1Header,
+  readNiftiBuffer,
   scalarValues,
   spatialDims,
   voxelCount,
@@ -238,6 +239,25 @@ export function shownMapField(buf: ArrayBuffer, name: string, frame = 0): FieldM
   const all = scalarValues(buf, h, n * (f + 1));
   const hz = all ? all.subarray(n * f) : firstScalarVolume(buf, name).data;
   return { name, dims, hz, rasMmToVoxel: invertAffine4(h.affine) };
+}
+
+const mapBuffers = new WeakMap<File, Promise<ArrayBuffer>>();
+
+/** Volume `frame` of map `file` (see shownMapField); each file is read once,
+ *  a failed read again next time. */
+export async function shownMapVolume(
+  file: File,
+  label: string,
+  frame: number,
+  read: (file: File) => Promise<ArrayBuffer> = readNiftiBuffer,
+): Promise<FieldMap> {
+  let buf = mapBuffers.get(file);
+  if (!buf) {
+    buf = read(file);
+    mapBuffers.set(file, buf);
+    buf.catch(() => mapBuffers.delete(file));
+  }
+  return shownMapField(await buf, label, frame);
 }
 
 /** The region as a uint8 0/1 NIfTI on the mask's own grid, for display. */
