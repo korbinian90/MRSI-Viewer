@@ -21,6 +21,7 @@
   import { transformNiftiFile } from "../ingest/nifti";
   import { clampFrame, volumeFrameStats } from "./overlayWindow";
   import { crosshairFraction, samePoint } from "./mapCompare";
+  import { guardAttach } from "./attachGuard";
 
   /** "multi": the three planes and the 3D render; "planes": the three planes alone. */
   export type ViewMode = "multi" | "planes" | "axial" | "coronal" | "sagittal" | "render";
@@ -156,13 +157,14 @@
 
   onMount(() => {
     const el = canvas;
-    nv = new NiiVueGPU({
+    const view = new NiiVueGPU({
       backgroundColor: [0.06, 0.06, 0.06, 1],
       crosshairColor: [1, 0, 0, 1],
       is3DCrosshairVisible: true,
       volumeIsNearestInterpolation: !smooth,
       isRadiological: radiological,
     });
+    nv = view;
     // The spectrum always follows the CROSSHAIR. NiiVue emits `locationChange`
     // whenever the crosshair moves — left-click, left-drag, wheel scroll, and
     // the H/L/J/K keys — but NOT on a right-drag (which only adjusts
@@ -192,26 +194,32 @@
       });
     };
 
-    nv.attachToCanvas(canvas).then(() => {
-      if (!nv) return;
-      ctx = nv.createExtensionContext();
-      nv!.addEventListener("locationChange", onLocationChange);
-      ready = true;
-      try {
-        onColormaps?.(nv!.colormaps);
-      } catch {
-        /* older NiiVue without the colormaps getter — parent keeps its default */
-      }
-    });
+    const attach = guardAttach(
+      view.attachToCanvas(el),
+      () => {
+        ctx = view.createExtensionContext();
+        view.addEventListener("locationChange", onLocationChange);
+        ready = true;
+        try {
+          onColormaps?.(view.colormaps);
+        } catch {
+          /* older NiiVue without the colormaps getter — parent keeps its default */
+        }
+      },
+      (err: unknown) => console.error("NiiVue could not start:", err),
+    );
 
     return () => {
-      nv?.removeEventListener("locationChange", onLocationChange);
-      ctx?.dispose();
-      ctx = null;
-      // Browsers keep few WebGL contexts, and a second view comes and goes.
-      nv?.destroy();
       nv = null;
-      el.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      // What the start installs is released once it settles. Browsers keep few
+      // WebGL contexts, and a second view comes and goes.
+      attach.dispose(() => {
+        view.removeEventListener("locationChange", onLocationChange);
+        ctx?.dispose();
+        ctx = null;
+        view.destroy();
+        el.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      });
     };
   });
 
