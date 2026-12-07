@@ -80,6 +80,8 @@ describe("part1SeriesName", () => {
     expect(name("r/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz")).toBe("NAA_walrus");
     expect(name("r/maps/Orig_SpatialRegu/NAA_sd_map.nii.gz")).toBe("NAA_sd_walrus");
     expect(name("r/maps/Orig_SpatialRegu/NAA_tCr_amp_map.nii.gz")).toBe("NAA_tCr_walrus");
+    expect(name("r/maps/Orig_SpatialRegu/NAA_iu_map.nii.gz", walrus, both)).toBe("NAA_iu_walrus_spreg");
+    expect(name("r/maps/Orig_PHIVE/NAA_mM_map.nii.gz", walrus, both)).toBe("NAA_mM_walrus_phive");
     expect(name("r/maps/Orig_PHIVE/NAA_crlb_map.nii.gz", walrus, both)).toBe("NAA_crlb_walrus_phive");
     expect(name("r/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz", { ...walrus, suppression: "_L2" }, both)).toBe(
       "NAA_L2_spreg",
