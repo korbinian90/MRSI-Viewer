@@ -1,0 +1,112 @@
+<script lang="ts">
+  // What the ingest found in the study: series counts, the LCModel load and what was left out.
+  import type { ClassifiedStudy } from "../ingest/classify";
+  import type { LcmodelStudyLoad } from "../ingest/lcmodelStudy";
+  import type { Nucleus } from "../ingest/nucleus";
+  import { fmtMm, summarise } from "./format";
+
+  let {
+    study,
+    cubes,
+    lcmodel,
+    unused,
+    nucleus,
+    repCount,
+  }: {
+    study: ClassifiedStudy;
+    /** Spectra cubes loaded. */
+    cubes: number;
+    /** What a Part1 / LCModel ingest placed; null for every other layout. */
+    lcmodel: LcmodelStudyLoad | null;
+    /** .coord files left unread because the study ships spectroscopy series. */
+    unused: number;
+    nucleus: Nucleus;
+    repCount: number;
+  } = $props();
+</script>
+
+<section class="manifest">
+  <h2>Manifest</h2>
+  <ul>
+    <li>{study.anatomicals.size} anatomical series</li>
+    <li>
+      {study.maps.size} metabolite map series
+    </li>
+    <li>
+      {#if lcmodel}
+        {cubes} series from {lcmodel.voxels} of {lcmodel.files}
+        LCModel voxel fits (<code>.coord</code>)
+      {:else}
+        {cubes}/{study.spectra.size} spectroscopy cubes loaded
+      {/if}
+    </li>
+    {#if lcmodel}
+      <li>
+        {lcmodel.geometry.dims.join(" × ")} grid,
+        {#if lcmodel.geometry.voxelMm}
+          {fmtMm(lcmodel.geometry.voxelMm)} mm voxels
+        {:else}
+          <strong>voxel size unknown</strong> — index grid, not scanner space
+        {/if}
+        <span class="muted">(from {lcmodel.geometry.source})</span>
+      </li>
+      {#if lcmodel.skipped.length > 0}
+        <li class="alert">
+          {lcmodel.skipped.length}
+          <code>.coord</code> skipped: {summarise(lcmodel.skipped)}
+        </li>
+      {/if}
+      {#if lcmodel.notes.length > 0}
+        <li class="alert">{summarise(lcmodel.notes)}</li>
+      {/if}
+    {/if}
+    {#if nucleus === "2H" || repCount > 1}
+      <li>{nucleus}{repCount > 1 ? `, ${repCount} repetitions` : ""}</li>
+    {/if}
+    {#if unused > 0}
+      <li class="alert">
+        {unused} LCModel <code>.coord</code> not loaded: this folder also ships spectroscopy series, which are shown instead
+      </li>
+    {/if}
+    {#if study.lcmodelTables.length > 0}
+      <li class="muted">
+        {study.lcmodelTables.length} LCModel <code>.table</code> (not read)
+      </li>
+    {/if}
+    {#if study.lcmodelParams}
+      <li class="muted">Parameters.mat present</li>
+    {/if}
+    {#if study.gridSidecars.size > 0}
+      <li>{study.gridSidecars.size} grid.json sidecars</li>
+    {/if}
+    {#if study.metaJson}<li>meta.json present</li>{/if}
+    {#if study.ignored > 0}
+      <li class="muted">{study.ignored} ignored (.ima/.IceHead/etc.)</li>
+    {/if}
+  </ul>
+</section>
+
+<style>
+  .manifest {
+    flex: 1 1 18rem;
+    align-self: stretch;
+    background: #1a1a1a;
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    font-size: 0.9rem;
+  }
+  .manifest h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
+  }
+  .manifest ul {
+    margin: 0;
+    padding-left: 1.5rem;
+  }
+  .manifest .muted {
+    color: #777;
+  }
+  .manifest .alert {
+    color: #fc6;
+  }
+</style>
