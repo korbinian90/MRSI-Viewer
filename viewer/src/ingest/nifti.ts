@@ -39,44 +39,62 @@ export async function readNiftiBuffer(file: File): Promise<ArrayBuffer> {
   return await new Response(stream).arrayBuffer();
 }
 
-/** The header and its extensions only: the bytes before vox_offset, inflating
- *  just the leading slice of a gzipped file. A full-grid companion is hundreds
- *  of MB, and inflating it whole to read a 1 kB header fails once the cube
- *  itself holds the memory. */
-export async function readNiftiHeadBuffer(file: File): Promise<ArrayBuffer> {
-  if (!isGzip(new Uint8Array(await file.slice(0, 2).arrayBuffer()))) {
-    const head = await file.slice(0, NIFTI_HEADER_BYTES).arrayBuffer();
-    if (head.byteLength < NIFTI_HEADER_BYTES) return head;
-    const voxOffset = parseNifti1Header(head).voxOffset || NIFTI_HEADER_BYTES;
-    return file.slice(0, Math.max(NIFTI_HEADER_BYTES, voxOffset)).arrayBuffer();
-  }
+/** The first `n` bytes of a NIfTI file, inflated when gzipped; fewer when the
+ *  file holds fewer. A gzipped file is inflated only as far as needed. */
+async function leadingBytes(file: File, n: number): Promise<ArrayBuffer> {
+  if (!isGzip(new Uint8Array(await file.slice(0, 2).arrayBuffer()))) return file.slice(0, n).arrayBuffer();
   // The stream ends mid-member, so the reader reports a truncation error after
   // the chunks we want; take what arrived.
   const reader = file
-    .slice(0, 256 * 1024)
+    .slice(0, Math.max(256 * 1024, n))
     .stream()
     .pipeThrough(new DecompressionStream("gzip"))
     .getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  let want = NIFTI_HEADER_BYTES;
   try {
-    while (total < want) {
+    while (total < n) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value) continue;
       chunks.push(value);
       total += value.length;
-      if (want === NIFTI_HEADER_BYTES && total >= NIFTI_HEADER_BYTES) {
-        want = Math.max(NIFTI_HEADER_BYTES, parseNifti1Header(concat(chunks)).voxOffset || NIFTI_HEADER_BYTES);
-      }
     }
   } catch {
     // truncated member, expected
   } finally {
     reader.cancel().catch(() => {});
   }
-  return concat(chunks).slice(0, Math.min(total, want));
+  return concat(chunks).slice(0, Math.min(total, n));
+}
+
+/** The header and its extensions only: the bytes before vox_offset, inflating
+ *  just the leading slice of a gzipped file. A full-grid companion is hundreds
+ *  of MB, and inflating it whole to read a 1 kB header fails once the cube
+ *  itself holds the memory. */
+export async function readNiftiHeadBuffer(file: File): Promise<ArrayBuffer> {
+  const head = await leadingBytes(file, NIFTI_HEADER_BYTES);
+  if (head.byteLength < NIFTI_HEADER_BYTES) return head;
+  const voxOffset = parseNifti1Header(head).voxOffset || NIFTI_HEADER_BYTES;
+  return voxOffset > NIFTI_HEADER_BYTES ? leadingBytes(file, voxOffset) : head;
+}
+
+/** Bytes that hold a NIfTI-2 header and its extension flag. */
+const NIFTI2_HEADER_BYTES = 544;
+
+/** The grid NiiVue draws a NIfTI-1 or NIfTI-2 header on: the affine it draws
+ *  with and the spatial dimensions. */
+export function niftiGrid(buf: ArrayBuffer): { affine: Float64Array; dims: [number, number, number] } {
+  const dv = new DataView(buf);
+  const { l, little, drawn } = drawnForm(dv);
+  const dim = (i: number) =>
+    l === NIFTI1_FORMS ? dv.getInt16(40 + i * 2, little) : Number(dv.getBigInt64(16 + i * 8, little));
+  return { affine: drawn, dims: spatialDims({ dims: Array.from({ length: 8 }, (_, i) => dim(i)) }) };
+}
+
+/** The grid of a NIfTI-1 or NIfTI-2 file, from its header alone. */
+export async function readNiftiGrid(file: File): Promise<{ affine: Float64Array; dims: [number, number, number] }> {
+  return niftiGrid(await leadingBytes(file, NIFTI2_HEADER_BYTES));
 }
 
 function concat(chunks: Uint8Array[]): ArrayBuffer {
@@ -216,7 +234,7 @@ export function scalarValues(buf: ArrayBuffer, h: Nifti1Header, n: number): Floa
 }
 
 /** The spatial dimensions [X, Y, Z] of the first volume. */
-export function spatialDims(h: Nifti1Header): [number, number, number] {
+export function spatialDims(h: Pick<Nifti1Header, "dims">): [number, number, number] {
   return [1, 2, 3].map((i) => (h.dims[0] >= i ? Math.max(1, h.dims[i]) : 1)) as [number, number, number];
 }
 

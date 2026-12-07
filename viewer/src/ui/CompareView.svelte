@@ -5,7 +5,7 @@
   // the same handler; the window comes from the parent, shared by both maps.
   import { untrack } from "svelte";
   import type { AnatomicalVolume } from "../ingest/anatomical";
-  import { drawnAffine, parseNifti1Header, readNiftiHeadBuffer, spatialDims } from "../ingest/nifti";
+  import { readNiftiGrid } from "../ingest/nifti";
   import type { MetaboliteMap } from "../ingest/map";
   import BrainView, { type PickedVoxel, type ViewMode } from "./BrainView.svelte";
   import { fmtMapValue } from "./format";
@@ -107,11 +107,7 @@
     const b = map;
     if (!key || !a || !b || untrack(() => grid)?.of === key) return;
     let cancelled = false;
-    const gridOf = async (m: MetaboliteMap) => {
-      const head = await readNiftiHeadBuffer(m.niftiFile);
-      return { affine: drawnAffine(head), dims: spatialDims(parseNifti1Header(head)) };
-    };
-    Promise.all([gridOf(a), gridOf(b)])
+    Promise.all([readNiftiGrid(a.niftiFile), readNiftiGrid(b.niftiFile)])
       .then(([ga, gb]) => {
         if (!cancelled) grid = { of: key, same: sameGrid(ga, gb) };
       })

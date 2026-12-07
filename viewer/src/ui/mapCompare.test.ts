@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyAffine, centredAffine, invertAffine4, multiplyAffine, type Vec3 } from "../ingest/affine";
 import type { Grid } from "../ingest/mrsiFrame";
+import { readNiftiGrid } from "../ingest/nifti";
 import {
   compareChoices,
   compareSourceOf,
@@ -113,6 +114,21 @@ describe("sameGrid", () => {
     const other: Vec3 = [16, 12, 6];
     expect(sameGrid(a, { affine: centredAffine(other, [3, 3, 8]), dims: other })).toBe(false);
     expect(sameGrid(a, { affine: centredAffine(dims, [3, 3, 7]), dims })).toBe(false);
+  });
+
+  it("takes two NIfTI-2 maps on one grid as one grid", async () => {
+    const nifti2 = () => {
+      const buf = new ArrayBuffer(548);
+      const dv = new DataView(buf);
+      dv.setInt32(0, 540, true);
+      [3, ...dims, 1, 1, 1, 1].forEach((d, i) => dv.setBigInt64(16 + i * 8, BigInt(d), true));
+      dv.setInt32(348, 1, true); // sform_code
+      Array.from(a.affine.slice(0, 12)).forEach((v, i) => dv.setFloat64(400 + i * 8, v, true));
+      return new File([buf], "map.nii");
+    };
+    const [ga, gb] = await Promise.all([readNiftiGrid(nifti2()), readNiftiGrid(nifti2())]);
+    expect(sameGrid(ga, gb)).toBe(true);
+    expect(sameGrid(a, ga)).toBe(true);
   });
 
   it("rejects a matrix whose axes swap lengths onto each other", () => {
