@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import { applyAffine, invertAffine4, type Vec3 } from "./affine";
+import type { FieldMap } from "./b0Display";
+import { float32NiftiFile, readNiftiBuffer } from "./nifti";
+import {
+  regionNiftiFile,
+  regionVoxels,
+  roiCoverage,
+  roiMapStats,
+  roiMaskFromNifti,
+  roiMembers,
+  type RoiMask,
+} from "./roi";
+
+/** The spectra grid: 4 x 4 x 2 voxels of 4 x 4 x 6 mm, oriented L-to-R mirrored. */
+const GRID = {
+  affine: new Float64Array([-4, 0, 0, 20, 0, 4, 0, -10, 0, 0, 6, 5, 0, 0, 0, 1]),
+  dims: [4, 4, 2] as Vec3,
+};
+
+function volume(dims: Vec3, value: (i: number, j: number, k: number) => number): Float32Array {
+  const out = new Float32Array(dims[0] * dims[1] * dims[2]);
+  for (let k = 0; k < dims[2]; k++)
+    for (let j = 0; j < dims[1]; j++)
+      for (let i = 0; i < dims[0]; i++) out[(k * dims[1] + j) * dims[0] + i] = value(i, j, k);
+  return out;
+}
+
+async function maskOf(dims: Vec3, affine: Float64Array, value: (i: number, j: number, k: number) => number) {
+  const file = float32NiftiFile(volume(dims, value), dims, affine, "mask");
+  return roiMaskFromNifti(await readNiftiBuffer(file), "mask");
+}
+
+const at = (cov: Float32Array, [x, y, z]: Vec3) => cov[(z * GRID.dims[1] + y) * GRID.dims[0] + x];
+
+describe("roiMaskFromNifti", () => {
+  it("finds the labels of a label image and the region of each", async () => {
+    const mask = await maskOf(GRID.dims, GRID.affine, (i) => [0, 3, 7, 3][i]);
+    expect(mask.labels).toEqual([3, 7]);
+    expect(regionVoxels(mask, 7).reduce((a, b) => a + b, 0)).toBe(8);
+    expect(regionVoxels(mask, null).reduce((a, b) => a + b, 0)).toBe(24);
+  });
+
+  it("takes a non-integer mask as fractional, counting from 0.5", async () => {
+    const mask = await maskOf(GRID.dims, GRID.affine, (i) => [0, 0.2, 0.5, 0.9][i]);
+    expect(mask.labels).toEqual([]);
+    expect(regionVoxels(mask, null).reduce((a, b) => a + b, 0)).toBe(16);
+  });
+
+  it("refuses an empty mask", async () => {
+    await expect(maskOf(GRID.dims, GRID.affine, () => 0)).rejects.toThrow(/no non-zero/);
+  });
+});
+
+describe("roiCoverage", () => {
+  it("is exactly 0 or 1 for a mask on the spectra grid", async () => {
+    const mask = await maskOf(GRID.dims, GRID.affine, (i, j, k) => +(i >= 1 && i <= 2 && j === 1 && k === 0));
+    const cov = roiCoverage(mask, regionVoxels(mask, null), GRID);
+    expect([...new Set(cov)].sort()).toEqual([0, 1]);
+    expect(roiMembers(cov, GRID.dims, 0.5)).toEqual([
+      [1, 1, 0],
+      [2, 1, 0],
+    ]);
+  });
+
+  it("counts the covered fraction of a finer mask", async () => {
+    // 1 mm voxels over the grid's box; the region is the first 2 mm (of 4) in x of voxel (1, 1, 0).
+    const fine = new Float64Array([-1, 0, 0, 21.5, 0, 1, 0, -11.5, 0, 0, 1, 2.5, 0, 0, 0, 1]);
+    const dims: Vec3 = [16, 16, 12];
+    const centre = applyAffine(invertAffine4(fine)!, applyAffine(GRID.affine, [1, 1, 0]));
+    const mask = await maskOf(dims, fine, (i, j, k) =>
+      Math.abs(j - centre[1]) < 2 && Math.abs(k - centre[2]) < 3 && i >= centre[0] - 1.5 && i <= centre[0] - 0.5
+        ? 1
+        : 0,
+    );
+    const cov = roiCoverage(mask, regionVoxels(mask, null), GRID);
+    expect(at(cov, [1, 1, 0])).toBeCloseTo(0.5, 5);
+    expect(cov.reduce((a, b) => a + b, 0)).toBeCloseTo(0.5, 5);
+    expect(roiMembers(cov, GRID.dims, 0.5)).toEqual([[1, 1, 0]]);
+    expect(roiMembers(cov, GRID.dims, 0.6)).toEqual([]);
+  });
+
+  it("places an oblique mask through world mm", async () => {
+    // 1 mm voxels turned 30 degrees about z; the region is a 5 mm ball round voxel (2, 2, 1)'s centre.
+    const c = Math.cos(Math.PI / 6);
+    const s = Math.sin(Math.PI / 6);
+    const mid = applyAffine(GRID.affine, [2, 2, 1]);
+    const oblique = new Float64Array([
+      c,
+      -s,
+      0,
+      mid[0] - 20 * (c - s),
+      s,
+      c,
+      0,
+      mid[1] - 20 * (s + c),
+      0,
+      0,
+      1,
+      mid[2] - 20,
+      0,
+      0,
+      0,
+      1,
+    ]);
+    const mask = await maskOf([40, 40, 40], oblique, (i, j, k) => {
+      const p = applyAffine(oblique, [i, j, k]);
+      return Math.hypot(p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]) <= 5 ? 1 : 0;
+    });
+    const region = regionVoxels(mask, null);
+    const cov = roiCoverage(mask, region, GRID);
+    expect(at(cov, [2, 2, 1])).toBe(1);
+    expect(at(cov, [0, 0, 0])).toBe(0);
+    // The covered volume is the region's inside the grid, in voxels of 96 mm^3.
+    const toGrid = invertAffine4(GRID.affine)!;
+    let inside = 0;
+    region.forEach((v, n) => {
+      if (!v) return;
+      const g = applyAffine(toGrid, applyAffine(oblique, [n % 40, Math.floor(n / 40) % 40, Math.floor(n / 1600)]));
+      if (g.every((x, a) => x >= -0.5 && x < GRID.dims[a] - 0.5)) inside++;
+    });
+    expect(cov.reduce((a, b) => a + b, 0)).toBeCloseTo(inside / 96, 0);
+  });
+
+  it("covers nothing for a mask outside the grid", async () => {
+    const far = new Float64Array([1, 0, 0, 500, 0, 1, 0, 500, 0, 0, 1, 500, 0, 0, 0, 1]);
+    const mask = await maskOf([4, 4, 4], far, () => 1);
+    expect(roiCoverage(mask, regionVoxels(mask, null), GRID).every((v) => v === 0)).toBe(true);
+  });
+});
+
+describe("roiMapStats", () => {
+  const map = (values: number[]): FieldMap => ({
+    name: "NAA",
+    dims: GRID.dims,
+    hz: volume(GRID.dims, (i, j, k) => (j === 0 && k === 0 ? values[i] : 0)),
+    rasMmToVoxel: invertAffine4(GRID.affine),
+  });
+
+  it("takes mean and sample SD of the finite values", () => {
+    const members: Vec3[] = [0, 1, 2, 3].map((i) => [i, 0, 0]);
+    const stats = roiMapStats(map([1, 2, NaN, 3]), GRID.affine, members)!;
+    expect(stats.n).toBe(3);
+    expect(stats.mean).toBeCloseTo(2);
+    expect(stats.sd).toBeCloseTo(1);
+  });
+
+  it("is null without a value", () => {
+    expect(roiMapStats(map([NaN, NaN, NaN, NaN]), GRID.affine, [[0, 0, 0]])).toBeNull();
+  });
+});
+
+describe("regionNiftiFile", () => {
+  it("writes the region on the mask's grid", async () => {
+    const mask: RoiMask = await maskOf(GRID.dims, GRID.affine, (i) => [0, 3, 7, 3][i]);
+    const region = regionVoxels(mask, 3);
+    const back = roiMaskFromNifti(await readNiftiBuffer(regionNiftiFile(mask, region, "roi")), "roi");
+    expect(back.labels).toEqual([1]);
+    expect(Array.from(back.affine)).toEqual(Array.from(mask.affine));
+    expect(Array.from(back.data)).toEqual(Array.from(region));
+  });
+});
