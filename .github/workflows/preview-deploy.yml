@@ -1,0 +1,84 @@
+name: Preview deploy
+
+# Publishes the page built by "Preview build" under pr-<n>/ on GitHub Pages and
+# links it from the pull request. Runs this file from main, never pull request
+# code. The pull request is the open one of the branch the build ran for; the
+# artifact is only copied, and only while it matches that pull request's head.
+on:
+  workflow_run:
+    workflows: ['Preview build']
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  statuses: write
+  actions: read
+
+jobs:
+  deploy:
+    # The build's own exclusions run pull request code, so they are repeated here.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.actor.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: preview-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: preview
+          path: ${{ runner.temp }}/preview
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          META: ${{ runner.temp }}/preview/meta.json
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          pr=$(jq -r .pr "$META")
+          head=$(jq -r .head "$META")
+          if ! [[ "$pr" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::malformed preview metadata"
+            exit 1
+          fi
+          owner=${GITHUB_REPOSITORY%/*}
+          # A newer commit has its own build coming; this one is stale.
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open" -X GET -f head="$owner:$BRANCH" \
+            --jq '.[] | "\(.number) \(.head.sha)"')
+          if [ "$current" != "$pr $head" ]; then
+            echo "The open pull request of $BRANCH is not $pr at $head; not deploying."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "url=https://${owner,,}.github.io/${GITHUB_REPOSITORY#*/}/pr-$pr/" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+      - if: steps.meta.outputs.skip != 'true'
+        run: .github/scripts/gh-pages.sh publish "pr-${{ steps.meta.outputs.pr }}" "$RUNNER_TEMP/preview/index.html"
+      - if: steps.meta.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.meta.outputs.pr }}
+          HEAD: ${{ steps.meta.outputs.head }}
+          URL: ${{ steps.meta.outputs.url }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f state=success -f context=preview \
+            -f target_url="$URL" -f description="Try this pull request in the browser" > /dev/null
+          marker='<!-- viewer-preview -->'
+          body="$marker
+          **Preview:** $URL
+
+          The viewer as it would be with this pull request merged, rebuilt on every push. It works like the released page: choose or drop a study folder, nothing is uploaded."
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
