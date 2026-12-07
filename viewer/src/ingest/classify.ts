@@ -21,7 +21,6 @@ import {
   part1SeriesName,
   part1Settings,
   type Part1Layout,
-  type Part1Role,
   type Part1Settings,
 } from "./part1Layout";
 import { MAP_FUNCTION_PATTERN, stripProtocol, stripSeriesNumber } from "./variants";
@@ -193,11 +192,11 @@ interface Part1Run {
   layout: Part1Layout;
 }
 
+/** Files whose folder is a Part1 run, as a folder above maps/ is. */
+const PART1_RUN_FILES = ["Parameters.mat", "CombinedCSI_beforeWalrus.mat"];
+
 /** The Part1 run of each file of the drop that belongs to one, with the settings its
- *  Parameters.mat records and the fitters its maps name; read once, before any file is
- *  named. A part chosen without the maps/ folder above it belongs to the nearest folder
- *  around it that is a run (named above a maps/ folder, or holding a Parameters.mat),
- *  else to the one run the drop names, if it names one. */
+ *  Parameters.mat records and the fitters its maps name; read once, before any file is named. */
 async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
   const pathOf = (f: File) => f.webkitRelativePath || f.name;
   const dirOf = (path: string) => path.split("/").slice(0, -1).join("/");
@@ -205,58 +204,42 @@ async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
     const role = part1Role(pathOf(file));
     return role ? [{ file, path: pathOf(file), role }] : [];
   });
-  const anchors = new Set([
-    ...found.map(({ role }) => role.run),
-    ...files.filter((f) => f.name === "Parameters.mat").map((f) => dirOf(pathOf(f))),
-  ]);
-  anchors.delete("");
-  const enclosing = (path: string) => {
-    const parts = path.split("/");
-    for (let i = parts.length - 1; i >= 1; i--) {
-      const dir = parts.slice(0, i).join("/");
-      if (anchors.has(dir)) return dir;
-    }
-    return "";
-  };
-  const placed = found.map((f) => ({ ...f, run: f.role.run || enclosing(f.path) }));
-  const named = new Set(placed.map(({ run }) => run).filter((run) => run !== ""));
-  const sole = named.size === 1 ? [...named][0] : "";
-  for (const p of placed) p.run ||= sole;
 
-  const roles = new Map<string, Part1Role[]>();
-  const niftiMaps = new Map<string, Set<string>>();
-  for (const { path, role, run } of placed) {
-    roles.set(run, [...(roles.get(run) ?? []), role]);
-    if (role.kind === "map" && !path.endsWith(".mnc")) {
-      const set = niftiMaps.get(run) ?? new Set<string>();
-      set.add(stripNiftiSuffix(path));
-      niftiMaps.set(run, set);
-    }
-  }
-  const runNames = [...roles.keys()];
-  // A run's own file sits in its folder; one copy chosen loose, outside any folder, goes
-  // to the one run without its own. A copy in another folder belongs to that folder's
-  // study (an LCModel-only run has no Part1 roles), never to this run.
-  const runFile = (name: string): Map<string, File | null> => {
-    const all = files.filter((f) => f.name === name);
-    const own = new Map(runNames.map((run) => [run, all.find((f) => run && pathOf(f) === `${run}/${name}`) ?? null]));
-    const loose = all.filter((f) => dirOf(pathOf(f)) === "");
-    const without = runNames.filter((run) => !own.get(run));
-    if (without.length === 1) own.set(without[0], only(loose));
-    return own;
+  // A part's run: the folder above its maps/, else the nearest run folder around it,
+  // else the one run folder the drop names (a part chosen on its own).
+  const runDirs = new Set(
+    [
+      ...found.map(({ role }) => role.run),
+      ...files.filter((f) => PART1_RUN_FILES.includes(f.name)).map((f) => dirOf(pathOf(f))),
+    ].filter((dir) => dir),
+  );
+  const around = (path: string) => {
+    for (let dir = dirOf(path); dir; dir = dirOf(dir)) if (runDirs.has(dir)) return dir;
+    return runDirs.size === 1 ? [...runDirs][0] : "";
   };
-  const parameters = runFile("Parameters.mat");
-  const beforeWalrus = runFile("CombinedCSI_beforeWalrus.mat");
+  const placed = found.map((f) => ({ ...f, run: f.role.run || around(f.path) }));
+  const runNames = [...new Set(placed.map(({ run }) => run))];
+
+  // A run's own copy of a file, else the one copy chosen loose (outside any folder) when
+  // this is the only run without its own. A copy in another folder is another study's.
+  const ownCopy = (run: string, name: string) => files.find((f) => run && pathOf(f) === `${run}/${name}`) ?? null;
+  const runFile = (run: string, name: string) =>
+    ownCopy(run, name) ??
+    (runNames.filter((r) => !ownCopy(r, name)).length === 1 ? only(files.filter((f) => pathOf(f) === name)) : null);
+
   const runs = new Map<string, Part1Run>();
-  for (const [run, list] of roles) {
-    const settings = await part1Settings(parameters.get(run) ?? null);
+  for (const run of runNames) {
+    const parts = placed.filter((p) => p.run === run);
+    const settings = await part1Settings(runFile(run, "Parameters.mat"));
     // Without Parameters.mat, the copy Part1 keeps from before WALRUS still says it ran.
-    if (!settings.suppression && beforeWalrus.get(run)) settings.suppression = "_walrus";
+    if (!settings.suppression && runFile(run, "CombinedCSI_beforeWalrus.mat")) settings.suppression = "_walrus";
     runs.set(run, {
       settings,
-      fitters: part1Fitters(list),
-      niftiMaps: niftiMaps.get(run) ?? new Set(),
-      layout: part1Layout(list),
+      fitters: part1Fitters(parts.map((p) => p.role)),
+      niftiMaps: new Set(
+        parts.filter((p) => p.role.kind === "map" && !p.path.endsWith(".mnc")).map((p) => stripNiftiSuffix(p.path)),
+      ),
+      layout: part1Layout(parts.map((p) => p.role)),
     });
   }
   return new Map(placed.map(({ file, run }) => [file, runs.get(run)!]));

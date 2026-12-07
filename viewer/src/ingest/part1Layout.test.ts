@@ -273,6 +273,15 @@ describe("a Part1 run dropped as a folder", () => {
     expect(both.map((cf) => cf.arrayName)).toEqual(["Spectra", "Spectra_L2", undefined, undefined]);
   });
 
+  it("takes the WALRUS label from the copy kept before it, beside spectral maps without maps/", async () => {
+    const res = await classify([
+      file("run/SpecMap_Raw_real.nii.gz"),
+      file("run/SpecMap_Processed_real.nii.gz"),
+      file("run/CombinedCSI_beforeWalrus.mat"),
+    ]);
+    expect(res.map((cf) => cf.arrayName)).toEqual(["Spectra", "Spectra_walrus", undefined]);
+  });
+
   it("leaves a run alone with the metadata of an LCModel-only sibling", async () => {
     const coord = file("b/spectra/CoordFiles/NoName_x01_y01_z01.coord");
     const a = await classify([

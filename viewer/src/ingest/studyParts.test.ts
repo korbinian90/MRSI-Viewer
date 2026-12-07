@@ -136,6 +136,16 @@ describe("a Part1 run loaded in parts", () => {
     for (const [where, name] of parts) expect([where, name]).toEqual([where, whole.get(where)]);
   });
 
+  it("names the maps folder as the whole run does once the run folder is added", async () => {
+    const whole = await wholeRun();
+    const study = await addSteps(
+      RUN.map((p) => file(p)),
+      [...RUN.map((p) => file(`run/${p}`)), parameters("run/Parameters.mat")],
+    );
+    const parts = placement(group(study));
+    for (const [where, name] of parts) expect([where, name]).toEqual([where, whole.get(where)]);
+  });
+
   it("takes the maps folder chosen on its own as the run's maps", async () => {
     const g = group(await load(RUN.map((p) => file(p))));
     expect([...g.spectra.keys()].sort()).toEqual(["Fits_phive", "Fits_spreg", "Spectra"]);
