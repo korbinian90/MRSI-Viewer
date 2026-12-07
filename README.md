@@ -1,4 +1,4 @@
-# VoxelSpectrum (MRSI-VoxelSpectrum-Viewer)
+# MRSI-VoxelSpectrum-Viewer
 
 **Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.**
 
