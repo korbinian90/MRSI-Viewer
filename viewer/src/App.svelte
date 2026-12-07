@@ -1732,7 +1732,13 @@
   function refreshSpectrum(): void {
     if (roiShown) void updateRoiSpectrum(roiRegion!);
     else if (lastPick) void updateSpectrumPanel(lastPick);
-    else roiProgress = null;
+    else {
+      // Nothing to show: end a region read under way and empty what it left.
+      pickToken++;
+      roiProgress = null;
+      voxelNotes = [];
+      clearSpectrumPanel();
+    }
   }
 
   function pickState() {
