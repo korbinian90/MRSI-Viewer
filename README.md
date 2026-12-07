@@ -11,7 +11,14 @@ Everything runs client-side: no server, no upload, no network access. The app bu
 self-contained HTML file that opens from the local file system. Spectra are read lazily, one
 voxel at a time, so studies with multi-gigabyte spectroscopy files open quickly.
 
-## Quick start
+## Use it
+
+- Online: <https://korbinian90.github.io/MRSI-Viewer/>, the latest release. The page only reads the
+  files you drop into it, in your browser; nothing is uploaded.
+- Offline: download the HTML file from the [latest release](https://github.com/korbinian90/MRSI-Viewer/releases/latest)
+  and open it in a current desktop browser with WebGL2.
+
+## Build from source
 
 Requires Node.js (CI uses version 24).
 

@@ -1,5 +1,5 @@
 // Compile-time version info, shared by vite.config.ts (which bakes it into
-// the bundle via `define`) and scripts/release.mjs. All git reads happen here
+// the bundle via `define`) and the release workflow. All git reads happen here
 // so there is a single source of truth.
 //
 // Run from anywhere under the repo: git ops use `git rev-parse --show-toplevel`
