@@ -73,7 +73,7 @@ export async function b0Corrected(
   notes: string[],
   decide: (cube: SpectraCube) => Promise<SeriesB0>,
   geometry: () => GridGeometry | null,
-): Promise<{ shifted: (Complex | null)[]; status: string | null }> {
+): Promise<{ shifted: (Complex | null)[]; status: string | null; hz: number | null }> {
   const decisions = await Promise.all(targets.map(([c]) => decide(c)));
   const at = fieldAtMm(map, voxelCentreMm(refCube, geometry(), index));
   const out: (Complex | null)[] = targets.map(() => null);
@@ -114,53 +114,95 @@ export async function b0Corrected(
   return {
     shifted: out,
     status: parts.length > 0 ? `B0 correction (display): ${parts.join("; ")}.` : null,
+    hz: at.ok ? at.hz : null,
   };
 }
 
-/**
- * Fill the spectrum panel for `picked` into `sink`. `current` is asked after
- * every read; once a newer pick or a change of the checked series has
- * superseded this one, nothing more reaches the sink.
- */
-export async function readPick(
-  picked: Pick,
-  s: PickState,
-  readers: PickReaders,
-  sink: PickSink,
-  current: () => boolean,
-): Promise<void> {
+/** What one read of the checked series needs, worked out once per read. */
+export interface ReadPlan {
+  on: SeriesItem[];
+  ref: SeriesItem;
+  refCube: SpectraCube;
+  /** The fitter groups whose window is calibrated onto their full spectrum. */
+  groups: Map<string, { full: SpectraCube; window: SpectraCube; label: string }>;
+  /** The full spectra the display B0 correction shifts. */
+  b0Cubes: SpectraCube[];
+}
+
+/** The plan for reading the checked series, or null when nothing is checked. */
+export function planRead(s: PickState): ReadPlan | null {
   const cat = s.catalog;
   const on = cat.filter((item) => s.checked.has(item.key));
   const ref = referenceSeries(cat, s.checked);
   const refCube = ref ? s.cubes().get(ref.cube) : undefined;
-  if (!ref || !refCube) {
-    sink.clear();
-    sink.notes([]);
-    return;
+  if (!ref || !refCube) return null;
+  // Calibration per fitter group: one factor for the study brings the
+  // window, fit, baseline and residual onto the full series' scale. Skipped
+  // when the windowed series are flagged mis-scaled, whose ppm positions make
+  // that factor meaningless.
+  const groups: ReadPlan["groups"] = new Map();
+  for (const item of on) {
+    if (item.kind === "spectrum" || !item.full || s.misScaled()) continue;
+    const g = `${item.variant}|${item.fitter ?? ""}`;
+    if (groups.has(g)) continue;
+    const win = cat.find((w) => w.kind === "window" && w.variant === item.variant && w.fitter === item.fitter);
+    const full = s.cubes().get(item.full);
+    const window = win ? s.cubes().get(win.cube) : undefined;
+    if (!full || !window) continue;
+    groups.set(g, {
+      full,
+      window,
+      label: item.fitter ? FITTER_LABELS[item.fitter] : VARIANT_LABELS[item.variant],
+    });
   }
+  // The display B0 correction shifts each uncorrected full spectrum drawn,
+  // also where a residual is taken from it.
+  return { on, ref, refCube, groups, b0Cubes: s.b0Cubes() };
+}
 
-  // Map the world-mm pick onto the cube through the PatrefImage companion
-  // geometry: the sequence reconstructs the PatrefImage and the spectra on
-  // identical voxels, so `patref_affine^-1 . mm` is the exact spectra voxel.
-  // This needs no spectroscopy header (often absent on classic VE exports)
-  // and is immune to NiiVue's RAS voxel reordering, since it works purely in
-  // world mm. When the companion grid is unavailable or not on the cube's
-  // grid we fall back to the cube's own affine, then to proportional index
-  // scaling.
-  // A null index means the click is outside the spectroscopy FOV: the panel is
-  // cleared rather than filled from a less precise mapping.
-  const { index: cubeIdx, notes } = pickedCubeVoxel(s.geometry(), refCube, picked);
-  sink.notes(notes);
-  if (!cubeIdx) {
-    sink.clear();
-    sink.voxel(null);
-    return;
-  }
-  sink.voxel(cubeIdx);
+/** Each fitter group's calibration factor, 1 where none could be taken (with a note). */
+export async function calibrate(plan: ReadPlan, readers: PickReaders, notes: string[]): Promise<Map<string, number>> {
+  const cal = await Promise.all(
+    [...plan.groups.entries()].map(async ([g, { full, window, label }]) => {
+      const k = await readers.windowScale(full, window);
+      if (k === null) {
+        const note =
+          `The ${label} series are drawn without scale calibration: ` +
+          `no voxel of ${window.name} could be compared with ${full.name}.`;
+        if (!notes.includes(note)) notes.push(note);
+      }
+      return [g, k ?? 1] as const;
+    }),
+  );
+  return new Map(cal);
+}
 
+/** The checked series at one voxel of the reference, as the plot takes them. */
+export interface VoxelRead {
+  traces: VoxelTrace[];
+  b0Status: string | null;
+  /** The series the display B0 correction shifted here, and the field it took. */
+  shifted: Set<string>;
+  hz: number | null;
+}
+
+/**
+ * Read every checked series at reference voxel `idx`: each at the voxel that
+ * shows the same place, B0-shifted where the display correction applies, on
+ * the reference's ppm axis. Null once `current` says the read was superseded.
+ */
+export async function tracesAt(
+  plan: ReadPlan,
+  s: PickState,
+  readers: PickReaders,
+  idx: Vec3,
+  calibration: Map<string, number>,
+  notes: string[],
+  current: () => boolean,
+): Promise<VoxelRead | null> {
+  const { on, refCube, b0Cubes } = plan;
   // Every other series is read at the voxel that shows the same place, which
   // is the same index only when it shares the reference's grid.
-  const idx = cubeIdx;
   const voxelOf = (cube: SpectraCube): [number, number, number] | null => {
     if (cube === refCube) return idx;
     const r = voxelInSeries(refCube, idx, cube);
@@ -180,90 +222,109 @@ export async function readPick(
     return hit;
   };
 
-  // Calibration per fitter group: one factor for the study brings the
-  // window, fit, baseline and residual onto the full series' scale. Skipped
-  // when the windowed series are flagged mis-scaled, whose ppm positions make
-  // that factor meaningless.
-  const groups = new Map<string, { full: SpectraCube; window: SpectraCube; label: string }>();
-  for (const item of on) {
-    if (item.kind === "spectrum" || !item.full || s.misScaled()) continue;
-    const g = `${item.variant}|${item.fitter ?? ""}`;
-    if (groups.has(g)) continue;
-    const win = cat.find((w) => w.kind === "window" && w.variant === item.variant && w.fitter === item.fitter);
-    const full = s.cubes().get(item.full);
-    const window = win ? s.cubes().get(win.cube) : undefined;
-    if (!full || !window) continue;
-    groups.set(g, {
-      full,
-      window,
-      label: item.fitter ? FITTER_LABELS[item.fitter] : VARIANT_LABELS[item.variant],
-    });
+  const values = await Promise.all(on.map((item) => Promise.all([read(item.cube), read(item.input)])));
+  const b0Values = await Promise.all(b0Cubes.map((c) => read(c.name)));
+  if (!current()) return null;
+  const b0Pairs: [SpectraCube, Complex][] = [];
+  b0Cubes.forEach((c, i) => {
+    const v = b0Values[i];
+    if (v) b0Pairs.push([c, v]);
+  });
+  const field = s.fieldMap();
+  const b0 =
+    field && b0Pairs.length > 0
+      ? await b0Corrected(field, refCube, idx, b0Pairs, notes, readers.b0Decision, s.geometry)
+      : null;
+  if (!current()) return null;
+  const shifted = new Map<string, Complex>();
+  b0?.shifted.forEach((v, i) => {
+    if (v) shifted.set(b0Pairs[i][0].name, v);
+  });
+
+  const ax = ppmAxis(refCube);
+  const onAxis = (name: string | undefined, v: Complex | null): Complex | null => {
+    const cube = name ? s.cubes().get(name) : undefined;
+    if (!name || !cube || !v) return null;
+    const shown = shifted.get(name) ?? v;
+    return cube === refCube ? shown : resampleOntoPpm(shown, cube, ax);
+  };
+  const traces: VoxelTrace[] = [];
+  on.forEach((item, i) => {
+    const [v, input] = values[i];
+    const k = item.kind === "spectrum" ? 1 : (calibration.get(`${item.variant}|${item.fitter ?? ""}`) ?? 1);
+    if (item.kind === "residual") {
+      const fit = onAxis(item.cube, v);
+      const data = onAxis(item.input, input);
+      if (fit && data) {
+        traces.push({ item, re: data.real, im: data.imag, fitRe: fit.real, fitIm: fit.imag, calibration: k });
+      }
+      return;
+    }
+    const data = onAxis(item.cube, v);
+    if (data) traces.push({ item, re: data.real, im: data.imag, calibration: k });
+  });
+  return { traces, b0Status: b0?.status ?? null, shifted: new Set(shifted.keys()), hz: b0?.hz ?? null };
+}
+
+/** The x range to start from: the reference's own non-zero extent. */
+export function autoRange(ax: Float32Array, traces: VoxelTrace[], ref: SeriesItem): [number, number] | null {
+  // Magnitude, so it's phase-independent. The full Spectra is non-zero across
+  // the whole acquired range, so auto shows the full spectrum and only trims
+  // exact-zero padding; a windowed/masked series would trim its zero tails.
+  const main = traces.find((t) => t.item.key === ref.key) ?? traces[0];
+  return main ? activePpmRange(ax, rotatedProjection(main.re, main.im, "abs", 0)) : null;
+}
+
+/**
+ * Fill the spectrum panel for `picked` into `sink`. `current` is asked after
+ * every read; once a newer pick or a change of the checked series has
+ * superseded this one, nothing more reaches the sink.
+ */
+export async function readPick(
+  picked: Pick,
+  s: PickState,
+  readers: PickReaders,
+  sink: PickSink,
+  current: () => boolean,
+): Promise<void> {
+  const plan = planRead(s);
+  if (!plan) {
+    sink.clear();
+    sink.notes([]);
+    return;
   }
+  const { ref, refCube } = plan;
+
+  // Map the world-mm pick onto the cube through the PatrefImage companion
+  // geometry: the sequence reconstructs the PatrefImage and the spectra on
+  // identical voxels, so `patref_affine^-1 . mm` is the exact spectra voxel.
+  // This needs no spectroscopy header (often absent on classic VE exports)
+  // and is immune to NiiVue's RAS voxel reordering, since it works purely in
+  // world mm. When the companion grid is unavailable or not on the cube's
+  // grid we fall back to the cube's own affine, then to proportional index
+  // scaling.
+  // A null index means the click is outside the spectroscopy FOV: the panel is
+  // cleared rather than filled from a less precise mapping.
+  const { index: cubeIdx, notes } = pickedCubeVoxel(s.geometry(), refCube, picked);
+  sink.notes(notes);
+  if (!cubeIdx) {
+    sink.clear();
+    sink.voxel(null);
+    return;
+  }
+  sink.voxel(cubeIdx);
+  const idx = cubeIdx;
   sink.notes([...notes]);
 
-  // The display B0 correction shifts each uncorrected full spectrum drawn,
-  // also where a residual is taken from it.
-  const b0Cubes = s.b0Cubes();
-
   try {
-    const values = await Promise.all(on.map((item) => Promise.all([read(item.cube), read(item.input)])));
-    const cal = await Promise.all(
-      [...groups.entries()].map(async ([g, { full, window, label }]) => {
-        const k = await readers.windowScale(full, window);
-        if (k === null) {
-          const note =
-            `The ${label} series are drawn without scale calibration: ` +
-            `no voxel of ${window.name} could be compared with ${full.name}.`;
-          if (!notes.includes(note)) notes.push(note);
-        }
-        return [g, k ?? 1] as const;
-      }),
-    );
-    const b0Values = await Promise.all(b0Cubes.map((c) => read(c.name)));
+    const calibration = await calibrate(plan, readers, notes);
+    const got = await tracesAt(plan, s, readers, idx, calibration, notes, current);
     // A newer pick (or a change of the checked series) superseded us.
-    if (!current()) return;
-    const calibration = new Map<string, number>(cal);
-    const b0Pairs: [SpectraCube, Complex][] = [];
-    b0Cubes.forEach((c, i) => {
-      const v = b0Values[i];
-      if (v) b0Pairs.push([c, v]);
-    });
-    const field = s.fieldMap();
-    const b0 =
-      field && b0Pairs.length > 0
-        ? await b0Corrected(field, refCube, idx, b0Pairs, notes, readers.b0Decision, s.geometry)
-        : null;
-    if (!current()) return;
-    const shifted = new Map<string, Complex>();
-    b0?.shifted.forEach((v, i) => {
-      if (v) shifted.set(b0Pairs[i][0].name, v);
-    });
+    if (!got) return;
     sink.notes([...notes]);
-    sink.b0Status(b0?.status ?? null);
-
+    sink.b0Status(got.b0Status);
     const ax = ppmAxis(refCube);
-    const onAxis = (name: string | undefined, v: Complex | null): Complex | null => {
-      const cube = name ? s.cubes().get(name) : undefined;
-      if (!name || !cube || !v) return null;
-      const shown = shifted.get(name) ?? v;
-      return cube === refCube ? shown : resampleOntoPpm(shown, cube, ax);
-    };
-    const traces: VoxelTrace[] = [];
-    on.forEach((item, i) => {
-      const [v, input] = values[i];
-      const k = item.kind === "spectrum" ? 1 : (calibration.get(`${item.variant}|${item.fitter ?? ""}`) ?? 1);
-      if (item.kind === "residual") {
-        const fit = onAxis(item.cube, v);
-        const data = onAxis(item.input, input);
-        if (fit && data) {
-          traces.push({ item, re: data.real, im: data.imag, fitRe: fit.real, fitIm: fit.imag, calibration: k });
-        }
-        return;
-      }
-      const data = onAxis(item.cube, v);
-      if (data) traces.push({ item, re: data.real, im: data.imag, calibration: k });
-    });
-    sink.traces(ax, traces);
+    sink.traces(ax, got.traces);
     // All repetitions of a series share its grid, so `idx` is the voxel in each.
     const reps = s.nucleus() === "2H" ? (s.seriesReps().get(ref.cube) ?? []) : [];
     if (new Set(reps).size > 1) {
@@ -278,12 +339,7 @@ export async function readPick(
     } else {
       sink.timeCourse(null);
     }
-    // Auto-crop the x-axis to the reference's own non-zero extent (magnitude,
-    // so it's phase-independent). The full Spectra is non-zero across the
-    // whole acquired range, so auto shows the full spectrum and only trims
-    // exact-zero padding; a windowed/masked series would trim its zero tails.
-    const main = traces.find((t) => t.item.key === ref.key) ?? traces[0];
-    sink.activeRange(main ? activePpmRange(ax, rotatedProjection(main.re, main.im, "abs", 0)) : null);
+    sink.activeRange(autoRange(ax, got.traces, ref));
   } catch (e: unknown) {
     if (!current()) return;
     console.error("voxelSpectrum failed:", e);
