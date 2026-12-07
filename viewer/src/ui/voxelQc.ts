@@ -115,10 +115,11 @@ export interface QcValue {
 
 /**
  * How a stored value of map `name` reads: shown = stored / `per`, in `unit`.
- * CRLB is in percent in DICOM, MINC and Part1 maps and in thousandths in the
- * pipeline's NIfTI maps (whose undefined marker is 9999 against 999.9 in
- * DICOM). An SD map is in percent only in a Part1 run; elsewhere its units are
- * not known. A ratio takes its units as the map window does (ratioMapScale).
+ * CRLB and SD maps are in percent in a Part1 run and in LCModel's MINC maps.
+ * The pipeline's own uncertainty maps stay as stored, without a unit: on a
+ * phantom their values barely follow the amplitude, as an absolute SD would,
+ * and nothing in the files names their units. A ratio takes its units as the
+ * map window does (ratioMapScale).
  */
 export function qcUnit(
   quantity: QcQuantity | "snr" | "linewidth",
@@ -128,7 +129,6 @@ export function qcUnit(
   const { source, byFolder } = read;
   switch (quantity) {
     case "crlb":
-      return { per: source === "nifti" && !byFolder ? 10 : 1, unit: "%" };
     case "sd":
       return { per: 1, unit: byFolder || source === "minc" ? "%" : "" };
     case "ratio": {

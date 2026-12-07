@@ -102,10 +102,11 @@ describe("storedValueAt", () => {
 });
 
 describe("qcUnit", () => {
-  it("reads CRLB in percent, from thousandths in the pipeline's NIfTI maps", () => {
-    expect(qcUnit("crlb", "NAA_crlb", read(field([1]), "dicom"))).toEqual({ per: 1, unit: "%" });
-    expect(qcUnit("crlb", "NAA_crlb", read(field([1]), "nifti"))).toEqual({ per: 10, unit: "%" });
+  it("reads CRLB in percent in Part1 and MINC maps, and the pipeline's as stored", () => {
     expect(qcUnit("crlb", "NAA_crlb", read(field([1]), "nifti", true))).toEqual({ per: 1, unit: "%" });
+    expect(qcUnit("crlb", "NAA_crlb", read(field([1]), "minc"))).toEqual({ per: 1, unit: "%" });
+    expect(qcUnit("crlb", "NAA_crlb", read(field([1]), "dicom"))).toEqual({ per: 1, unit: "" });
+    expect(qcUnit("crlb", "NAA_crlb", read(field([1]), "nifti"))).toEqual({ per: 1, unit: "" });
   });
 
   it("gives SD a unit only where it is known to be percent", () => {
@@ -130,9 +131,9 @@ describe("qcUnit", () => {
 describe("readQcTable", () => {
   const maps: Record<string, QcMapRead> = {
     NAA: read(field([0, 7, 0, 0])),
-    NAA_crlb: read(field([0, 42, 0, 0]), "nifti"),
+    NAA_crlb: read(field([0, 42, 0, 0]), "nifti", true),
     Cr: read(field([0, 5, 0, 0])),
-    Cr_crlb: read(field([0, NaN, 0, 0]), "nifti"),
+    Cr_crlb: read(field([0, NaN, 0, 0]), "nifti", true),
     SNR: read(field([0, 12, 0, 0])),
   };
   const set = qcMapSet([
@@ -156,7 +157,7 @@ describe("readQcTable", () => {
     expect(t.rows.map((r) => [r.met, r.values.amp?.value ?? null, r.values.crlb?.value ?? null])).toEqual([
       ["Cr", 5, null],
       ["Glu", null, null],
-      ["NAA", 7, 4.2],
+      ["NAA", 7, 42],
     ]);
     expect(t.snr).toEqual({ value: 12, unit: "" });
     expect(t.linewidth).toBeNull();
