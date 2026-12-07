@@ -2,7 +2,8 @@
 // it), translated into the series names the rest of the viewer reads, so a Part1 run
 // shows like an online-route study:
 //
-//   <run>/maps/Orig_<Fitter>/<met>_amp_map.nii.gz   the deep fitters (SpatialRegu, PHIVE)
+//   <run>/maps/Orig_<Fitter>/<met>_amp_map.nii.gz   the deep fitters (SpatialRegu, PHIVE), with
+//        <met>_iu_map and <met>_mM_map where the water reference scaled them
 //   <run>/maps/Orig/<met>_amp_map.{nii,nii.gz,mnc}  Part2's LCModel maps, the DeepLearning route
 //        with <met>_tCr_amp_map, <met>_sd_map, <met>_crlb_map beside each amplitude
 //   <run>/maps/QualityAndOutlier_Clip/<met>_amp_map.nii  Part2's LCModel maps, quality and outlier
@@ -19,7 +20,8 @@ import { invertAffine4 } from "./affine";
 import type { SpectraCube } from "./spectra";
 import { FITTER_ORDER, FITTERS, type Fitter } from "./variants";
 
-export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb";
+/** `iu` and `mM` are the water-referenced amplitudes, institutional units and millimolar. */
+export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb" | "iu" | "mM";
 
 export type Part1Role =
   | { kind: "map"; run: string; folder: string; met: string; quantity: Part1Quantity }
@@ -38,7 +40,7 @@ export interface Part1Settings {
 
 const FITTER_OF_FOLDER: Record<string, Fitter> = Object.fromEntries(FITTER_ORDER.map((f) => [FITTERS[f].outward, f]));
 
-const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd_clip|sd|crlb)_map\.(nii|nii\.gz|mnc)$/;
+const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd_clip|sd|crlb|iu|mM)_map\.(nii|nii\.gz|mnc)$/;
 /** Part2's quality- and outlier-clipped LCModel maps. */
 export const CLIPPED_MAP_FOLDER = "QualityAndOutlier_Clip";
 const SPECMAP_FILE = /^SpecMap_(.+)_(real|imag)\.nii(\.gz)?$/;
