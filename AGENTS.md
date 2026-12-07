@@ -67,9 +67,9 @@ Folder drag-and-drop needs the page served over http (`npm run dev` or `npm run 
 
 ## Viewer map (`viewer/src`)
 
-`App.svelte` holds the study state: ingest, picks, panels. The study-load effect loads the
-spectra first, then the pick grid, then the base image; every async step checks that its study or
-pick is still current (`cancelled` flags, `pickToken`).
+`App.svelte` holds the study state: ingest, picks, panels. `ingest/studyLoad.ts` loads a study's
+spectra first, then the pick grid, then chooses the base image; `ui/spectrumPick.ts` reads a pick.
+Every async step checks that its study or pick is still current (`cancelled` flags, `pickToken`).
 
 `ingest/`, files to data:
 
