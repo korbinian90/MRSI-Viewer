@@ -918,7 +918,7 @@
     // A map goes through the map loader, which masks undefined uncertainty values.
     const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
       ? loadAnatomical(shown, loadName, centre)
-      : loadMap(shown, name, centre)
+      : loadMap(shown, name, centre, undefined, files[0]?.mapFolder !== undefined)
           .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
           .catch(() => loadAnatomical(shown, loadName, centre)); // a header the masking cannot read
     loaded
@@ -964,6 +964,7 @@
       name,
       centre,
       shortLabel,
+      cls[0]?.mapFolder !== undefined,
     )
       .then((m) => {
         // Another study can hold a map of the same name.
@@ -1793,6 +1794,8 @@
           files.map((cf) => cf.file),
           name,
           centre,
+          undefined,
+          files[0]?.mapFolder !== undefined,
         ));
       return {
         field: fieldMapFromNifti(await readNiftiBuffer(m.niftiFile), name),
