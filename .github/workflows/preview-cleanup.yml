@@ -1,0 +1,20 @@
+name: Preview cleanup
+
+# Removes the preview of a pull request once it is merged or closed. Runs this
+# file from main (pull_request_target) and checks out no pull request code.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/scripts/gh-pages.sh remove "pr-${{ github.event.pull_request.number }}"

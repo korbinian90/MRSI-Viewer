@@ -2,8 +2,10 @@ name: Release
 
 # Run from the Actions tab on main once the version in viewer/package.json is
 # bumped. Tags the commit, publishes the GitHub release with generated notes and
-# both pages, and puts the MIT page on GitHub Pages. A pre-release (a version
-# with a "-" part) is published as a GitHub pre-release and leaves Pages alone.
+# both pages, and puts the MIT page at the root of the gh-pages branch, which
+# GitHub Pages serves (pull request previews sit beside it in pr-<n>/). A
+# pre-release (a version with a "-" part) is published as a GitHub pre-release
+# and leaves Pages alone.
 on:
   workflow_dispatch:
 
@@ -17,7 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pages: read
     defaults:
       run:
         working-directory: viewer
@@ -45,9 +46,6 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      # Fails here, before anything is published, when Pages is not enabled.
-      - if: steps.version.outputs.prerelease == 'false'
-        uses: actions/configure-pages@v6
       - run: npm ci
       - run: npm run test
       - run: npm run test:builds
@@ -68,11 +66,12 @@ jobs:
           ls $names
           echo "names=$names" >> "$GITHUB_OUTPUT"
       - if: steps.version.outputs.prerelease == 'false'
-        run: mkdir ../pages && cp dist/index.html ../pages/
-      - if: steps.version.outputs.prerelease == 'false'
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
-          path: pages
+          name: page
+          path: viewer/dist/index.html
+          retention-days: 1
+          if-no-files-found: error
       - name: Tag and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,11 +97,14 @@ jobs:
     if: needs.release.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      contents: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
     steps:
-      - id: deploy
-        uses: actions/deploy-pages@v5
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: ${{ runner.temp }}/page
+      - run: .github/scripts/gh-pages.sh publish . "$RUNNER_TEMP/page/index.html"

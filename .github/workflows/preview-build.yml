@@ -1,0 +1,55 @@
+name: Preview build
+
+# Builds the page of a pull request for "Preview deploy", which publishes it.
+# This job runs the pull request's code, so it holds no write rights and keeps
+# no credentials; it only hands over the built page.
+on:
+  pull_request:
+    paths:
+      - 'viewer/**'
+      - '.github/workflows/preview-*.yml'
+      - '.github/scripts/gh-pages.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview-build:
+    # Pull requests from forks and from Dependabot get no preview.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: viewer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - run: npm ci
+      - run: npm run build
+        env:
+          PREVIEW_PR: ${{ github.event.pull_request.number }}
+      - env:
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir ../preview
+          cp dist/index.html ../preview/
+          printf '{"pr": %s, "head": "%s"}\n' "$PR" "$HEAD" > ../preview/meta.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: preview
+          path: preview
+          retention-days: 1
+          if-no-files-found: error
