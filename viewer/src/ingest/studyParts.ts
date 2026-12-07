@@ -4,7 +4,7 @@
 // only on its spectra), so an addition classifies the whole study again, and
 // the result is the study one load of all the files would have given.
 
-import { classify, type ClassifiedFile, type ClassifiedStudy } from "./classify";
+import { classify, type ClassifiedFile, type ClassifiedStudy, type StudyPackage } from "./classify";
 
 /** The folders of a file's path, outermost first; none for a loose file. */
 function folders(file: File): string[] {
@@ -50,6 +50,30 @@ export async function addToStudy(existing: ClassifiedFile[], added: File[]): Pro
     incoming: all.slice(existing.length).filter((cf) => cf.category !== "ignored"),
     duplicates: added.length - fresh.length,
   };
+}
+
+/** Runs tasks one after another: an addition starts once the previous one has
+ *  settled, so it adds to the study the previous one left. */
+export function serially(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return (task) => {
+    const run = tail.then(task);
+    tail = run.catch(() => undefined);
+    return run;
+  };
+}
+
+/** `studies` with study `id` given `files`, or null when that study no longer holds
+ *  `before`, the files the addition started from, or is gone. */
+export function replaceStudyFiles(
+  studies: StudyPackage[],
+  id: string,
+  before: ClassifiedFile[],
+  files: ClassifiedFile[],
+): StudyPackage[] | null {
+  const study = studies.find((s) => s.id === id);
+  if (!study || study.files !== before) return null;
+  return studies.map((s) => (s === study ? { ...s, files } : s));
 }
 
 /** The folders and loose files a selection was made of, for the status line. */

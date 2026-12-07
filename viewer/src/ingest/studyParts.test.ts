@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { classify, group, groupFilesByStudy, type ClassifiedFile, type ClassifiedStudy } from "./classify";
-import { addToStudy, missingParts, sameFile, selectionLabel } from "./studyParts";
+import {
+  classify,
+  group,
+  groupFilesByStudy,
+  type ClassifiedFile,
+  type ClassifiedStudy,
+  type StudyPackage,
+} from "./classify";
+import { addToStudy, missingParts, replaceStudyFiles, sameFile, selectionLabel, serially } from "./studyParts";
 import { ascii, bytes, el, elLong, fileFromBytes, part10 } from "./dicomFixture";
 import { writeMatFile } from "./matfileFixture";
 
@@ -215,6 +222,48 @@ describe("several folders dropped together", () => {
   it("leave a single folder's studies as they were", async () => {
     const pkgs = groupFilesByStudy(await classify([file("all/a/x/NAA.nii.gz"), file("all/b/x/Spectra.nii.gz")]));
     expect(pkgs.map((p) => p.name).sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("additions while others run", () => {
+  /** What the app does on "+ Add to study": add to the study it was started on. */
+  function adder(studies: { list: StudyPackage[] }, delays: number[]) {
+    const queue = serially();
+    return (id: string, files: File[]) =>
+      queue(async () => {
+        const before = studies.list.find((s) => s.id === id)!.files;
+        const added = await addToStudy(before, files);
+        await new Promise((r) => setTimeout(r, delays.shift() ?? 0));
+        const next = replaceStudyFiles(studies.list, id, before, added.files);
+        if (next) studies.list = next;
+        return next !== null;
+      });
+  }
+
+  it("applies overlapping additions one after another, each to its own study", async () => {
+    const a = { id: "a", name: "a", files: await load(mapFolder("Orig_SpatialRegu")) };
+    const b = { id: "b", name: "b", files: await load([file("rep_1/NAA.nii.gz")]) };
+    const studies = { list: [a, b] };
+    const add = adder(studies, [20, 0]);
+    // The first addition is slow; a second one starts meanwhile. Study b is not touched.
+    const done = await Promise.all([add("a", specMaps(true)), add("a", [parameters("Parameters.mat")])]);
+    expect(done).toEqual([true, true]);
+    expect(studies.list[1]).toBe(b);
+    const g = group(studies.list[0].files);
+    expect([...g.spectra.keys()].sort()).toEqual([
+      "Fits_walrus_phive",
+      "Fits_walrus_spreg",
+      "Spectra",
+      "Spectra_walrus",
+    ]);
+  });
+
+  it("drops an addition to a study that changed or went away meanwhile", () => {
+    const a = { id: "a", name: "a", files: [] as ClassifiedFile[] };
+    const files = [{ file: file("x.nii"), category: "map-nifti" as const }];
+    expect(replaceStudyFiles([a], "a", a.files, files)?.[0].files).toBe(files);
+    expect(replaceStudyFiles([{ ...a, files: [...files] }], "a", a.files, files)).toBeNull();
+    expect(replaceStudyFiles([], "a", a.files, files)).toBeNull();
   });
 });
 

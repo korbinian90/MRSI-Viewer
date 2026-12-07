@@ -67,7 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
-  import { addToStudy, missingParts, selectionLabel } from "./ingest/studyParts";
+  import { addToStudy, missingParts, replaceStudyFiles, selectionLabel, serially } from "./ingest/studyParts";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -136,7 +136,17 @@
   /** Transient confirmation note after a successful "Add files". */
   let addNote = $state<string | null>(null);
   /** Set when an "Add" looks like a different acquisition — awaits user confirm. */
-  let pendingAdd = $state<{ files: ClassifiedFile[]; added: number; match: StudyMatch } | null>(null);
+  let pendingAdd = $state<{
+    id: string;
+    before: ClassifiedFile[];
+    files: ClassifiedFile[];
+    added: number;
+    match: StudyMatch;
+  } | null>(null);
+  /** Additions run one at a time, each on the study it was started on. */
+  const addSerially = serially();
+  /** Counts fresh loads, which drop the additions still running. */
+  let loadGeneration = 0;
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
   /** What a study loaded in parts still lacks. */
@@ -539,6 +549,7 @@
   async function loadFiles(files: File[]): Promise<void> {
     if (files.length === 0) return;
 
+    loadGeneration++;
     folderName = selectionLabel(files);
     studies = [];
     selectedStudyIndex = 0;
@@ -667,13 +678,23 @@
       await loadFiles(files);
       return;
     }
+    const id = activeStudy.id;
+    const generation = loadGeneration;
+    await addSerially(() => addToStudyOf(id, generation, files));
+  }
+
+  async function addToStudyOf(id: string, generation: number, files: File[]): Promise<void> {
+    const study = studies.find((s) => s.id === id);
+    if (!study || generation !== loadGeneration) return;
     addNote = null;
     pendingAdd = null;
     error = null;
     gridWarning = null;
     loading = true;
     try {
-      const { files: all, incoming, duplicates } = await addToStudy(activeStudy.files, files);
+      const before = study.files;
+      const { files: all, incoming, duplicates } = await addToStudy(before, files);
+      if (generation !== loadGeneration) return;
       if (incoming.length === 0) {
         throw new Error(
           duplicates > 0
@@ -681,14 +702,12 @@
             : "No recognizable study files in the added selection.",
         );
       }
-      const match = crossCheckStudy(activeStudy.files, incoming);
+      const match = crossCheckStudy(before, incoming);
       if (match.verdict === "mismatch") {
-        pendingAdd = { files: all, added: incoming.length, match };
-        loading = false;
+        pendingAdd = { id, before, files: all, added: incoming.length, match };
         return;
       }
-      mergeIncoming(all);
-      addNote = `Added ${incoming.length} file(s) — ${match.reason}`;
+      if (applyAddition(id, before, all)) addNote = `Added ${incoming.length} file(s) — ${match.reason}`;
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -696,17 +715,22 @@
     }
   }
 
-  /** Replace the active study's files (immutable, to trigger derives). */
-  function mergeIncoming(files: ClassifiedFile[]): void {
-    studies = studies.map((s, i) => (i === selectedStudyIndex ? { ...s, files } : s));
+  /** Give study `id` the files of an addition, unless it changed since the addition began. */
+  function applyAddition(id: string, before: ClassifiedFile[], files: ClassifiedFile[]): boolean {
+    const next = replaceStudyFiles(studies, id, before, files);
+    if (!next) {
+      error = "The study changed while the files were added: add them again.";
+      return false;
+    }
+    studies = next;
+    return true;
   }
 
   function confirmPendingAdd(): void {
     if (!pendingAdd) return;
-    const { files, added, match } = pendingAdd;
-    mergeIncoming(files);
-    addNote = `Added ${added} file(s) despite mismatch — ${match.reason}`;
+    const { id, before, files, added, match } = pendingAdd;
     pendingAdd = null;
+    if (applyAddition(id, before, files)) addNote = `Added ${added} file(s) despite mismatch — ${match.reason}`;
   }
 
   function cancelPendingAdd(): void {
