@@ -42,11 +42,8 @@ npm run typecheck    # TypeScript only
 
 ## What it loads
 
-- **Spectra, fits and baselines** from MR spectroscopy DICOM, enhanced and classic: enhanced
-  multi-frame files (SOP class 1.2.840.10008.5.1.4.1.1.4.2) in the Siemens XA layout, and classic
-  Siemens spectroscopy series (CSA Non-Image, SOP class 1.3.12.2.1107.5.9.1, one file per slice)
-  as VE systems write them. Only the header is parsed up front; each voxel's spectrum is read on
-  demand.
+- **Spectra, fits and baselines** from MR spectroscopy DICOM (enhanced and classic). Only the header is
+  parsed up front; each voxel's spectrum is read on demand.
 - **Metabolite maps** as DICOM (enhanced or classic MR images), NIfTI (`.nii`, `.nii.gz`) or, in the MINC
   build, MINC (`.mnc`): amplitude maps,
   ratio maps such as `NAA/tCr`, and uncertainty maps (standard deviation, CRLB). Maps are placed
