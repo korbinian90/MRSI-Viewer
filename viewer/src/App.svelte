@@ -1831,7 +1831,10 @@
   let qcThresholds = $state(defaultQcThresholds());
   const qcThresholdsOn = $derived(QC_CRITERIA.some((c) => qcThresholds[c].on));
   let qcCutOverlay = $state.raw<CutOverlay | null>(null);
-  const qcCutShown = $derived(qcCutOverlay && activeMap && qcCutOverlay.of === activeMap.name ? qcCutOverlay : null);
+  // The parent's own check: the controls are gone once the last threshold is off.
+  const qcCutShown = $derived(
+    qcThresholdsOn && qcCutOverlay && activeMap && qcCutOverlay.of === activeMap.name ? qcCutOverlay : null,
+  );
   /** The map overlay: the selected map, cut where the thresholds hide voxels. */
   const mapOverlay = $derived(
     activeMap && qcCutShown ? { ...activeMap, name: qcCutShown.name, niftiFile: qcCutShown.niftiFile } : activeMap,
