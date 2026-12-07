@@ -234,11 +234,13 @@ async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
     }
   }
   const runNames = [...roles.keys()];
-  // A run's own file sits in its folder; one loose copy goes to the one run without its own.
+  // A run's own file sits in its folder; one copy chosen loose, outside any folder, goes
+  // to the one run without its own. A copy in another folder belongs to that folder's
+  // study (an LCModel-only run has no Part1 roles), never to this run.
   const runFile = (name: string): Map<string, File | null> => {
     const all = files.filter((f) => f.name === name);
     const own = new Map(runNames.map((run) => [run, all.find((f) => run && pathOf(f) === `${run}/${name}`) ?? null]));
-    const loose = all.filter((f) => ![...own.values()].includes(f));
+    const loose = all.filter((f) => dirOf(pathOf(f)) === "");
     const without = runNames.filter((run) => !own.get(run));
     if (without.length === 1) own.set(without[0], only(loose));
     return own;

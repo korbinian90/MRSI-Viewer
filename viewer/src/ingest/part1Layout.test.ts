@@ -273,6 +273,23 @@ describe("a Part1 run dropped as a folder", () => {
     expect(both.map((cf) => cf.arrayName)).toEqual(["Spectra", "Spectra_L2", undefined, undefined]);
   });
 
+  it("leaves a run alone with the metadata of an LCModel-only sibling", async () => {
+    const coord = file("b/spectra/CoordFiles/NoName_x01_y01_z01.coord");
+    const a = await classify([
+      file("a/maps/SpecMap_Processed_real.nii.gz"),
+      file("a/CombinedCSI_beforeWalrus.mat"),
+      file("b/Parameters.mat", parametersMat("L2 10", 123255000)),
+      coord,
+    ]);
+    expect([a[0].arrayName, a[0].larmorHz]).toEqual(["Spectra_walrus", null]);
+    const b = await classify([
+      file("a/maps/SpecMap_Processed_real.nii.gz"),
+      file("b/CombinedCSI_beforeWalrus.mat"),
+      coord,
+    ]);
+    expect(b[0].arrayName).toBe("Spectra");
+  });
+
   it("reads the maps folder and loose spectral maps with the drop's Parameters.mat as one run", async () => {
     const params = { buffer: parametersMat("WALRUS 1", 297221816) };
     const files = [
