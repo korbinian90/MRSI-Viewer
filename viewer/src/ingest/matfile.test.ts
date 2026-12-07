@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { readMatFile, matScalar, matPath } from "./matfile";
 import { writeMatFile, writeCompressedMatFile } from "./matfileFixture";

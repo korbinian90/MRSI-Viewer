@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { fieldAtMm } from "./b0Display";
 import { B0_REFERENCE, fieldMapFromB0Reference, isB0ReferenceName, peakSearch, signalImage } from "./b0Reference";

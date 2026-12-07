@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { complexToMagnitude, isAllZeroNifti, loadAnatomical } from "./anatomical";
 import { parseNifti1Header } from "./nifti";

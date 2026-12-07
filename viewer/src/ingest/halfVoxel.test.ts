@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { applyAffine, invertAffine4, type Vec3 } from "./affine";
 import { alignGrid, gridCentre, halfVoxelShift, imageShift, spectraCentre } from "./halfVoxel";

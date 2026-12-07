@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { parseNifti1Header } from "./nifti";
 import { b0ShiftPpm, shiftSpectrum } from "./b0Display";

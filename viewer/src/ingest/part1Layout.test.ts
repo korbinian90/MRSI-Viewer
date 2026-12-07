@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { part1Fitters, part1Layout, part1Role, part1SeriesName, loadSpecMap, type Part1Settings } from "./part1Layout";
 import { classify, group, groupFilesByStudy } from "./classify";
