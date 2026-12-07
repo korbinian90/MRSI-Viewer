@@ -122,6 +122,47 @@ describe("roiCoverage", () => {
     expect(cov.reduce((a, b) => a + b, 0)).toBeCloseTo(inside / 96, 0);
   });
 
+  it("takes the exact overlap of a mask shifted off the grid", async () => {
+    // The mask's one voxel sits 0.74 voxel along x from the grid's voxel (1, 1, 0): 26 % overlap.
+    const shifted = Float64Array.from(GRID.affine);
+    shifted[3] += -4 * 0.74;
+    const mask = await maskOf(GRID.dims, shifted, (i, j, k) => +(i === 1 && j === 1 && k === 0));
+    const cov = roiCoverage(mask, regionVoxels(mask, null), GRID);
+    expect(at(cov, [1, 1, 0])).toBeCloseTo(0.26, 6);
+    expect(at(cov, [2, 1, 0])).toBeCloseTo(0.74, 6);
+    expect(roiMembers(cov, GRID.dims, 0.5)).toEqual([[2, 1, 0]]);
+  });
+
+  it("is the same for a mask with permuted and flipped axes", async () => {
+    // Mask index (i, j, k) is grid index (3 - j, 3 - i, k): x and y swapped and both reversed.
+    const permuted = new Float64Array([0, 4, 0, 8, -4, 0, 0, 2, 0, 0, 6, 5, 0, 0, 0, 1]);
+    const back = invertAffine4(GRID.affine)!;
+    const grid = (i: number, j: number, k: number) => applyAffine(back, applyAffine(permuted, [i, j, k]));
+    expect(grid(0, 0, 0).every((v) => Math.abs(v - Math.round(v)) < 1e-9)).toBe(true);
+    const mask = await maskOf([4, 4, 2], permuted, (i, j, k) => {
+      const g = grid(i, j, k).map(Math.round);
+      return +(g[0] === 1 && g[1] === 1 && g[2] === 0);
+    });
+    const cov = roiCoverage(mask, regionVoxels(mask, null), GRID);
+    expect(at(cov, [1, 1, 0])).toBe(1);
+    expect(cov.reduce((a, b) => a + b, 0)).toBe(1);
+  });
+
+  it("does not alias a fine alternating label image", async () => {
+    // 1 mm voxels alternating labels 1 and 2 along x: every grid voxel holds half of each.
+    const fine = new Float64Array([-1, 0, 0, 21.5, 0, 1, 0, -11.5, 0, 0, 1, 2.5, 0, 0, 0, 1]);
+    const mask = await maskOf([16, 16, 12], fine, (i) => 1 + (i % 2));
+    const cov = roiCoverage(mask, regionVoxels(mask, 2), GRID);
+    expect(cov.every((v) => Math.abs(v - 0.5) < 1e-6)).toBe(true);
+    // Turned a little about z, the sampled coverage stays near a half inside the mask.
+    const c = Math.cos(0.2);
+    const s = Math.sin(0.2);
+    const turned = new Float64Array([-c, -s, 0, 21.5, -s, c, 0, -11.5, 0, 0, 1, 2.5, 0, 0, 0, 1]);
+    const tm = await maskOf([30, 30, 12], turned, (i) => 1 + (i % 2));
+    const tc = roiCoverage(tm, regionVoxels(tm, 2), GRID);
+    expect(Math.abs(at(tc, [1, 1, 0]) - 0.5)).toBeLessThan(0.05);
+  });
+
   it("covers nothing for a mask outside the grid", async () => {
     const far = new Float64Array([1, 0, 0, 500, 0, 1, 0, 500, 0, 0, 1, 500, 0, 0, 0, 1]);
     const mask = await maskOf([4, 4, 4], far, () => 1);

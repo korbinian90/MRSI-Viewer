@@ -52,17 +52,40 @@ export function regionVoxels(mask: RoiMask, label: number | null): Uint8Array {
   return out;
 }
 
-/** Sub-samples per grid voxel edge: about two per mask voxel, 2 to 8. */
+/** Sub-samples per grid voxel edge: three per mask voxel, 4 to 24. */
 function samplesAlong(toMask: Float64Array, axis: number): number {
   const len = Math.hypot(toMask[axis], toMask[4 + axis], toMask[8 + axis]);
-  return Math.min(8, Math.max(2, Math.ceil(2 * len)));
+  return Math.min(24, Math.max(4, Math.ceil(3 * len)));
+}
+
+/** For grid axes that run along mask axes (in any order or sense), the mask
+ *  axis of each grid axis; null for an oblique pair of grids. */
+function alignedAxes(toMask: Float64Array): number[] | null {
+  const rows: number[] = [];
+  for (let a = 0; a < 3; a++) {
+    const col = [toMask[a], toMask[4 + a], toMask[8 + a]];
+    const len = Math.hypot(...col);
+    const on = col.map((v, r) => (Math.abs(v) > 1e-6 * len ? r : -1)).filter((r) => r >= 0);
+    if (on.length !== 1 || rows.includes(on[0])) return null;
+    rows.push(on[0]);
+  }
+  return rows;
+}
+
+/** The overlap of [lo, hi] with each mask voxel [i - 0.5, i + 0.5] along an axis of `n` voxels. */
+function overlaps(lo: number, hi: number, n: number): { from: number; w: number[] } {
+  const from = Math.max(0, Math.round(lo));
+  const to = Math.min(n - 1, Math.round(hi));
+  const w: number[] = [];
+  for (let i = from; i <= to; i++) w.push(Math.max(0, Math.min(hi, i + 0.5) - Math.max(lo, i - 0.5)));
+  return { from, w };
 }
 
 /**
- * The fraction of each `grid` voxel's volume the region covers, x fastest:
- * each voxel is sampled on a regular sub-grid whose points take the region's
- * value at their nearest mask voxel. A mask on the grid itself gives exactly
- * 0 or 1.
+ * The fraction of each `grid` voxel's volume the region covers, x fastest.
+ * Exact when the grids' axes run along each other; for an oblique mask each
+ * voxel is sampled on a regular sub-grid of about three points per mask voxel,
+ * each taking the region's value at its nearest mask voxel.
  */
 export function roiCoverage(mask: RoiMask, region: Uint8Array, grid: Grid): Float32Array {
   const [X, Y, Z] = grid.dims;
@@ -100,6 +123,29 @@ export function roiCoverage(mask: RoiMask, region: Uint8Array, grid: Grid): Floa
   }
   const from = glo.map((v) => Math.max(0, Math.floor(v + 0.5)));
   const to = ghi.map((v, a) => Math.min(grid.dims[a] - 1, Math.ceil(v - 0.5)));
+
+  const aligned = alignedAxes(toMask);
+  if (aligned) {
+    // Half the grid voxel's extent along each mask axis.
+    const half = [0, 0, 0];
+    aligned.forEach((r, a) => (half[r] = Math.abs(toMask[r * 4 + a]) / 2));
+    const volume = 8 * half[0] * half[1] * half[2];
+    for (let z = from[2]; z <= to[2]; z++)
+      for (let y = from[1]; y <= to[1]; y++)
+        for (let x = from[0]; x <= to[0]; x++) {
+          const c = applyAffine(toMask, [x, y, z]);
+          const [oi, oj, ok] = [0, 1, 2].map((r) => overlaps(c[r] - half[r], c[r] + half[r], mask.dims[r]));
+          let sum = 0;
+          for (let k = 0; k < ok.w.length; k++)
+            for (let j = 0; j < oj.w.length; j++) {
+              const row = ((ok.from + k) * my + oj.from + j) * mx + oi.from;
+              const wjk = ok.w[k] * oj.w[j];
+              for (let i = 0; i < oi.w.length; i++) if (region[row + i]) sum += wjk * oi.w[i];
+            }
+          out[(z * Y + y) * X + x] = sum / volume;
+        }
+    return out;
+  }
 
   // Sample offsets inside a voxel, already in mask index units.
   const n = [0, 1, 2].map((a) => samplesAlong(toMask, a));
