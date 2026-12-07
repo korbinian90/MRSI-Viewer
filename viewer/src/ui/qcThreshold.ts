@@ -116,7 +116,10 @@ export function qcCut(
     const v = data[i];
     if (!(Number.isFinite(v) && v !== 0)) continue;
     withData++;
-    const pass = limits.every((l, k) => passesLimit(l.criterion, samples[k][i] / l.read.per, l.limit));
+    // A zero is the pipeline's "not fitted", as in storedValueAt: no value, which fails.
+    const pass = limits.every(
+      (l, k) => samples[k][i] !== 0 && passesLimit(l.criterion, samples[k][i] / l.read.per, l.limit),
+    );
     state[i] = pass ? KEPT : EXCLUDED;
     if (pass) kept++;
   }

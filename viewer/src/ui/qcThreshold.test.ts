@@ -113,6 +113,13 @@ describe("qcCut", () => {
     expect(fmtCoverage(cut)).toBe("1 of 3 voxels (33 %)");
   });
 
+  it("counts a zero in a criterion map as no value, which fails", () => {
+    const cut = qcCut([5, 5, 0, 0], [4, 1, 1], IDENTITY, [
+      { criterion: "crlb", read: criterion([0, 10, 0, 0], 1, "%"), limit: 20 },
+    ]);
+    expect(Array.from(cut.state)).toEqual([EXCLUDED, KEPT, NO_DATA, NO_DATA]);
+  });
+
   it("reads a criterion map on another grid of the same place by position", () => {
     // The criterion map has 2 mm voxels: map voxel i sits at x = 2i.
     const coarse: FieldMap = {
