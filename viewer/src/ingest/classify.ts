@@ -783,7 +783,48 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
   // intermediates must not open ahead of its results. The rank counts kinds,
   // not files, and the sort is stable, so studies with the same kinds of data
   // keep the order they were listed in.
-  return packages.sort((a, b) => studyRank(b) - studyRank(a));
+  return combineParts(packages, classified).sort((a, b) => studyRank(b) - studyRank(a));
+}
+
+/** The first folder of each path, "" for a loose file: the items a selection was made of. */
+function selectionRoots(classified: ClassifiedFile[]): Set<string> {
+  return new Set(classified.map((cf) => (cf.file.webkitRelativePath || "").split("/").slice(0, -1)[0] ?? ""));
+}
+
+/** The series a package holds, by category, name and repetition. */
+function seriesKeys(pkg: StudyPackage): Set<string> {
+  return new Set(
+    pkg.files
+      .filter((cf) => cf.category !== "ignored")
+      .map((cf) => `${cf.category}:${cf.arrayName ?? cf.file.name}:${repetitionFolder(cf.file)}`),
+  );
+}
+
+/** A FIRE run's intermediates, `steps/rep_N/`: never a part of a results study. */
+const isIntermediate = (pkg: StudyPackage) =>
+  pkg.files.some((cf) => /(?:^|\/)steps\/rep_\d+\//.test(cf.file.webkitRelativePath || ""));
+
+/**
+ * A selection of several folders or files (the maps folder, the spectra and an
+ * anatomical folder, dropped together) is one study when its packages complement
+ * each other: no series is in two of them, and their DICOMs name at most one
+ * StudyInstanceUID. Several whole studies overlap, and stay studies of their own.
+ */
+function combineParts(packages: StudyPackage[], classified: ClassifiedFile[]): StudyPackage[] {
+  if (selectionRoots(classified).size < 2) return packages;
+  const parts = packages.filter((pkg) => !isIntermediate(pkg));
+  if (parts.length < 2) return packages;
+  const seen = new Set<string>();
+  for (const pkg of parts) {
+    for (const key of seriesKeys(pkg)) {
+      if (seen.has(key)) return packages;
+      seen.add(key);
+    }
+  }
+  const files = parts.flatMap((p) => p.files);
+  if (distinct(files, (cf) => cf.studyInstanceUid).size > 1) return packages;
+  const combined: StudyPackage = { id: parts[0].id, name: parts.map((p) => p.name).join(" + "), files };
+  return [combined, ...packages.filter(isIntermediate)];
 }
 
 /** 2 for anything with spectra (LCModel coords included), else 1 for maps.

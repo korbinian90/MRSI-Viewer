@@ -52,3 +52,9 @@ export async function addToStudy(existing: ClassifiedFile[], added: File[]): Pro
     duplicates: added.length - fresh.length,
   };
 }
+
+/** The folders and loose files a selection was made of, for the status line. */
+export function selectionLabel(files: File[]): string {
+  const roots = new Set(files.map((f) => (f.webkitRelativePath || "").split("/").slice(0, -1)[0] || "(files)"));
+  return [...roots].join(" + ");
+}

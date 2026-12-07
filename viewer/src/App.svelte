@@ -67,7 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
-  import { addToStudy } from "./ingest/studyParts";
+  import { addToStudy, selectionLabel } from "./ingest/studyParts";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -537,7 +537,7 @@
   async function loadFiles(files: File[]): Promise<void> {
     if (files.length === 0) return;
 
-    folderName = files[0].webkitRelativePath.split("/")[0] || "(root)";
+    folderName = selectionLabel(files);
     studies = [];
     selectedStudyIndex = 0;
     anatomical = null;
@@ -1838,10 +1838,10 @@
         {#if DRAG_DROP_ENABLED}
           <p class="hint">
             {#if studyGroup}
-              Or drag a folder here — drop on the <b>left</b> to replace, the
+              Or drag folders or files here: drop on the <b>left</b> to replace, the
               <b>right</b> to add.
             {:else}
-              …or drag a study folder anywhere in this box.
+              …or drag a study folder, or several of its folders and files, anywhere in this box.
             {/if}
           </p>
         {/if}

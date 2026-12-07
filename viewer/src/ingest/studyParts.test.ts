@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { classify, group, groupFilesByStudy, type ClassifiedFile, type ClassifiedStudy } from "./classify";
-import { addToStudy, sameFile } from "./studyParts";
+import { addToStudy, sameFile, selectionLabel } from "./studyParts";
 import { ascii, bytes, el, elLong, fileFromBytes, part10 } from "./dicomFixture";
 import { writeMatFile } from "./matfileFixture";
 
@@ -117,6 +117,18 @@ describe("a Part1 run loaded in parts", () => {
     }
   });
 
+  it("names every part as the whole run does when they are dropped together", async () => {
+    const whole = await wholeRun();
+    const drop = [
+      ...mapFolder("Orig_SpatialRegu"),
+      ...mapFolder("Orig_PHIVE"),
+      ...specMaps(true),
+      parameters("Parameters.mat"),
+    ];
+    const parts = placement(group(await load(drop)));
+    for (const [where, name] of parts) expect([where, name]).toEqual([where, whole.get(where)]);
+  });
+
   it("takes the maps folder chosen on its own as the run's maps", async () => {
     const g = group(await load(RUN.map((p) => file(p))));
     expect([...g.spectra.keys()].sort()).toEqual(["Fits_phive", "Fits_spreg", "Spectra"]);
@@ -150,11 +162,67 @@ describe("a Part1 run loaded in parts", () => {
   });
 });
 
+describe("several folders dropped together", () => {
+  it("are one study when they complement each other", async () => {
+    const pkgs = groupFilesByStudy(
+      await classify([
+        file("maps/NAA_walrus.nii.gz"),
+        file("SpecMAP/Spectra.nii.gz"),
+        file("SpecMAP/Spectra.grid.json"),
+        mp2rage("MP2RAGE/UNI/IM_0001.dcm"),
+      ]),
+    );
+    expect(pkgs.map((p) => p.name)).toEqual(["maps + SpecMAP + MP2RAGE"]);
+    const g = group(pkgs[0].files);
+    expect([...g.maps.keys()]).toEqual(["NAA_walrus"]);
+    expect([...g.spectra.keys()]).toEqual(["Spectra"]);
+    expect([...g.anatomicals.keys()]).toEqual(["UNI_Images"]);
+  });
+
+  it("are one study when they are the repetitions of one run", async () => {
+    const pkgs = groupFilesByStudy(
+      await classify([file("rep_1/Spectra.nii.gz"), file("rep_2/Spectra.nii.gz"), file("rep_1/NAA.nii.gz")]),
+    );
+    expect(pkgs).toHaveLength(1);
+  });
+
+  it("stay several studies when each is a whole study", async () => {
+    const pkgs = groupFilesByStudy(
+      await classify([
+        file("sub-01/rep_1/Spectra.nii.gz"),
+        file("sub-01/rep_1/NAA.nii.gz"),
+        file("sub-02/rep_1/Spectra.nii.gz"),
+        file("sub-02/rep_1/NAA.nii.gz"),
+      ]),
+    );
+    expect(pkgs.map((p) => p.name).sort()).toEqual(["sub-01", "sub-02"]);
+  });
+
+  it("stay several studies when their DICOMs name different studies", async () => {
+    const pkgs = groupFilesByStudy(
+      await classify([file("maps/NAA.nii.gz"), mp2rage("a/UNI/IM_1.dcm", "1.2.3"), mp2rage("b/UNI/IM_1.dcm", "1.2.4")]),
+    );
+    expect(pkgs.length).toBeGreaterThan(1);
+  });
+
+  it("leave a single folder's studies as they were", async () => {
+    const pkgs = groupFilesByStudy(await classify([file("all/a/x/NAA.nii.gz"), file("all/b/x/Spectra.nii.gz")]));
+    expect(pkgs.map((p) => p.name).sort()).toEqual(["a", "b"]);
+  });
+});
+
 describe("sameFile", () => {
   it("knows a file chosen again by name, size, time and folder", () => {
     expect(sameFile(file("a/maps/NAA.nii.gz"), file("maps/NAA.nii.gz"))).toBe(true);
     expect(sameFile(file("maps/NAA.nii.gz"), file("", "NAA.nii.gz"))).toBe(true);
     expect(sameFile(file("Orig_PHIVE/NAA.nii.gz"), file("Orig_SpatialRegu/NAA.nii.gz"))).toBe(false);
     expect(sameFile(file("maps/NAA.nii.gz"), file("maps/NAA.nii.gz", undefined, "x"))).toBe(false);
+  });
+});
+
+describe("selectionLabel", () => {
+  it("names the folders a selection was made of", () => {
+    expect(selectionLabel([file("maps/a.nii"), file("maps/Orig/b.nii"), file("SpecMAP/c.nii")])).toBe("maps + SpecMAP");
+    expect(selectionLabel([file("", "a.nii"), file("", "b.nii")])).toBe("(files)");
   });
 });
