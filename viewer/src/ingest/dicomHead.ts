@@ -10,7 +10,7 @@ export function isDicom(header: Uint8Array): boolean {
     header[128] === 0x44 && // 'D'
     header[129] === 0x49 && // 'I'
     header[130] === 0x43 && // 'C'
-    header[131] === 0x4d    // 'M'
+    header[131] === 0x4d // 'M'
   );
 }
 
@@ -69,10 +69,7 @@ export function extractSdiXml(inner: DataSet | undefined): string | null {
   if (!child) return null;
   const xmlEl = child.elements[xmlTag];
   if (!xmlEl) return null;
-  const bytes = child.byteArray.subarray(
-    xmlEl.dataOffset,
-    xmlEl.dataOffset + xmlEl.length,
-  );
+  const bytes = child.byteArray.subarray(xmlEl.dataOffset, xmlEl.dataOffset + xmlEl.length);
   try {
     return new TextDecoder("utf-8").decode(bytes);
   } catch {

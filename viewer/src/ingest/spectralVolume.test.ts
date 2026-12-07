@@ -158,7 +158,10 @@ describe("buildSpectralVolume", () => {
     const { data } = await volumeData(vol.file);
     for (let x = 0; x < 2; x++) {
       const s = await voxelSpectrum(cube, x, 0, 0);
-      const peak = s.real.reduce((best, _v, k) => (Math.hypot(s.real[k], s.imag[k]) > Math.hypot(s.real[best], s.imag[best]) ? k : best), 0);
+      const peak = s.real.reduce(
+        (best, _v, k) => (Math.hypot(s.real[k], s.imag[k]) > Math.hypot(s.real[best], s.imag[best]) ? k : best),
+        0,
+      );
       const frames = Array.from({ length: 8 }, (_, k) => data[k * 2 + x]);
       expect(frames.indexOf(Math.max(...frames))).toBe(peak);
       expect(frames[peak]).toBeCloseTo(8, 4);

@@ -110,10 +110,7 @@
           time: false,
           auto: false,
           dir: -1,
-          range: () => [
-            Math.min(ppmRange[0], ppmRange[1]),
-            Math.max(ppmRange[0], ppmRange[1]),
-          ],
+          range: () => [Math.min(ppmRange[0], ppmRange[1]), Math.max(ppmRange[0], ppmRange[1])],
         },
         y: {
           auto: yRange == null,
@@ -121,17 +118,18 @@
           // already includes whatever margin the caller wants). Otherwise
           // auto-scale with 10% padding when data is present; tidy [-1, 1]
           // fallback for the empty placeholder.
-          range: yRange != null
-            ? () => [yRange[0], yRange[1]]
-            : (_u, dataMin, dataMax) => {
-                if (dataMin == null || dataMax == null) return [-1, 1];
-                if (dataMin === dataMax) {
-                  const d = Math.abs(dataMin) || 1;
-                  return [dataMin - d, dataMax + d];
-                }
-                const pad = (dataMax - dataMin) * 0.1;
-                return [dataMin - pad, dataMax + pad];
-              },
+          range:
+            yRange != null
+              ? () => [yRange[0], yRange[1]]
+              : (_u, dataMin, dataMax) => {
+                  if (dataMin == null || dataMax == null) return [-1, 1];
+                  if (dataMin === dataMax) {
+                    const d = Math.abs(dataMin) || 1;
+                    return [dataMin - d, dataMax + d];
+                  }
+                  const pad = (dataMax - dataMin) * 0.1;
+                  return [dataMin - pad, dataMax + pad];
+                },
         },
       },
       axes: [
@@ -370,7 +368,6 @@
     return v == null ? "—" : formatSignal(v);
   }
 
-
   /** Two-point placeholder so the empty plot still draws axes + grid, with
    *  no traces — the y.range fallback in buildOptions gives a neutral
    *  [-1, 1] view until real data arrives. */
@@ -384,11 +381,7 @@
     cancelBandDrag?.();
     plot?.destroy();
     const { clientWidth, clientHeight } = container;
-    plot = new uPlot(
-      buildOptions(clientWidth || 600, clientHeight || 300, drawn),
-      data,
-      container,
-    );
+    plot = new uPlot(buildOptions(clientWidth || 600, clientHeight || 300, drawn), data, container);
     // The first draw ran inside the constructor, before `plot` was set.
     placeMarker(plot);
     placeBand(plot);
@@ -447,7 +440,9 @@
       ctx.fillStyle = PLOT_COLOURS[theme].bg;
       ctx.fillRect(0, 0, out.width, out.height);
       ctx.drawImage(src, 0, 0);
-      out.toBlob((b) => { if (b) downloadBlob(b, `${baseFilename()}.png`); }, "image/png");
+      out.toBlob((b) => {
+        if (b) downloadBlob(b, `${baseFilename()}.png`);
+      }, "image/png");
       return;
     }
 
@@ -462,7 +457,14 @@
     document.body.appendChild(off);
     const drawn = drawnTraces();
     const tmpOpts = buildOptions(baseW * scale, baseH * scale, drawn);
-    const tmp = new uPlot(tmpOpts, dataArrays(ppm, drawn.map((t) => t.data)) as unknown as uPlot.AlignedData, off);
+    const tmp = new uPlot(
+      tmpOpts,
+      dataArrays(
+        ppm,
+        drawn.map((t) => t.data),
+      ) as unknown as uPlot.AlignedData,
+      off,
+    );
     const src = off.querySelector("canvas") as HTMLCanvasElement | null;
     if (!src) {
       tmp.destroy();
@@ -597,11 +599,14 @@
     // Force the effect to subscribe to every figure option that's read
     // inside buildOptions / drawAnnotations via closure — Svelte 5 only
     // tracks state read directly inside the effect body.
-    void ppmRange[0]; void ppmRange[1];
-    void (yRange && (yRange[0] + yRange[1]));
+    void ppmRange[0];
+    void ppmRange[1];
+    void (yRange && yRange[0] + yRange[1]);
     void theme;
-    void refs; void showZeroLine;
-    void lineWidth; void fontSize;
+    void refs;
+    void showZeroLine;
+    void lineWidth;
+    void fontSize;
     void traces;
     const drawn = drawnTraces();
     if (!ppm || drawn.length === 0) {
@@ -617,7 +622,13 @@
     // Real data — rebuild with the actual traces. We always rebuild rather
     // than setData because uPlot's y-axis can get stuck in `u-off` state
     // when transitioning from all-null traces.
-    buildPlot(dataArrays(ppm, drawn.map((t) => t.data)) as unknown as uPlot.AlignedData, drawn);
+    buildPlot(
+      dataArrays(
+        ppm,
+        drawn.map((t) => t.data),
+      ) as unknown as uPlot.AlignedData,
+      drawn,
+    );
     showingData = true;
   });
 </script>
@@ -641,15 +652,23 @@
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         title="Download the current spectrum as PNG / SVG / PDF, or as a Python script that draws it"
-      >SAVE ▾</button>
+      >
+        SAVE ▾
+      </button>
       {#if menuOpen}
         <div class="save-menu" role="menu">
           <button type="button" role="menuitem" onclick={() => onSave("png")}>
             PNG <span class="meta">{pngScale}× DPI</span>
           </button>
-          <button type="button" role="menuitem" onclick={() => onSave("svg")}>SVG <span class="meta">vector</span></button>
-          <button type="button" role="menuitem" onclick={() => onSave("pdf")}>PDF <span class="meta">via print</span></button>
-          <button type="button" role="menuitem" onclick={() => onSave("py")}>Python <span class="meta">matplotlib</span></button>
+          <button type="button" role="menuitem" onclick={() => onSave("svg")}>
+            SVG <span class="meta">vector</span>
+          </button>
+          <button type="button" role="menuitem" onclick={() => onSave("pdf")}>
+            PDF <span class="meta">via print</span>
+          </button>
+          <button type="button" role="menuitem" onclick={() => onSave("py")}>
+            Python <span class="meta">matplotlib</span>
+          </button>
         </div>
       {/if}
     </div>
@@ -689,7 +708,9 @@
     title={(onPpmClick ? "Click to show the image at that ppm; the arrow keys then step one point. " : "") +
       (onPpmBand && bandMode
         ? "Drag sideways to show the area of that band as the image; drag its edges to resize it, its middle to move it. Shift-drag zooms; double-click resets the zoom."
-        : (onPpmBand ? "Shift-drag sideways to show the area of that band as the image; drag its edges to resize it. " : "") +
+        : (onPpmBand
+            ? "Shift-drag sideways to show the area of that band as the image; drag its edges to resize it. "
+            : "") +
           "Drag sideways to zoom the ppm range, up or down to zoom the signal axis; double-click to reset both.")}
   ></div>
 </div>
@@ -702,11 +723,12 @@
   onkeyup={(e) => (shiftHeld = e.shiftKey)}
   onblur={() => (shiftHeld = false)}
   onclick={(e) => {
-  if (!menuOpen) return;
-  const target = e.target as HTMLElement | null;
-  if (target && target.closest('.save-wrap')) return;
-  menuOpen = false;
-}} />
+    if (!menuOpen) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest(".save-wrap")) return;
+    menuOpen = false;
+  }}
+/>
 
 <style>
   .spectrum {
@@ -725,9 +747,15 @@
     background: #ffffff;
     color: #222;
   }
-  .spectrum.light .label { color: #222; }
-  .spectrum.light .voxel { color: #1f77b4; }
-  .spectrum.light .hint  { color: #777; }
+  .spectrum.light .label {
+    color: #222;
+  }
+  .spectrum.light .voxel {
+    color: #1f77b4;
+  }
+  .spectrum.light .hint {
+    color: #777;
+  }
   .spectrum.light .save {
     background: #fff;
     border-color: #bbb;
@@ -751,11 +779,24 @@
     font-size: 0.85rem;
     gap: 0.5rem;
   }
-  .label { color: #ccc; font-weight: 600; }
-  .voxel { color: #6bd; font-family: ui-monospace, monospace; }
-  .title { color: #eee; font-weight: 600; }
-  .spectrum.light .title { color: #111; }
-  .hint  { color: #666; }
+  .label {
+    color: #ccc;
+    font-weight: 600;
+  }
+  .voxel {
+    color: #6bd;
+    font-family: ui-monospace, monospace;
+  }
+  .title {
+    color: #eee;
+    font-weight: 600;
+  }
+  .spectrum.light .title {
+    color: #111;
+  }
+  .hint {
+    color: #666;
+  }
   .save-wrap {
     margin-left: auto;
     position: relative;
@@ -773,8 +814,14 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
-  .save:hover:not(:disabled) { color: #fff; border-color: #555; }
-  .save:disabled { opacity: 0.4; cursor: default; }
+  .save:hover:not(:disabled) {
+    color: #fff;
+    border-color: #555;
+  }
+  .save:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
   /* Dropdown menu — absolutely positioned under the SAVE button. Pinned
    * to the right so it doesn't escape the panel on narrow layouts. */
   .save-menu {
@@ -807,16 +854,29 @@
     align-items: baseline;
     gap: 0.5rem;
   }
-  .save-menu button:hover { background: #2d2d2d; color: #fff; }
-  .save-menu .meta { color: #777; font-size: 0.7rem; }
+  .save-menu button:hover {
+    background: #2d2d2d;
+    color: #fff;
+  }
+  .save-menu .meta {
+    color: #777;
+    font-size: 0.7rem;
+  }
   .spectrum.light .save-menu {
     background: #fff;
     border-color: #bbb;
     box-shadow: 0 6px 14px rgba(0, 0, 0, 0.18);
   }
-  .spectrum.light .save-menu button { color: #222; }
-  .spectrum.light .save-menu button:hover { background: #eee; color: #000; }
-  .spectrum.light .save-menu .meta { color: #888; }
+  .spectrum.light .save-menu button {
+    color: #222;
+  }
+  .spectrum.light .save-menu button:hover {
+    background: #eee;
+    color: #000;
+  }
+  .spectrum.light .save-menu .meta {
+    color: #888;
+  }
   .plot {
     flex: 1 1 0;
     min-height: 0;

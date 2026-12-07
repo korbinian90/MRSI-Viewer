@@ -89,7 +89,9 @@ describe("transformNifti", () => {
     const dv = new DataView(buf);
     dv.setInt16(252, 2, true); // qform_code above the sform's 1
     dv.setFloat32(268, 100, true); // qoffset_x
-    const h = parseNifti1Header(transformNifti(buf, new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])));
+    const h = parseNifti1Header(
+      transformNifti(buf, new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])),
+    );
     // The qform: no rotation, the voxel sizes, the offset.
     expect(Array.from(h.affine)).toEqual([2, 0, 0, 100, 0, 3, 0, 0, 0, 0, 4, 0, 0, 0, 0, 1]);
   });
@@ -104,7 +106,9 @@ describe("transformNifti", () => {
     [1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7].forEach((v, i) => dv.setFloat64(400 + i * 8, v, true));
     const m = new Float64Array([0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     const out = new DataView(transformNifti(buf, m));
-    expect(Array.from({ length: 12 }, (_, i) => out.getFloat64(400 + i * 8, true))).toEqual([0, -1, 0, -6, 1, 0, 0, 5, 0, 0, 1, 7]);
+    expect(Array.from({ length: 12 }, (_, i) => out.getFloat64(400 + i * 8, true))).toEqual([
+      0, -1, 0, -6, 1, 0, 0, 5, 0, 0, 1, 7,
+    ]);
     expect([out.getInt32(344, true), out.getInt32(348, true)]).toEqual([0, 2]);
   });
 });

@@ -15,7 +15,10 @@ export interface PlotTrace {
 
 /** The traces in drawing order: by layer, keeping the given order within one. */
 export function drawOrder<T extends { layer: number }>(traces: T[]): T[] {
-  return traces.map((t, i) => [t, i] as const).sort((a, b) => a[0].layer - b[0].layer || a[1] - b[1]).map(([t]) => t);
+  return traces
+    .map((t, i) => [t, i] as const)
+    .sort((a, b) => a[0].layer - b[0].layer || a[1] - b[1])
+    .map(([t]) => t);
 }
 
 /** Orient one voxel's traces into uPlot columns: the ppm axis, then one column per trace.
@@ -25,7 +28,10 @@ export function drawOrder<T extends { layer: number }>(traces: T[]): T[] {
  * DICOM path and ascending from the NIfTI one, so the order is decided
  * from the data rather than assumed.
  */
-export function dataArrays(ppm: Float32Array, traces: (Float32Array | undefined)[]): [number[], ...(number | null)[][]] {
+export function dataArrays(
+  ppm: Float32Array,
+  traces: (Float32Array | undefined)[],
+): [number[], ...(number | null)[][]] {
   const n = ppm.length;
   const flip = n > 1 && ppm[0] > ppm[n - 1];
   const src = (i: number) => (flip ? n - 1 - i : i);

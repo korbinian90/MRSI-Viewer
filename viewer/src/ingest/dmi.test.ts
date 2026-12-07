@@ -29,8 +29,7 @@ function makeComplexNifti(
   dv.setFloat32(108, HDR, true); // vox_offset
   dv.setInt16(254, 1, true); // sform_code
   if (srow) {
-    for (let r = 0; r < 3; r++)
-      for (let c = 0; c < 4; c++) dv.setFloat32(280 + r * 16 + c * 4, srow[r][c], true);
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) dv.setFloat32(280 + r * 16 + c * 4, srow[r][c], true);
   } else {
     dv.setFloat32(280, 1, true); // srow_x diag
     dv.setFloat32(296 + 4, 1, true); // srow_y diag
@@ -66,9 +65,7 @@ describe("dmi loader", () => {
 
   it("zero-fills T to a power of two and reorders per voxel", async () => {
     // Only voxel (1,0,1) carries a signal: FID = [1, 2, 3] (real).
-    const nii = makeComplexNifti(2, 2, 2, 3, (x, y, z, t) =>
-      x === 1 && y === 0 && z === 1 ? [t + 1, 0] : [0, 0],
-    );
+    const nii = makeComplexNifti(2, 2, 2, 3, (x, y, z, t) => (x === 1 && y === 0 && z === 1 ? [t + 1, 0] : [0, 0]));
     const { cube, baseImage } = await loadDmi(nii, META, "DMI");
     expect(cube.shape).toEqual([2, 2, 2, 4]); // 3 -> next pow2 4
     expect(cube.spectralWidthHz).toBe(250);
@@ -104,9 +101,7 @@ describe("gzipped NIfTI (.nii.gz)", () => {
   it("loads a gzipped complex cube the same as the uncompressed one", async () => {
     // The pipeline writes .nii.gz, so this is the only shape the offline
     // pipeline ever produces. Parsing the raw bytes yields "bad sizeof_hdr".
-    const plain = makeComplexNifti(2, 2, 2, 3, (x, y, z, t) =>
-      x === 1 && y === 0 && z === 1 ? [t + 1, 0] : [0, 0],
-    );
+    const plain = makeComplexNifti(2, 2, 2, 3, (x, y, z, t) => (x === 1 && y === 0 && z === 1 ? [t + 1, 0] : [0, 0]));
     const gz = new File([await gzip(await plain.arrayBuffer())], "Spectra.nii.gz");
 
     const { cube } = await loadDmi(gz, META, "Spectra");
@@ -166,7 +161,13 @@ describe("voxel picking must land on the voxel that is drawn", () => {
     // Substituting a diagonal affine mirrored X: (12,37) read back as (51,37).
     expect(mmToCube(cube, mmOf(12, 37))).toEqual([12, 37, 0]);
     expect(mmToCube(cube, mmOf(51, 33))).toEqual([51, 33, 0]);
-    for (const [x, y] of [[0, 0], [63, 0], [0, 63], [63, 63], [24, 24]]) {
+    for (const [x, y] of [
+      [0, 0],
+      [63, 0],
+      [0, 63],
+      [63, 63],
+      [24, 24],
+    ]) {
       expect(mmToCube(cube, mmOf(x, y))?.map((v) => v + 0)).toEqual([x, y, 0]);
     }
   });
@@ -272,9 +273,7 @@ describe("readNiftiMrsHeader", () => {
       SpectrometerFrequency: [297.22],
       ResonantNucleus: ["1H"],
       ConversionMethod: "deepMRSI",
-      ProcessingApplied: [
-        { Program: "deepMRSI", Version: "0.1", Method: "Coil combination", Details: "MUSICAL" },
-      ],
+      ProcessingApplied: [{ Program: "deepMRSI", Version: "0.1", Method: "Coil combination", Details: "MUSICAL" }],
     });
     const payload = new TextEncoder().encode(json);
     const esize = Math.ceil((8 + payload.length) / 16) * 16;

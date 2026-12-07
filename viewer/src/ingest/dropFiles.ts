@@ -36,10 +36,7 @@ interface FileEntryLike {
   file(onSuccess: (f: File) => void, onError?: (e: unknown) => void): void;
 }
 interface DirReaderLike {
-  readEntries(
-    onSuccess: (entries: EntryLike[]) => void,
-    onError?: (e: unknown) => void,
-  ): void;
+  readEntries(onSuccess: (entries: EntryLike[]) => void, onError?: (e: unknown) => void): void;
 }
 interface DirEntryLike {
   isFile?: boolean;
@@ -50,10 +47,7 @@ interface DirEntryLike {
 type EntryLike = FileEntryLike | DirEntryLike;
 
 function isDir(entry: EntryLike): entry is DirEntryLike {
-  return (
-    entry.isDirectory === true ||
-    typeof (entry as DirEntryLike).createReader === "function"
-  );
+  return entry.isDirectory === true || typeof (entry as DirEntryLike).createReader === "function";
 }
 
 function entryFile(entry: FileEntryLike): Promise<File> {
@@ -69,9 +63,7 @@ function readBatch(reader: DirReaderLike): Promise<EntryLike[]> {
  * `webkitRelativePath` mirrored from its entry `fullPath`. Pure over the
  * structural entry interface above, so tests can drive it with fakes.
  */
-export async function collectFilesFromEntries(
-  entries: EntryLike[],
-): Promise<File[]> {
+export async function collectFilesFromEntries(entries: EntryLike[]): Promise<File[]> {
   const out: File[] = [];
   for (const entry of entries) {
     if (isDir(entry)) {

@@ -30,7 +30,10 @@ export function peakMarkers(nucleus: Nucleus): readonly PeakMarker[] {
   return nucleus === "2H" ? DEUTERIUM_PEAKS : METABOLITE_REFS;
 }
 
-export const PLOT_COLOURS: Record<Theme, { bg: string; axis: string; grid: string; text: string; zero: string; ref: string; refLabel: string }> = {
+export const PLOT_COLOURS: Record<
+  Theme,
+  { bg: string; axis: string; grid: string; text: string; zero: string; ref: string; refLabel: string }
+> = {
   dark: { bg: "#1a1a1a", axis: "#999", grid: "#222", text: "#ccc", zero: "#666", ref: "#555", refLabel: "#aaa" },
   light: { bg: "#ffffff", axis: "#222", grid: "#dddddd", text: "#222", zero: "#aaa", ref: "#888", refLabel: "#444" },
 };

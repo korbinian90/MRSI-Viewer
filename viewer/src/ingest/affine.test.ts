@@ -2,12 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyAffine, centredAffine, invertAffine4, nearestVoxel } from "./affine";
 
 describe("affine", () => {
-  const oblique = new Float64Array([
-    -2.9, 0.4, 0.1, 90,
-    0.3, 3.1, -0.2, -110,
-    0.05, 0.2, 4.4, -40,
-    0, 0, 0, 1,
-  ]);
+  const oblique = new Float64Array([-2.9, 0.4, 0.1, 90, 0.3, 3.1, -0.2, -110, 0.05, 0.2, 4.4, -40, 0, 0, 0, 1]);
 
   it("inverts an affine so a point maps back to itself", () => {
     const inv = invertAffine4(oblique)!;

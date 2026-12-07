@@ -24,27 +24,47 @@ export function multiplyAffine(a: Float64Array, b: Float64Array): Float64Array {
 
 /** The inverse affine, or null when M is singular. */
 export function invertAffine4(m: Float64Array): Float64Array | null {
-  const a = m[0], b = m[1], c = m[2];
-  const d = m[4], e = m[5], f = m[6];
-  const g = m[8], h = m[9], i = m[10];
+  const a = m[0],
+    b = m[1],
+    c = m[2];
+  const d = m[4],
+    e = m[5],
+    f = m[6];
+  const g = m[8],
+    h = m[9],
+    i = m[10];
   const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
   if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return null;
   const inv = 1 / det;
-  const A =  (e * i - f * h) * inv;
+  const A = (e * i - f * h) * inv;
   const B = -(b * i - c * h) * inv;
-  const C =  (b * f - c * e) * inv;
+  const C = (b * f - c * e) * inv;
   const D = -(d * i - f * g) * inv;
-  const E =  (a * i - c * g) * inv;
+  const E = (a * i - c * g) * inv;
   const F = -(a * f - c * d) * inv;
-  const G =  (d * h - e * g) * inv;
+  const G = (d * h - e * g) * inv;
   const H = -(a * h - b * g) * inv;
-  const I =  (a * e - b * d) * inv;
-  const tx = m[3], ty = m[7], tz = m[11];
+  const I = (a * e - b * d) * inv;
+  const tx = m[3],
+    ty = m[7],
+    tz = m[11];
   return new Float64Array([
-    A, B, C, -(A * tx + B * ty + C * tz),
-    D, E, F, -(D * tx + E * ty + F * tz),
-    G, H, I, -(G * tx + H * ty + I * tz),
-    0, 0, 0, 1,
+    A,
+    B,
+    C,
+    -(A * tx + B * ty + C * tz),
+    D,
+    E,
+    F,
+    -(D * tx + E * ty + F * tz),
+    G,
+    H,
+    I,
+    -(G * tx + H * ty + I * tz),
+    0,
+    0,
+    0,
+    1,
   ]);
 }
 
@@ -58,7 +78,11 @@ export function nearestVoxel(p: readonly number[], dims: readonly number[]): Vec
 
 /** An axis-aligned affine centred on the world origin: voxel size `voxelMm`
  *  along each axis, which runs towards -R, +A, +S by default. */
-export function centredAffine(dims: readonly number[], voxelMm: readonly number[], signs: Vec3 = [-1, 1, 1]): Float64Array {
+export function centredAffine(
+  dims: readonly number[],
+  voxelMm: readonly number[],
+  signs: Vec3 = [-1, 1, 1],
+): Float64Array {
   const a = new Float64Array(16);
   a[15] = 1;
   for (let i = 0; i < 3; i++) {

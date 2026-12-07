@@ -165,9 +165,10 @@ export function spectrumCatalog(names: Iterable<string>, fitterLabels: Record<Fi
     const fitter = (fs || null) as Fitter | null;
     const inGroup = grouped.filter((n) => groupKey(variantOf(n), fitterOf(n)) === g);
     const find = (k: SeriesKind) => inGroup.find((n) => kindOf(n) === k);
-    const parts = [fitter ? fitterLabels[fitter] : null, groupVariants.size > 1 ? VARIANT_LABELS[variant] : null].filter(
-      (p): p is string => !!p,
-    );
+    const parts = [
+      fitter ? fitterLabels[fitter] : null,
+      groupVariants.size > 1 ? VARIANT_LABELS[variant] : null,
+    ].filter((p): p is string => !!p);
     const label = (k: SeriesKind) => (parts.length > 0 ? `${KIND_LABEL[k]} (${parts.join(", ")})` : KIND_LABEL[k]);
     const slots = GROUP_SLOTS[gi];
     const full = fullOf(variant);

@@ -43,19 +43,19 @@ import {
 } from "./variants";
 
 export type FileCategory =
-  | "anatomical-dicom"   // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
-  | "map-dicom"          // EnhancedMRImage of a metabolite map / CRLB / ratio
+  | "anatomical-dicom" // T1/MPRAGE/PatrefImage/PrescanImage[_hom|_bet]
+  | "map-dicom" // EnhancedMRImage of a metabolite map / CRLB / ratio
   | "spectroscopy-dicom" // MRSpectroscopy SOP (Spectra/Fits/Baselines [+window/walrus/L2])
-  | "anatomical-nifti"   // *.nii(.gz) matching anatomical naming
-  | "map-nifti"          // *.nii(.gz) matching map naming
-  | "spectra-nifti"      // *.nii(.gz) matching spectra naming
-  | "nifti-mrs"          // *.mrs.nii.gz — NIfTI-MRS companion of a spectra series
-  | "grid-sidecar"       // *.grid.json
-  | "meta-json"          // meta.json at the study root
-  | "lcmodel-coord"      // LCModel <voxel>.coord: ppm axis, data, fit, baseline
-  | "lcmodel-table"      // LCModel <voxel>.table: the .coord's tables, no curves
-  | "lcmodel-params"     // Parameters.mat: the Part1 study's matrix and FOV
-  | "ignored";           // .ima / .IceHead / .evp / .IRIS / .dat / non-DICOM rubbish
+  | "anatomical-nifti" // *.nii(.gz) matching anatomical naming
+  | "map-nifti" // *.nii(.gz) matching map naming
+  | "spectra-nifti" // *.nii(.gz) matching spectra naming
+  | "nifti-mrs" // *.mrs.nii.gz — NIfTI-MRS companion of a spectra series
+  | "grid-sidecar" // *.grid.json
+  | "meta-json" // meta.json at the study root
+  | "lcmodel-coord" // LCModel <voxel>.coord: ppm axis, data, fit, baseline
+  | "lcmodel-table" // LCModel <voxel>.table: the .coord's tables, no curves
+  | "lcmodel-params" // Parameters.mat: the Part1 study's matrix and FOV
+  | "ignored"; // .ima / .IceHead / .evp / .IRIS / .dat / non-DICOM rubbish
 
 export interface ClassifiedFile {
   file: File;
@@ -128,8 +128,7 @@ const ICE_IMAGE = /^(?:PrescanImage|PatrefImage)$/;
 const STRUCTURAL_WORD = /(?:^|[^a-z0-9])(?:uni|inv[12]|t2w?|flair|swi)(?:$|[^a-z0-9])/i;
 /** A series name of the pipeline: a metabolite or field map, or any name with its suffixes. */
 const PIPELINE_MAP_NAME = new RegExp(
-  `^${MAP_FUNCTION_PATTERN}` +
-    `|(?:_crlb|_sd|${VARIANT_SUFFIX_PATTERN}|${FITTER_SUFFIX_PATTERN})(?:_|$)`,
+  `^${MAP_FUNCTION_PATTERN}` + `|(?:_crlb|_sd|${VARIANT_SUFFIX_PATTERN}|${FITTER_SUFFIX_PATTERN})(?:_|$)`,
 );
 
 const IGNORED_EXTENSIONS = new Set([
@@ -347,20 +346,14 @@ async function isComplexNifti(file: File): Promise<boolean> {
 
 function classifyDicomByName(file: File): ClassifiedFile | null {
   if (file.name.startsWith("EnhancedMRImage_")) {
-    const arrayName = file.name
-      .replace(ENHANCED_PREFIX, "")
-      .replace(TRAILING_NUMBER, "");
-    const category: FileCategory = ANATOMICAL_NAME_TOKENS.some((t) =>
-      arrayName.includes(t),
-    )
+    const arrayName = file.name.replace(ENHANCED_PREFIX, "").replace(TRAILING_NUMBER, "");
+    const category: FileCategory = ANATOMICAL_NAME_TOKENS.some((t) => arrayName.includes(t))
       ? "anatomical-dicom"
       : "map-dicom";
     return { file, category, arrayName };
   }
   if (file.name.startsWith("MRSpectroscopy_")) {
-    const stem = file.name
-      .replace(SPECTRO_PREFIX, "")
-      .replace(TRAILING_NUMBER, "");
+    const stem = file.name.replace(SPECTRO_PREFIX, "").replace(TRAILING_NUMBER, "");
     // Pin to the known suffix vocabulary so callers get "Spectra_walrus",
     // not "csi_fid_SampleCrt_v1_Dev_Spectra_walrus".
     const m = canonicalSpectraName(stem).match(SPECTRO_SUFFIX);
@@ -429,7 +422,6 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
   return { ...common, category: "ignored" };
 }
 
-
 function parentDirectory(file: File): string {
   const parts = (file.webkitRelativePath ?? "").split("/");
   return parts.length >= 2 ? parts[parts.length - 2] : "";
@@ -497,7 +489,11 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         break;
       case "map-dicom":
         if (isOtherScan(cf)) {
-          pushTo(study.anatomicals, cf.arrayName ?? "anatomical", { ...cf, category: "anatomical-dicom", otherScan: true });
+          pushTo(study.anatomicals, cf.arrayName ?? "anatomical", {
+            ...cf,
+            category: "anatomical-dicom",
+            otherScan: true,
+          });
           break;
         }
         pushTo(study.maps, cf.arrayName ?? "map", cf);
@@ -574,11 +570,13 @@ function nameImplicitVariant(study: ClassifiedStudy): void {
   const token = implicitVariantToken([...study.spectra.keys()], [...study.maps.keys()]);
   if (!token) return;
   const rename = <T>(m: Map<string, T>, applies: (name: string) => boolean, retag: (v: T, name: string) => T) =>
-    new Map([...m].map(([name, v]) => {
-      if (!applies(name)) return [name, v];
-      const named = withVariantToken(name, token);
-      return [named, retag(v, named)];
-    }));
+    new Map(
+      [...m].map(([name, v]) => {
+        if (!applies(name)) return [name, v];
+        const named = withVariantToken(name, token);
+        return [named, retag(v, named)];
+      }),
+    );
   const files = (list: ClassifiedFile[], name: string) => list.map((cf) => ({ ...cf, arrayName: name }));
   const fitterSeries = (n: string) => isFitterSeries(n) && variantOf(n) === "raw";
   study.spectra = rename(study.spectra, fitterSeries, files);
@@ -647,7 +645,10 @@ function splitFormats(series: Map<string, ClassifiedFile[]>): Map<string, Classi
     if (dicom.length === 0 || dicom.length === files.length) {
       out.set(name, files);
     } else {
-      out.set(name, files.filter((cf) => !isDicom(cf)));
+      out.set(
+        name,
+        files.filter((cf) => !isDicom(cf)),
+      );
       out.set(name + DICOM_TWIN, dicom);
     }
   }
@@ -714,7 +715,9 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
     // A folder of nothing readable (MINC masks, FIRE intermediates beside their
     // results) is not a study of its own, unless it is all there is.
     if (groups.size > 1 && files.every((cf) => cf.category === "ignored")) {
-      console.info(`[study] ${keyToDir.get(key) || key}: ${files.length} file(s), none readable, not listed as a study`);
+      console.info(
+        `[study] ${keyToDir.get(key) || key}: ${files.length} file(s), none readable, not listed as a study`,
+      );
       continue;
     }
     const dir = keyToDir.get(key) || "";
@@ -772,10 +775,7 @@ export interface StudyMatch {
 }
 
 /** Collect the distinct non-empty values of a field across classified files. */
-function distinct(
-  files: ClassifiedFile[],
-  pick: (cf: ClassifiedFile) => string | undefined,
-): Set<string> {
+function distinct(files: ClassifiedFile[], pick: (cf: ClassifiedFile) => string | undefined): Set<string> {
   const out = new Set<string>();
   for (const cf of files) {
     const v = pick(cf);
@@ -799,10 +799,7 @@ function intersects(a: Set<string>, b: Set<string>): boolean {
  *   (cannot be disproven — the normal case for DICOM+NIfTI combos). A differing
  *   PatientName on both sides downgrades this to "mismatch".
  */
-export function crossCheckStudy(
-  existing: ClassifiedFile[],
-  incoming: ClassifiedFile[],
-): StudyMatch {
+export function crossCheckStudy(existing: ClassifiedFile[], incoming: ClassifiedFile[]): StudyMatch {
   const exUids = distinct(existing, (cf) => cf.studyInstanceUid);
   const inUids = distinct(incoming, (cf) => cf.studyInstanceUid);
 

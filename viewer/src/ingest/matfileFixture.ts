@@ -9,11 +9,7 @@
 /** Bytes backed by a plain ArrayBuffer, which is what Blob and File accept. */
 type Bytes = Uint8Array<ArrayBuffer>;
 
-export type FixtureValue =
-  | number
-  | number[]
-  | string
-  | { [field: string]: FixtureValue };
+export type FixtureValue = number | number[] | string | { [field: string]: FixtureValue };
 
 /** Serialise named variables as an uncompressed level-5 MAT-file. */
 export function writeMatFile(vars: Record<string, FixtureValue>): Bytes {
@@ -23,13 +19,9 @@ export function writeMatFile(vars: Record<string, FixtureValue>): Bytes {
 
 /** The same file with its payload in a single miCOMPRESSED element, which is
  *  what MATLAB writes by default. */
-export async function writeCompressedMatFile(
-  vars: Record<string, FixtureValue>,
-): Promise<Bytes> {
+export async function writeCompressedMatFile(vars: Record<string, FixtureValue>): Promise<Bytes> {
   const body = concat(Object.entries(vars).map(([name, v]) => matrix(name, v)));
-  const stream = new Blob([body])
-    .stream()
-    .pipeThrough(new CompressionStream("deflate"));
+  const stream = new Blob([body]).stream().pipeThrough(new CompressionStream("deflate"));
   const packed = new Uint8Array(await new Response(stream).arrayBuffer());
   // A compressed element carries its exact length and is not padded.
   const tagged = new Uint8Array(8 + packed.length);
@@ -90,12 +82,7 @@ function matrix(name: string, v: FixtureValue): Bytes {
   new DataView(flags.buffer).setUint32(0, className, true);
   return element(
     MI_MATRIX,
-    concat([
-      element(MI_UINT32, flags),
-      element(MI_INT32, int32s(dims)),
-      element(MI_INT8, ascii(name)),
-      ...body,
-    ]),
+    concat([element(MI_UINT32, flags), element(MI_INT32, int32s(dims)), element(MI_INT8, ascii(name)), ...body]),
   );
 }
 

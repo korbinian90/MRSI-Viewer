@@ -106,8 +106,15 @@ describe("repetitions across series", () => {
       ["Fits", onRepetitions(study, [1, 3], ["f1", "f3"])],
       ["Map", onRepetitions(study, [null], ["m"])],
     ]);
-    expect([...atRepetition(reps, 1)]).toEqual([["Spectra", "s2"], ["Map", "m"]]);
-    expect([...atRepetition(reps, 2)]).toEqual([["Spectra", "s3"], ["Fits", "f3"], ["Map", "m"]]);
+    expect([...atRepetition(reps, 1)]).toEqual([
+      ["Spectra", "s2"],
+      ["Map", "m"],
+    ]);
+    expect([...atRepetition(reps, 2)]).toEqual([
+      ["Spectra", "s3"],
+      ["Fits", "f3"],
+      ["Map", "m"],
+    ]);
     expect(studyRepetitions([[null], [null]])).toEqual([null]);
   });
 });
@@ -131,8 +138,14 @@ describe("time course", () => {
   });
 
   it("normalises to HDO or to the first repetition, and writes CSV", () => {
-    const v = [[2, 1, 4, 0], [4, 3, 4, 1]];
-    expect(normalised(v, "hdo")).toEqual([[1, 0.5, 2, 0], [1, 0.75, 1, 0.25]]);
+    const v = [
+      [2, 1, 4, 0],
+      [4, 3, 4, 1],
+    ];
+    expect(normalised(v, "hdo")).toEqual([
+      [1, 0.5, 2, 0],
+      [1, 0.75, 1, 0.25],
+    ]);
     expect(normalised(v, "first")[1]).toEqual([2, 3, 1, null]);
     expect(normalised([[0, 1, 2, 3]], "hdo")).toEqual([[null, null, null, null]]);
     expect(timeCourseCsv([0, 90], v).split("\n").slice(0, 3)).toEqual([

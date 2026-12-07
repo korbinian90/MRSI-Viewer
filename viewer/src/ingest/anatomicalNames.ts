@@ -14,7 +14,16 @@ const GRID_IMAGE = /(^|_)(PrescanImage(_hom|_bet)?|PatrefImage|musical|prescan)$
  *  field of view but not the voxel grid, so it is not one of them. */
 const SPECTRA_GRID = ["patrefimage", "musical", "patref"];
 /** Name tails the base-image dropdown shows instead of the whole series name. */
-const LABEL_TAILS = ["PrescanImage_hom", "PrescanImage_bet", "PrescanImage", "PatrefImage", "musical", "MPRAGE", "mprage", "prescan"];
+const LABEL_TAILS = [
+  "PrescanImage_hom",
+  "PrescanImage_bet",
+  "PrescanImage",
+  "PatrefImage",
+  "musical",
+  "MPRAGE",
+  "mprage",
+  "prescan",
+];
 
 /** The base image to open with: the preferred one present, else the first
  *  series, leaving out the series in `empty`. */

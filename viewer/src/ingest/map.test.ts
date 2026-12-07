@@ -1,12 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import {
-  favouriteColormaps,
-  inferVariant,
-  loadMap,
-  maskUndefined,
-  resolveColormap,
-  selectedMapValue,
-} from "./map";
+import { favouriteColormaps, inferVariant, loadMap, maskUndefined, resolveColormap, selectedMapValue } from "./map";
 import { parseNifti1Header } from "./nifti";
 // A synthetic MINC 2 file (see fixtures/minc/README.md).
 import floatSlices from "./fixtures/minc/float_slices.mnc?inline";
@@ -110,11 +103,7 @@ describe("maskUndefined", () => {
 
 describe("favouriteColormaps", () => {
   it("keeps favourite order and NiiVue's own spelling", () => {
-    expect(favouriteColormaps(["Turbo", "gray", "JET", "actc", "hot"])).toEqual([
-      "actc",
-      "JET",
-      "Turbo",
-    ]);
+    expect(favouriteColormaps(["Turbo", "gray", "JET", "actc", "hot"])).toEqual(["actc", "JET", "Turbo"]);
   });
 
   it("drops favourites the build does not provide", () => {

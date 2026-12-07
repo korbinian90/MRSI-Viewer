@@ -32,8 +32,7 @@ function sampled(c: SpectraCube): { real: Float32Array; imag: Float32Array } {
   const ax = ppmAxis(c);
   const real = new Float32Array(ax.length);
   for (let i = 0; i < ax.length; i++) {
-    real[i] =
-      1 / (1 + ((ax[i] - 2.01) / 0.05) ** 2) + 0.6 / (1 + ((ax[i] - 3.03) / 0.05) ** 2);
+    real[i] = 1 / (1 + ((ax[i] - 2.01) / 0.05) ** 2) + 0.6 / (1 + ((ax[i] - 3.03) / 0.05) ** 2);
   }
   return { real, imag: new Float32Array(ax.length) };
 }

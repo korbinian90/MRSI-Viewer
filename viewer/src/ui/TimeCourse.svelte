@@ -4,7 +4,13 @@
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import { DEUTERIUM_PEAKS } from "../ingest/nucleus";
-  import { NORMALISATIONS, normalised, PEAK_HALF_WIDTH_PPM, timeCourseCsv, type Normalisation } from "../ingest/timeCourse";
+  import {
+    NORMALISATIONS,
+    normalised,
+    PEAK_HALF_WIDTH_PPM,
+    timeCourseCsv,
+    type Normalisation,
+  } from "../ingest/timeCourse";
   import { downloadBlob } from "./download";
   import { PLOT_COLOURS, type Theme } from "./plotStyle";
   import { SLOT } from "./spectrumSeries";
@@ -41,7 +47,11 @@
     plot?.destroy();
     plot = null;
     if (!container) return;
-    const axis = { stroke: PLOT_COLOURS[theme].axis, grid: { stroke: PLOT_COLOURS[theme].grid }, ticks: { stroke: PLOT_COLOURS[theme].grid } };
+    const axis = {
+      stroke: PLOT_COLOURS[theme].axis,
+      grid: { stroke: PLOT_COLOURS[theme].grid },
+      ticks: { stroke: PLOT_COLOURS[theme].grid },
+    };
     const rep = repetition;
     plot = new uPlot(
       {
@@ -50,7 +60,11 @@
         scales: { x: { time: false } },
         axes: [
           // Repetitions are whole numbers.
-          { ...axis, label: timed ? "minutes since repetition 1" : "repetition", ...(timed ? {} : { incrs: [1, 2, 5, 10, 20, 50] }) },
+          {
+            ...axis,
+            label: timed ? "minutes since repetition 1" : "repetition",
+            ...(timed ? {} : { incrs: [1, 2, 5, 10, 20, 50] }),
+          },
           { ...axis, size: 60 },
         ],
         series: [
@@ -110,9 +124,11 @@
 
 <div class="time-course">
   <div class="head">
-    <span class="title"
-      >Time course · {label} · |·| integral ±{PEAK_HALF_WIDTH_PPM} ppm{voxel ? ` · voxel (${voxel.x}, ${voxel.y}, ${voxel.z})` : ""}</span
-    >
+    <span class="title">
+      Time course · {label} · |·| integral ±{PEAK_HALF_WIDTH_PPM} ppm{voxel
+        ? ` · voxel (${voxel.x}, ${voxel.y}, ${voxel.z})`
+        : ""}
+    </span>
     <select bind:value={mode} aria-label="Normalisation">
       {#each Object.entries(NORMALISATIONS) as [key, text]}
         <option value={key}>{text}</option>

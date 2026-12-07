@@ -49,7 +49,11 @@ export function sameAxes(a: Float64Array, b: Float64Array, tolerance = 1e-6): bo
 
 const det3 = (m: number[]) =>
   m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /**
@@ -71,7 +75,14 @@ export function unrotation(mrsi: Grid): Float64Array | null {
   const unit = [u0, u1, scaled(cross(u0, u1), handed)];
   // The signed axis permutation closest to them, of the same handedness.
   let best: { axis: number[]; sign: number[]; score: number } | null = null;
-  for (const axis of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+  for (const axis of [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ]) {
     for (let flips = 0; flips < 8; flips++) {
       const sign = [0, 1, 2].map((c) => ((flips >> c) & 1 ? -1 : 1));
       const p = [0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -87,7 +98,10 @@ export function unrotation(mrsi: Grid): Float64Array | null {
   best!.axis.forEach((r, c) => {
     for (let k = 0; k < 3; k++) out[r * 4 + k] += best!.sign[c] * unit[c][k];
   });
-  const centre = applyAffine(mrsi.affine, mrsi.dims.map((n) => (n - 1) / 2));
+  const centre = applyAffine(
+    mrsi.affine,
+    mrsi.dims.map((n) => (n - 1) / 2),
+  );
   const turned = applyAffine(out, centre);
   for (let r = 0; r < 3; r++) out[r * 4 + 3] = centre[r] - turned[r];
   return out;
@@ -130,7 +144,10 @@ export function frameGrid(mrsi: Grid, base: Grid, maxVoxels = 32e6): Grid {
     if (dims[0] * dims[1] * dims[2] <= maxVoxels || split.every((f) => f === 1)) {
       const affine = new Float64Array(16);
       affine[15] = 1;
-      const origin = applyAffine(mrsi.affine, split.map((f, i) => (first[i] + 0.5) / f - 0.5));
+      const origin = applyAffine(
+        mrsi.affine,
+        split.map((f, i) => (first[i] + 0.5) / f - 0.5),
+      );
       for (let r = 0; r < 3; r++) {
         for (let c = 0; c < 3; c++) affine[r * 4 + c] = mrsi.affine[r * 4 + c] / split[c];
         affine[r * 4 + 3] = origin[r];
@@ -223,7 +240,13 @@ export function int16Nifti(data: Float32Array, grid: Grid, name: string, frames 
   }
   const slope = max > 0 ? max / 32767 : 1;
   const out = new ArrayBuffer(NIFTI_HEADER_BYTES + data.length * 2);
-  writeNiftiHeader(new DataView(out), frames > 1 ? [...grid.dims, frames] : [...grid.dims], grid.affine, NIFTI_INT16, slope);
+  writeNiftiHeader(
+    new DataView(out),
+    frames > 1 ? [...grid.dims, frames] : [...grid.dims],
+    grid.affine,
+    NIFTI_INT16,
+    slope,
+  );
   const q = new Int16Array(out, NIFTI_HEADER_BYTES);
   for (let i = 0; i < data.length; i++) q[i] = Number.isFinite(data[i]) ? Math.round(data[i] / slope) : 0;
   return new File([out], name);

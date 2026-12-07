@@ -63,13 +63,23 @@ function reader(k: number, fitted: (x: number, y: number, z: number) => boolean,
 
 describe("studyWindowScale", () => {
   it("finds the window's factor from its fitted voxels", async () => {
-    const k = await studyWindowScale(full, window, reader(1 / Math.sqrt(840), (x) => x > 1));
+    const k = await studyWindowScale(
+      full,
+      window,
+      reader(1 / Math.sqrt(840), (x) => x > 1),
+    );
     // The window holds the spectrum divided by sqrt(N), so it is scaled back up by that.
     expect(k! / Math.sqrt(840)).toBeCloseTo(1, 6);
   });
 
   it("is null when the fitter left every voxel empty", async () => {
-    expect(await studyWindowScale(full, window, reader(1, () => false))).toBeNull();
+    expect(
+      await studyWindowScale(
+        full,
+        window,
+        reader(1, () => false),
+      ),
+    ).toBeNull();
   });
 
   it.each([
@@ -120,18 +130,36 @@ describe("studyWindowScale", () => {
   it("compares voxels of two series with geometry when they share the grid", async () => {
     const f = cube("Spectra_walrus", 840, FULL_GRID, [6, 5, 4], 10);
     const w = cube("Spectra_window_walrus", 207, WINDOW_GRID, [6, 5, 4], 10);
-    expect(await studyWindowScale(f, w, reader(0.5, () => true))).toBeCloseTo(2, 6);
+    expect(
+      await studyWindowScale(
+        f,
+        w,
+        reader(0.5, () => true),
+      ),
+    ).toBeCloseTo(2, 6);
   });
 
   it("is null when the full series lies on another grid", async () => {
     // Found by position, a voxel of the coarser grid holds a different volume.
     const f = cube("Spectra_walrus", 840, FULL_GRID, [3, 3, 2], 20);
     const w = cube("Spectra_window_walrus", 207, WINDOW_GRID, [6, 5, 4], 10);
-    expect(await studyWindowScale(f, w, reader(0.5, () => true))).toBeNull();
+    expect(
+      await studyWindowScale(
+        f,
+        w,
+        reader(0.5, () => true),
+      ),
+    ).toBeNull();
   });
 
   it("is null when the window's voxels are not in the full series", async () => {
     const other = { ...full, shape: [3, 3, 3, 840] as [number, number, number, number] };
-    expect(await studyWindowScale(other, window, reader(1, () => true))).toBeNull();
+    expect(
+      await studyWindowScale(
+        other,
+        window,
+        reader(1, () => true),
+      ),
+    ).toBeNull();
   });
 });

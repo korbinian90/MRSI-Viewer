@@ -29,13 +29,7 @@ export interface FrameStats {
  * `img[start, end)`, scaled by `slope` and `inter`. Exact percentiles, so a few
  * huge values (a ratio over a near-zero denominator) cannot widen the window.
  */
-export function frameStats(
-  img: ArrayLike<number>,
-  start: number,
-  end: number,
-  slope = 1,
-  inter = 0,
-): FrameStats {
+export function frameStats(img: ArrayLike<number>, start: number, end: number, slope = 1, inter = 0): FrameStats {
   const n = Math.min(end, img.length);
   const vals: number[] = [];
   for (let i = Math.max(0, start); i < n; i++) {

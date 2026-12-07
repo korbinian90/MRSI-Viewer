@@ -87,7 +87,9 @@ export function renderSpectrumPython(input: PythonInput): string {
   const refs = (input.refs ?? []).filter((r) => r.ppm >= xLo && r.ppm <= xHi);
   const titleText = input.title?.trim()
     ? input.title
-    : input.voxel ? `voxel (${input.voxel.x}, ${input.voxel.y}, ${input.voxel.z})` : "";
+    : input.voxel
+      ? `voxel (${input.voxel.x}, ${input.voxel.y}, ${input.voxel.z})`
+      : "";
   const stem = input.filename.replace(/\.py$/, "");
 
   return `#!/usr/bin/env python3

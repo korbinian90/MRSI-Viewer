@@ -60,6 +60,7 @@ npm run check        # svelte-check
 npm run typecheck    # tsc --noEmit
 npm test             # unit tests, next to their module as *.test.ts
 npm run test:builds  # builds both pages and checks what each may contain
+npm run format       # Prettier; CI runs format:check
 ```
 
 Folder drag-and-drop needs the page served over http (`npm run dev` or `npm run preview`), not `file://`.

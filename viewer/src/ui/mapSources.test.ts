@@ -15,7 +15,12 @@ describe("mapSources", () => {
       ],
       FITTERS,
     );
-    expect(sources.map((s) => s.label)).toEqual(["PHIVE", "SpatialRegu", "LCModel", "LCModel, quality and outlier clipped"]);
+    expect(sources.map((s) => s.label)).toEqual([
+      "PHIVE",
+      "SpatialRegu",
+      "LCModel",
+      "LCModel, quality and outlier clipped",
+    ]);
     expect(sourceOf.get("NAA_walrus_lcmodel_clip")).toBe("folder:QualityAndOutlier_Clip");
     expect(sourceOf.get("B0map_Hz")).toBe(EVERY_SOURCE);
   });
@@ -85,7 +90,10 @@ describe("mapLabels", () => {
   });
 
   it("keeps both names of tCho/tNAA, also when every map starts with tCho", () => {
-    expect(mapLabels(["proto_tCho/tNAA_walrus", "proto_tNAA_walrus"]).map((e) => e.label)).toEqual(["tCho/tNAA", "tNAA"]);
+    expect(mapLabels(["proto_tCho/tNAA_walrus", "proto_tNAA_walrus"]).map((e) => e.label)).toEqual([
+      "tCho/tNAA",
+      "tNAA",
+    ]);
     const labels = mapLabels(["tCho_tNAA_walrus_phive", "tCho_crlb_walrus_phive"]);
     expect(labels.find((e) => e.name.startsWith("tCho_tNAA"))?.label).toBe("tCho_tNAA");
     expect(mapLabels(["tCho_tNAA_walrus", "tCho_tNAA_walrus (DICOM)", "tCho_tCr"]).map((e) => e.label)).toContain(

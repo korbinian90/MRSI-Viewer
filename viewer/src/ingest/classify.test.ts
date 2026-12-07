@@ -43,9 +43,7 @@ function makeFile(name: string, relPath?: string): File {
 describe("classify (name-based fast path)", () => {
   // Current builds write _walrus; builds before the rename wrote _walinet.
   it.each(["walrus", "walinet"])("classifies MRSpectroscopy DICOMs to the short array vocabulary (_%s)", async (w) => {
-    const [r] = await classify([
-      makeFile(`MRSpectroscopy_csi_fid_v1_Spectra_${w}_00001.dcm`),
-    ]);
+    const [r] = await classify([makeFile(`MRSpectroscopy_csi_fid_v1_Spectra_${w}_00001.dcm`)]);
     expect(r.category).toBe("spectroscopy-dicom");
     expect(r.arrayName).toBe(`Spectra_${w}`);
   });
@@ -70,9 +68,7 @@ describe("classify (name-based fast path)", () => {
   });
 
   it("classifies windowed spectra DICOMs", async () => {
-    const [r] = await classify([
-      makeFile("MRSpectroscopy_proto_Spectra_window_L2_00007.dcm"),
-    ]);
+    const [r] = await classify([makeFile("MRSpectroscopy_proto_Spectra_window_L2_00007.dcm")]);
     expect(r.category).toBe("spectroscopy-dicom");
     expect(r.arrayName).toBe("Spectra_window_L2");
   });
@@ -104,11 +100,7 @@ describe("classify (name-based fast path)", () => {
       makeFile("PatrefImage.nii"),
       makeFile("NAA_amplitude.nii.gz"),
     ]);
-    expect(res.map((r) => r.category)).toEqual([
-      "spectra-nifti",
-      "anatomical-nifti",
-      "map-nifti",
-    ]);
+    expect(res.map((r) => r.category)).toEqual(["spectra-nifti", "anatomical-nifti", "map-nifti"]);
     expect(res[0].arrayName).toBe("Spectra_walinet");
   });
 
@@ -192,11 +184,7 @@ describe("classify (Part1 / LCModel layout)", () => {
   });
 
   it("groups a NIfTI study with no LCModel output", async () => {
-    const nifti = group(
-      await classify(
-        ["Spectra.nii.gz", "PatrefImage.nii.gz", "meta.json"].map((n) => makeFile(n)),
-      ),
-    );
+    const nifti = group(await classify(["Spectra.nii.gz", "PatrefImage.nii.gz", "meta.json"].map((n) => makeFile(n))));
     expect(nifti.lcmodelCoords).toEqual([]);
     expect(nifti.lcmodelParams).toBeNull();
   });
@@ -209,10 +197,9 @@ describe("classify (Part1 / LCModel layout)", () => {
     // choose (see chooseSpectralSource).
     const mixed = group(
       await classify(
-        [
-          "chain/spectra/Spectra.nii",
-          "chain/spectra/CoordFiles/NoName_x02_y02_z01.coord",
-        ].map((rel) => makeFile(rel.split("/").pop()!, rel)),
+        ["chain/spectra/Spectra.nii", "chain/spectra/CoordFiles/NoName_x02_y02_z01.coord"].map((rel) =>
+          makeFile(rel.split("/").pop()!, rel),
+        ),
       ),
     );
     expect([...mixed.spectra.keys()]).toEqual(["Spectra"]);
@@ -258,12 +245,13 @@ describe("classify (Part1 / LCModel layout)", () => {
     const results = ["Spectra_walrus.nii.gz", "NAA_walrus.nii.gz", "PatrefImage.nii.gz"].map((n) =>
       makeFile(n, `run/rep_1/${n}`),
     );
-    const steps = ["csi.nii.gz", "musical.nii.gz", "prescan.nii.gz"].map((n) =>
-      makeFile(n, `other/steps/rep_1/${n}`),
-    );
+    const steps = ["csi.nii.gz", "musical.nii.gz", "prescan.nii.gz"].map((n) => makeFile(n, `other/steps/rep_1/${n}`));
     // Many more intermediates than results must not tip it either.
     const manySteps = Array.from({ length: 200 }, (_, i) => makeFile(`m${i}.nii.gz`, `other/steps/rep_1/m${i}.nii.gz`));
-    for (const files of [[...steps, ...manySteps, ...results], [...results, ...steps, ...manySteps]]) {
+    for (const files of [
+      [...steps, ...manySteps, ...results],
+      [...results, ...steps, ...manySteps],
+    ]) {
       const pkgs = groupFilesByStudy(await classify(files));
       expect(pkgs.map((p) => p.name)).toEqual(["run", "steps"]);
     }
@@ -288,8 +276,8 @@ describe("classify (Part1 / LCModel layout)", () => {
   it("keeps Parameters.mat with its coords when a parent folder is dropped", async () => {
     const files = await classify(
       ["cohort/a", "cohort/b"].flatMap((root) =>
-        [`${root}/spectra/CoordFiles/NoName_x01_y01_z01.coord`, `${root}/Parameters.mat`].map(
-          (rel) => makeFile(rel.split("/").pop()!, rel),
+        [`${root}/spectra/CoordFiles/NoName_x01_y01_z01.coord`, `${root}/Parameters.mat`].map((rel) =>
+          makeFile(rel.split("/").pop()!, rel),
         ),
       ),
     );
@@ -423,7 +411,9 @@ describe("implicit suppression branch", () => {
   });
 
   it("leaves names alone that say their branch, or with no single suppressed branch", () => {
-    expect(implicitVariantToken(["Spectra", "Spectra_walrus", "Fits", "Fits_walrus"], ["NAA", "NAA_walrus"])).toBeNull();
+    expect(
+      implicitVariantToken(["Spectra", "Spectra_walrus", "Fits", "Fits_walrus"], ["NAA", "NAA_walrus"]),
+    ).toBeNull();
     expect(implicitVariantToken(["Spectra_walrus", "Fits_walrus"], ["NAA_walrus"])).toBeNull();
     expect(implicitVariantToken(["Spectra", "Fits"], ["NAA"])).toBeNull();
     expect(implicitVariantToken(["Spectra_walrus", "Spectra_L2", "Fits"], ["NAA"])).toBeNull();
@@ -545,10 +535,7 @@ describe("crossCheckStudy", () => {
   });
 
   it("downgrades to mismatch on differing PatientName without UIDs", () => {
-    const r = crossCheckStudy(
-      [dcm(undefined, "DOE^JANE")],
-      [dcm(undefined, "ROE^RICH")],
-    );
+    const r = crossCheckStudy([dcm(undefined, "DOE^JANE")], [dcm(undefined, "ROE^RICH")]);
     expect(r.verdict).toBe("mismatch");
   });
 });
@@ -560,11 +547,7 @@ describe("NIfTI-MRS companions (newer pipeline builds)", () => {
       makeFile("Spectra.mrs.nii.gz"),
       makeFile("Spectra_walinet.mrs.nii.gz"),
     ]);
-    expect(res.map((r) => r.category)).toEqual([
-      "spectra-nifti",
-      "nifti-mrs",
-      "nifti-mrs",
-    ]);
+    expect(res.map((r) => r.category)).toEqual(["spectra-nifti", "nifti-mrs", "nifti-mrs"]);
     // The array name must drop the .mrs marker so the companion pairs with the
     // series it belongs to rather than inventing "Spectra.mrs".
     expect(res[1].arrayName).toBe("Spectra");
@@ -615,9 +598,7 @@ describe("offline pipeline output folder", () => {
   ];
 
   it("groups the flat rep folder into the expected buckets", async () => {
-    const study = group(
-      await classify(PRODUCED.map((n) => makeFile(n, `rep_1/${n}`))),
-    );
+    const study = group(await classify(PRODUCED.map((n) => makeFile(n, `rep_1/${n}`))));
 
     // Spectra series keep their sidecar-based identity; the .mrs companions do
     // not appear among them as extra series.
@@ -628,28 +609,15 @@ describe("offline pipeline output folder", () => {
       "Spectra_walinet",
       "Spectra_window_walinet",
     ]);
-    expect([...study.niftiMrs.keys()].sort()).toEqual([
-      "Spectra",
-      "Spectra_walinet",
-    ]);
-    expect([...study.anatomicals.keys()].sort()).toEqual([
-      "PatrefImage",
-      "PrescanImage_bet",
-    ]);
-    expect([...study.maps.keys()].sort()).toEqual([
-      "B0map_Hz",
-      "NAA_crlb_walinet",
-      "NAA_tCr_walinet",
-      "NAA_walinet",
-    ]);
+    expect([...study.niftiMrs.keys()].sort()).toEqual(["Spectra", "Spectra_walinet"]);
+    expect([...study.anatomicals.keys()].sort()).toEqual(["PatrefImage", "PrescanImage_bet"]);
+    expect([...study.maps.keys()].sort()).toEqual(["B0map_Hz", "NAA_crlb_walinet", "NAA_tCr_walinet", "NAA_walinet"]);
     expect(study.metaJson).not.toBeNull();
     expect(study.ignored).toBe(1); // CITATIONS.txt
   });
 
   it("keeps one study when the results/ parent is dropped", async () => {
-    const pkgs = groupFilesByStudy(
-      await classify(PRODUCED.map((n) => makeFile(n, `results/rep_1/${n}`))),
-    );
+    const pkgs = groupFilesByStudy(await classify(PRODUCED.map((n) => makeFile(n, `results/rep_1/${n}`))));
     expect(pkgs.length).toBe(1);
   });
 
@@ -662,9 +630,7 @@ describe("offline pipeline output folder", () => {
       "structural/PatrefImage.nii.gz",
       "meta.json",
     ];
-    const study = group(
-      await classify(nested.map((p) => makeFile(p.split("/").pop()!, `study/${p}`))),
-    );
+    const study = group(await classify(nested.map((p) => makeFile(p.split("/").pop()!, `study/${p}`))));
     expect([...study.spectra.keys()]).toEqual(["Spectra"]);
     expect([...study.niftiMrs.keys()]).toEqual(["Spectra"]);
     expect([...study.maps.keys()]).toEqual(["NAA_walinet"]);
@@ -758,7 +724,13 @@ describe("FIRE DICOMs are classified by their tags", () => {
   it("reads names with the function first and numbered, beside the protocol-first ones", async () => {
     const P = "csi_fid_SampleCrt_v1_4_1FitTest_Dev";
     const dicom = (desc: string, sop = SOP_ENHANCED_MR) =>
-      fireDicom({ name: "IM_0001.dcm", relPath: `export/${desc}/IM_0001.dcm`, sop, seriesDescription: desc, protocolName: P });
+      fireDicom({
+        name: "IM_0001.dcm",
+        relPath: `export/${desc}/IM_0001.dcm`,
+        sop,
+        seriesDescription: desc,
+        protocolName: P,
+      });
     const res = await classify([
       dicom(`1_tCho/tCr_walrus_${P}`),
       dicom(`8_tNAA_walrus_${P}`),
@@ -1041,7 +1013,9 @@ describe("FIRE DICOMs are classified by their tags", () => {
     });
 
     it("goes by the name alone without spectroscopy DICOMs", async () => {
-      const g = group(await classify([image("sag_mp2rage_UNI_Images", "sag_mp2rage"), image("csi_fid_NAA", "csi_fid")]));
+      const g = group(
+        await classify([image("sag_mp2rage_UNI_Images", "sag_mp2rage"), image("csi_fid_NAA", "csi_fid")]),
+      );
       expect([...g.anatomicals.keys()]).toEqual(["UNI_Images"]);
       expect([...g.maps.keys()]).toEqual(["NAA"]);
     });

@@ -88,7 +88,9 @@ export async function splitRepetitions(files: File[]): Promise<Repetitions> {
   const heads = await Promise.all(files.map((f) => parseDicomHead(f, 64 * 1024)));
   if (!heads.every((ds) => ds?.string("x00080016")?.trim() === ENHANCED_MRS)) return one;
   const acq = heads.map((ds) => parseInt(ds!.string("x00200012") ?? "", 10));
-  const acquired = heads.map((ds) => dicomSeconds(ds!.string("x0008002a"), ds!.string("x00080022"), ds!.string("x00080032")));
+  const acquired = heads.map((ds) =>
+    dicomSeconds(ds!.string("x0008002a"), ds!.string("x00080022"), ds!.string("x00080032")),
+  );
   const content = heads.map((ds) => dicomSeconds(undefined, ds!.string("x00080023"), ds!.string("x00080033")));
   // The scanner reconstruction writes one AcquisitionDateTime for all repetitions of the
   // spectra; only their ContentTime differs.

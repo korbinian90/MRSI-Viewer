@@ -41,12 +41,7 @@ export function framesInPpmRange(cube: SpectraCube, [hi, lo]: [number, number]):
  * fit, else `preferred` (the ppm range on screen) when it fits, else
  * `maxFrames` frames around `centre`.
  */
-export function frameWindow(
-  T: number,
-  maxFrames: number,
-  preferred: FrameRange | null,
-  centre: number,
-): FrameRange {
+export function frameWindow(T: number, maxFrames: number, preferred: FrameRange | null, centre: number): FrameRange {
   const n = Math.max(1, Math.floor(maxFrames));
   if (T <= n) return [0, T];
   if (preferred && preferred[1] - preferred[0] <= n) return preferred;
@@ -133,10 +128,7 @@ export function spectralVolumeBytes(cube: SpectraCube, frames: number): number {
  * NIfTI. Real and imaginary parts are Re{s e^(i phase)} with the plot's phase,
  * as the plot draws them (the imaginary button presets phase pi/2).
  */
-export async function buildSpectralVolume(
-  cube: SpectraCube,
-  opts: SpectralVolumeOptions,
-): Promise<SpectralVolume> {
+export async function buildSpectralVolume(cube: SpectraCube, opts: SpectralVolumeOptions): Promise<SpectralVolume> {
   const [X, Y, Z, T] = cube.shape;
   const [first, end] = opts.frames;
   if (!(first >= 0 && end <= T && end > first)) {

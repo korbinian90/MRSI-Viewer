@@ -31,7 +31,16 @@ function complexNifti(pairs: [number, number][], little = true): ArrayBuffer {
 
 describe("complexToMagnitude", () => {
   it.each([true, false])("writes the float32 magnitude with neutral scaling (little endian %s)", (little) => {
-    const out = complexToMagnitude(complexNifti([[3, 4], [-6, 8], [0, 0]], little))!;
+    const out = complexToMagnitude(
+      complexNifti(
+        [
+          [3, 4],
+          [-6, 8],
+          [0, 0],
+        ],
+        little,
+      ),
+    )!;
     const h = parseNifti1Header(out);
     expect([h.datatype, h.bitpix, h.voxOffset, h.little]).toEqual([16, 32, 352, little]);
     const dv = new DataView(out);

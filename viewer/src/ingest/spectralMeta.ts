@@ -14,11 +14,7 @@ const num = (v: unknown): number | undefined => (typeof v === "number" ? v : und
  * Throws when neither document determines the axis. Guessing a spectral width
  * or a carrier frequency rescales every ppm position without any visible sign.
  */
-export function spectralMetaFrom(
-  grid: unknown,
-  meta: unknown,
-  seriesName: string,
-): DmiSidecar {
+export function spectralMetaFrom(grid: unknown, meta: unknown, seriesName: string): DmiSidecar {
   const d: DmiSidecar = {
     spectralWidthHz: NaN,
     spectrometerFrequencyMhz: NaN,
@@ -44,9 +40,7 @@ export function spectralMetaFrom(
   if (ib !== undefined) d.intervalB = ib;
 
   const m = (meta ?? {}) as Json;
-  const freq = Array.isArray(m.SpectrometerFrequency)
-    ? num(m.SpectrometerFrequency[0])
-    : undefined;
+  const freq = Array.isArray(m.SpectrometerFrequency) ? num(m.SpectrometerFrequency[0]) : undefined;
   const larmorHz = num(m.larmor_frequency_hz);
   if (freq !== undefined) d.spectrometerFrequencyMhz = freq;
   else if (larmorHz !== undefined) d.spectrometerFrequencyMhz = larmorHz / 1e6;
@@ -82,10 +76,7 @@ export function spectralMetaFrom(
     d.assumedReference = true;
   }
 
-  if (
-    !Number.isFinite(d.spectralWidthHz) ||
-    !Number.isFinite(d.spectrometerFrequencyMhz)
-  ) {
+  if (!Number.isFinite(d.spectralWidthHz) || !Number.isFinite(d.spectrometerFrequencyMhz)) {
     throw new Error(
       `${seriesName}: no spectral axis. Need a ${seriesName}.grid.json with ` +
         `dwelltime_ns and a meta.json with SpectrometerFrequency, or explicit ` +

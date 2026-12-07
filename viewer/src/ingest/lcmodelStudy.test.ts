@@ -7,7 +7,13 @@ import { ppmAxis, voxelSpectrum } from "./spectra";
 function block(values: number[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < values.length; i += 10) {
-    out.push("  " + values.slice(i, i + 10).map((v) => v.toExponential(5)).join(" "));
+    out.push(
+      "  " +
+        values
+          .slice(i, i + 10)
+          .map((v) => v.toExponential(5))
+          .join(" "),
+    );
   }
   return out;
 }
@@ -78,10 +84,7 @@ function coordFile(name: string, k: number, o: CoordOptions = {}): File {
 }
 
 /** A Parameters.mat carrying just the Par.CSI fields the geometry comes from. */
-function parametersFile(
-  n: [number, number, number],
-  fov: [number, number, number],
-): File {
+function parametersFile(n: [number, number, number], fov: [number, number, number]): File {
   const bytes = writeMatFile({
     Par: {
       CSI: {
@@ -99,10 +102,7 @@ function parametersFile(
 
 describe("loadLcmodelStudy", () => {
   it("reassembles the coords into Spectra / Fits / Baselines cubes", async () => {
-    const load = await loadLcmodelStudy([
-      coordFile("NoName_x07_y06_z02", 1),
-      coordFile("NoName_x08_y07_z03", 2),
-    ]);
+    const load = await loadLcmodelStudy([coordFile("NoName_x07_y06_z02", 1), coordFile("NoName_x08_y07_z03", 2)]);
     expect([...load.cubes.keys()]).toEqual(["Spectra", "Fits", "Baselines"]);
     expect(load.files).toBe(2);
     expect(load.voxels).toBe(2);
@@ -114,10 +114,7 @@ describe("loadLcmodelStudy", () => {
   });
 
   it("puts each voxel's curves at its own index, real-valued", async () => {
-    const load = await loadLcmodelStudy([
-      coordFile("NoName_x07_y06_z02", 1),
-      coordFile("NoName_x08_y07_z03", 2),
-    ]);
+    const load = await loadLcmodelStudy([coordFile("NoName_x07_y06_z02", 1), coordFile("NoName_x08_y07_z03", 2)]);
     const spectra = load.cubes.get("Spectra")!;
     const fits = load.cubes.get("Fits")!;
     const baselines = load.cubes.get("Baselines")!;
@@ -126,20 +123,14 @@ describe("loadLcmodelStudy", () => {
     expect(Array.from(s.real)).toEqual([1, 1, 1, 1]);
     expect(Array.from(s.imag)).toEqual([0, 0, 0, 0]);
     expect(Array.from((await voxelSpectrum(fits, 7, 6, 2)).real)).toEqual([20, 20, 20, 20]);
-    expect(Array.from((await voxelSpectrum(baselines, 7, 6, 2)).real)).toEqual(
-      [200, 200, 200, 200],
-    );
+    expect(Array.from((await voxelSpectrum(baselines, 7, 6, 2)).real)).toEqual([200, 200, 200, 200]);
     // A voxel LCModel did not fit reads as absent, not as a flat zero line
     // indistinguishable from a fitted voxel with no signal.
-    expect(Array.from((await voxelSpectrum(spectra, 0, 0, 0)).real)).toEqual([
-      NaN, NaN, NaN, NaN,
-    ]);
+    expect(Array.from((await voxelSpectrum(spectra, 0, 0, 0)).real)).toEqual([NaN, NaN, NaN, NaN]);
   });
 
   it("reproduces the file's own ppm axis on every series", async () => {
-    const load = await loadLcmodelStudy([
-      coordFile("NoName_x07_y06_z02", 1, { bins: 12 }),
-    ]);
+    const load = await loadLcmodelStudy([coordFile("NoName_x07_y06_z02", 1, { bins: 12 })]);
     for (const cube of load.cubes.values()) {
       const ax = ppmAxis(cube);
       expect(ax.length).toBe(12);
@@ -191,10 +182,7 @@ describe("loadLcmodelStudy", () => {
   });
 
   it("skips a voxel whose indices are not 1-based", async () => {
-    const load = await loadLcmodelStudy([
-      coordFile("NoName_x02_y03_z01", 1),
-      coordFile("NoName_x00_y03_z01", 2),
-    ]);
+    const load = await loadLcmodelStudy([coordFile("NoName_x02_y03_z01", 1), coordFile("NoName_x00_y03_z01", 2)]);
     expect(load.voxels).toBe(1);
     expect(load.skipped.length).toBe(1);
     expect(load.skipped[0]).toContain("not a 1-based index");
@@ -214,9 +202,7 @@ describe("loadLcmodelStudy", () => {
   });
 
   it("takes the real spectrometer frequency from HZPPPM", async () => {
-    const load = await loadLcmodelStudy([
-      coordFile("NoName_x02_y03_z01", 1, { bins: 20, footer: true }),
-    ]);
+    const load = await loadLcmodelStudy([coordFile("NoName_x02_y03_z01", 1, { bins: 20, footer: true })]);
     const cube = load.cubes.get("Spectra")!;
     expect(cube.spectrometerFrequencyMhz).toBe(100);
     // The width is the reconstructed range at that frequency: 20 bins x 0.1 ppm.
@@ -243,9 +229,7 @@ describe("loadLcmodelStudy", () => {
     const load = await loadLcmodelStudy([coordFile("NoName_x07_y06_z02", 1), dup]);
     expect(load.files).toBe(2);
     expect(load.voxels).toBe(1);
-    expect(load.skipped).toEqual([
-      "rerun.coord: voxel x7 y6 z2 already loaded from NoName_x07_y06_z02.coord",
-    ]);
+    expect(load.skipped).toEqual(["rerun.coord: voxel x7 y6 z2 already loaded from NoName_x07_y06_z02.coord"]);
     // The first file stays and the second neither replaces nor blends into it.
     const s = await voxelSpectrum(load.cubes.get("Spectra")!, 6, 5, 1);
     expect(Array.from(s.real)).toEqual([1, 1, 1, 1]);
@@ -275,9 +259,7 @@ describe("loadLcmodelStudy", () => {
     const load = await loadLcmodelStudy([coordFile("NoName_x07_y06_z02", 1)]);
     expect(load.geometry.voxelMm).toBeNull();
     expect(load.geometry.source).toBe("voxel indices");
-    expect(load.notes).toEqual([
-      "no Parameters.mat: grid taken from the voxel indices, voxel size unknown",
-    ]);
+    expect(load.notes).toEqual(["no Parameters.mat: grid taken from the voxel indices, voxel size unknown"]);
   });
 
   it("falls back to the index grid when Parameters.mat contradicts the coords", async () => {

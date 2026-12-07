@@ -14,7 +14,10 @@ const TOLERANCE = 0.05;
 
 /** World position (RAS mm) of the centre of a `dims` grid. */
 export function gridCentre(fwd: Float64Array, dims: readonly number[]): Vec3 {
-  return applyAffine(fwd, [0, 1, 2].map((i) => ((dims[i] || 1) - 1) / 2));
+  return applyAffine(
+    fwd,
+    [0, 1, 2].map((i) => ((dims[i] || 1) - 1) / 2),
+  );
 }
 
 /** The centre of the study's spectroscopy grid, from the first cube that
@@ -56,13 +59,17 @@ export function alignGrid(grid: GridGeometry, centre: Vec3 | null): { grid: Grid
   if (!shift) return { grid };
   // The world point p now sits where p - shift sat.
   const inv = Float64Array.from(grid.inv);
-  for (let r = 0; r < 3; r++) inv[r * 4 + 3] -= inv[r * 4] * shift[0] + inv[r * 4 + 1] * shift[1] + inv[r * 4 + 2] * shift[2];
+  for (let r = 0; r < 3; r++)
+    inv[r * 4 + 3] -= inv[r * 4] * shift[0] + inv[r * 4 + 1] * shift[1] + inv[r * 4 + 2] * shift[2];
   return { grid: { ...grid, inv }, geometry: "corrected" };
 }
 
 /** The world shift that moves an image DICOM series onto the spectra grid,
  *  measured on its native geometry: a converter may reorder the axes. */
-export async function imageShift(files: File[], centre: Vec3 | null): Promise<{ shift?: Vec3; geometry?: ImageGeometry }> {
+export async function imageShift(
+  files: File[],
+  centre: Vec3 | null,
+): Promise<{ shift?: Vec3; geometry?: ImageGeometry }> {
   if (!centre) return { geometry: "unconfirmed" };
   const shift = gridShift(await loadGridGeometry(files).catch(() => null), centre);
   return shift ? { shift, geometry: "corrected" } : {};

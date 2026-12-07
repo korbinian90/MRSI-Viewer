@@ -148,13 +148,7 @@ function readTag(dv: DataView, pos: number, little: boolean): Element {
 const ceil8 = (n: number): number => (n + 7) & ~7;
 
 /** Read the miMATRIX elements in `[pos, end)` into `out`. */
-function readVariables(
-  dv: DataView,
-  pos: number,
-  end: number,
-  little: boolean,
-  out: Map<string, MatValue>,
-): void {
+function readVariables(dv: DataView, pos: number, end: number, little: boolean, out: Map<string, MatValue>): void {
   while (pos + 8 <= end) {
     const el = readTag(dv, pos, little);
     if (el.type !== MI_MATRIX) break;
@@ -164,11 +158,7 @@ function readVariables(
   }
 }
 
-function readMatrix(
-  dv: DataView,
-  el: Element,
-  little: boolean,
-): { name: string; value: MatValue } {
+function readMatrix(dv: DataView, el: Element, little: boolean): { name: string; value: MatValue } {
   const end = el.start + el.length;
   let p = el.start;
 
@@ -256,16 +246,39 @@ function readNumbers(dv: DataView, el: Element, little: boolean): Float64Array {
   for (let i = 0; i < n; i++) {
     const o = el.start + i * size;
     switch (el.type) {
-      case MI_INT8: out[i] = dv.getInt8(o); break;
-      case MI_UINT8: case MI_UTF8: out[i] = dv.getUint8(o); break;
-      case MI_INT16: out[i] = dv.getInt16(o, little); break;
-      case MI_UINT16: case MI_UTF16: out[i] = dv.getUint16(o, little); break;
-      case MI_INT32: out[i] = dv.getInt32(o, little); break;
-      case MI_UINT32: case MI_UTF32: out[i] = dv.getUint32(o, little); break;
-      case MI_SINGLE: out[i] = dv.getFloat32(o, little); break;
-      case MI_DOUBLE: out[i] = dv.getFloat64(o, little); break;
-      case MI_INT64: out[i] = Number(dv.getBigInt64(o, little)); break;
-      default: out[i] = Number(dv.getBigUint64(o, little)); break;
+      case MI_INT8:
+        out[i] = dv.getInt8(o);
+        break;
+      case MI_UINT8:
+      case MI_UTF8:
+        out[i] = dv.getUint8(o);
+        break;
+      case MI_INT16:
+        out[i] = dv.getInt16(o, little);
+        break;
+      case MI_UINT16:
+      case MI_UTF16:
+        out[i] = dv.getUint16(o, little);
+        break;
+      case MI_INT32:
+        out[i] = dv.getInt32(o, little);
+        break;
+      case MI_UINT32:
+      case MI_UTF32:
+        out[i] = dv.getUint32(o, little);
+        break;
+      case MI_SINGLE:
+        out[i] = dv.getFloat32(o, little);
+        break;
+      case MI_DOUBLE:
+        out[i] = dv.getFloat64(o, little);
+        break;
+      case MI_INT64:
+        out[i] = Number(dv.getBigInt64(o, little));
+        break;
+      default:
+        out[i] = Number(dv.getBigUint64(o, little));
+        break;
     }
   }
   return out;
@@ -282,8 +295,6 @@ function readText(dv: DataView, el: Element, little: boolean): string {
 }
 
 async function inflate(data: ArrayBuffer): Promise<ArrayBuffer> {
-  const stream = new Blob([data])
-    .stream()
-    .pipeThrough(new DecompressionStream("deflate"));
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate"));
   return await new Response(stream).arrayBuffer();
 }

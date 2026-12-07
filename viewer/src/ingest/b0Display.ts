@@ -43,11 +43,7 @@ export function fieldMapFromNifti(buf: ArrayBuffer, name: string): FieldMap {
 /** World position of a spectrum voxel's centre, through the same geometry the
  *  pick used: the reference image grid when it is the cube's, else the cube's
  *  own affine. */
-export function voxelCentreMm(
-  cube: SpectraCube,
-  grid: GridGeometry | null,
-  index: Vec3,
-): Vec3 | null {
+export function voxelCentreMm(cube: SpectraCube, grid: GridGeometry | null, index: Vec3): Vec3 | null {
   const fwd = cubeToWorldAffine(cube, grid);
   return fwd ? applyAffine(fwd, index) : null;
 }

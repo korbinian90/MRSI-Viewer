@@ -36,7 +36,10 @@ describe("spectrumCatalog", () => {
 
   it("names each series by its suppression and fitter", () => {
     expect([by("Spectra_walrus").group, by("Spectra_walrus").short]).toEqual(["Spectra", "WALRUS"]);
-    expect([by("Baselines_walrus_spreg").group, by("Baselines_walrus_spreg").short]).toEqual(["SpatialRegu", "Baseline"]);
+    expect([by("Baselines_walrus_spreg").group, by("Baselines_walrus_spreg").short]).toEqual([
+      "SpatialRegu",
+      "Baseline",
+    ]);
     expect(by("Spectra_walrus").label).toBe("Spectrum (WALRUS)");
     expect(by("Spectra").label).toBe("Spectrum (raw)");
     expect(by("Fits_walrus_spreg").label).toBe("Fit (SpatialRegu)");
@@ -54,7 +57,10 @@ describe("spectrumCatalog", () => {
   });
 
   it("keeps a fitter's colours when the study holds fewer of the other series", () => {
-    const fewer = spectrumCatalog(["Spectra_walrus", "Fits_walrus_phive", "Baselines_walrus_phive", "Fits_walrus_spreg"], FITTERS);
+    const fewer = spectrumCatalog(
+      ["Spectra_walrus", "Fits_walrus_phive", "Baselines_walrus_phive", "Fits_walrus_spreg"],
+      FITTERS,
+    );
     expect(fewer.find((s) => s.key === "Fits_walrus_phive")!.colour).toEqual(by("Fits_walrus_phive").colour);
   });
 
@@ -76,7 +82,9 @@ describe("spectrumCatalog", () => {
       "Spectrum (denoised)",
       "Spectrum (raw)",
     ]);
-    expect(spectrumCatalog(["reco_deuterium"], FITTERS).map((s) => [s.label, s.kind])).toEqual([["reco_deuterium", "spectrum"]]);
+    expect(spectrumCatalog(["reco_deuterium"], FITTERS).map((s) => [s.label, s.kind])).toEqual([
+      ["reco_deuterium", "spectrum"],
+    ]);
   });
 });
 
@@ -90,14 +98,19 @@ describe("selection", () => {
   });
 
   it("keeps what is remembered where the study has it, else starts from the default", () => {
-    expect([...selectionFor(cat, new Set(["Spectra", "Fits_walrus_spreg", "Fits_L2"]))]).toEqual(["Spectra", "Fits_walrus_spreg"]);
+    expect([...selectionFor(cat, new Set(["Spectra", "Fits_walrus_spreg", "Fits_L2"]))]).toEqual([
+      "Spectra",
+      "Fits_walrus_spreg",
+    ]);
     expect([...selectionFor(cat, new Set(["Fits_L2"]))]).toEqual([...defaultSelection(cat)]);
     expect([...selectionFor(cat, null)]).toEqual([...defaultSelection(cat)]);
   });
 
   it("takes the axis from the first checked spectrum, else from a fitter's series", () => {
     expect(referenceSeries(cat, new Set(["Fits_walrus_phive", "Spectra"]))!.key).toBe("Spectra");
-    expect(referenceSeries(cat, new Set(["Baselines_walrus_spreg", "Fits_walrus_spreg"]))!.key).toBe("Fits_walrus_spreg");
+    expect(referenceSeries(cat, new Set(["Baselines_walrus_spreg", "Fits_walrus_spreg"]))!.key).toBe(
+      "Fits_walrus_spreg",
+    );
     expect(referenceSeries(cat, new Set(["residual:Fits_walrus_phive"]))!.cube).toBe("Fits_walrus_phive");
     expect(referenceSeries(cat, new Set())).toBeNull();
   });

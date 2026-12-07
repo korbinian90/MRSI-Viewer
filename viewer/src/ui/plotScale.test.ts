@@ -6,15 +6,28 @@ const PPM = Float32Array.from([4, 3, 2, 1]);
 
 function item(key: string, kind: SeriesItem["kind"], extra: Partial<SeriesItem> = {}): SeriesItem {
   return {
-    key, kind, variant: "walrus", fitter: null, label: key, group: "", short: key, cube: key,
-    colour: ["#000", "#000"], dash: null, width: 1, ...extra,
+    key,
+    kind,
+    variant: "walrus",
+    fitter: null,
+    label: key,
+    group: "",
+    short: key,
+    cube: key,
+    colour: ["#000", "#000"],
+    dash: null,
+    width: 1,
+    ...extra,
   };
 }
 
 function trace(it: SeriesItem, re: number[], calibration = 1, fit?: number[]): VoxelTrace {
   const z = new Float32Array(re.length);
   return {
-    item: it, re: Float32Array.from(re), im: z, calibration,
+    item: it,
+    re: Float32Array.from(re),
+    im: z,
+    calibration,
     ...(fit ? { fitRe: Float32Array.from(fit), fitIm: z } : {}),
   };
 }
@@ -46,7 +59,10 @@ describe("peakGains", () => {
 describe("gainOf", () => {
   const win = item("Spectra_window", "window");
   const fit = item("Fits", "fit", { full: "Spectra" });
-  const gains = new Map([["Spectra", 1], ["Spectra_window", 3]]);
+  const gains = new Map([
+    ["Spectra", 1],
+    ["Spectra_window", 3],
+  ]);
 
   it("gives a fit the gain of its window, else of its full spectrum", () => {
     expect(gainOf(gains, fit, [win, fit])).toBe(3);

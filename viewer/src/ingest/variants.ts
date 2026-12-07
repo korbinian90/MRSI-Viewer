@@ -44,7 +44,10 @@ export const FITTERS: Record<Fitter, { internal: string; outward: string }> = {
 };
 
 /** The outward name of each fitter token, the label the viewer shows. */
-export const FITTER_LABELS = Object.fromEntries(FITTER_ORDER.map((f) => [f, FITTERS[f].outward])) as Record<Fitter, string>;
+export const FITTER_LABELS = Object.fromEntries(FITTER_ORDER.map((f) => [f, FITTERS[f].outward])) as Record<
+  Fitter,
+  string
+>;
 
 /** Regex alternation of every fitter suffix: `_phive|_spreg`. */
 export const FITTER_SUFFIX_PATTERN = FITTER_ORDER.map((f) => `_${f}`).join("|");
@@ -189,8 +192,7 @@ export function choNaaRatio(name: string): string | null {
  *  else the one that differs from it only by the DICOM mark. */
 export function entryForLabel<T extends { label: string }>(entries: T[], label: string): T | undefined {
   return (
-    entries.find((e) => e.label === label) ??
-    entries.find((e) => stripDicomTwin(e.label) === stripDicomTwin(label))
+    entries.find((e) => e.label === label) ?? entries.find((e) => stripDicomTwin(e.label) === stripDicomTwin(label))
   );
 }
 
@@ -232,4 +234,3 @@ export function fullSpectrumKey(
   if (variant === "raw" && names.has(DENOISED_SPECTRA)) return DENOISED_SPECTRA;
   return seriesKey(names, "Spectra", variant, fitter);
 }
-

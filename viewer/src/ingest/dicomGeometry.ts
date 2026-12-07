@@ -28,11 +28,7 @@ export function readDS(ds: DataSet | undefined | null, tag: string): number[] | 
 }
 
 function sliceNormal(iop: readonly number[]): Vec3 {
-  return [
-    iop[1] * iop[5] - iop[2] * iop[4],
-    iop[2] * iop[3] - iop[0] * iop[5],
-    iop[0] * iop[4] - iop[1] * iop[3],
-  ];
+  return [iop[1] * iop[5] - iop[2] * iop[4], iop[2] * iop[3] - iop[0] * iop[5], iop[0] * iop[4] - iop[1] * iop[3]];
 }
 
 /** `items` ordered along the slice normal of `iop` by their position. */

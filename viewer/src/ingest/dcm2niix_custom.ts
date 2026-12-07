@@ -1,10 +1,7 @@
 // The worker of the installed @niivue/dcm2niix, see vite/dcm2niixWorker.ts.
 import Dcm2niixWorker from "$dcm2niix-worker?worker&inline";
 
-export async function runDcm2niix(
-  files: File[],
-  options: { niftiOnly?: boolean } = {}
-): Promise<File[]> {
+export async function runDcm2niix(files: File[], options: { niftiOnly?: boolean } = {}): Promise<File[]> {
   const { niftiOnly = true } = options;
   if (!files || files.length === 0) return [];
 
@@ -20,17 +17,17 @@ export async function runDcm2niix(
     worker.onmessage = (event: MessageEvent) => {
       if (event.data && event.data.type === "ready") {
         clearTimeout(timeout);
-        
+
         // Conform file list to format expected by worker.js
         const conformedFileList = Array.from(files).map((file) => ({
           file,
-          webkitRelativePath: file.webkitRelativePath || (file as any)._webkitRelativePath || ""
+          webkitRelativePath: file.webkitRelativePath || (file as any)._webkitRelativePath || "",
         }));
 
         // Send work message. Command arguments are empty by default
         worker.postMessage({
           fileList: conformedFileList,
-          cmd: []
+          cmd: [],
         });
 
         // Setup the onmessage for receiving the processing results

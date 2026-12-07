@@ -52,7 +52,9 @@ describe("mapAgreementWarning", () => {
 
   it("warns for a map many slices off the spectra, naming the axis and distance", () => {
     const w = mapAgreementWarning("Spectra_walinet", spectra, "Glu", shifted([0, 0, 15]));
-    expect(w).toContain("Glu and Spectra_walinet share a matrix but are offset by 60 mm along the slice axis (15.0 voxels)");
+    expect(w).toContain(
+      "Glu and Spectra_walinet share a matrix but are offset by 60 mm along the slice axis (15.0 voxels)",
+    );
     expect(mapAgreementWarning("Spectra", spectra, "Glu", shifted([-2, 0, 0]))).toContain("column axis");
   });
 

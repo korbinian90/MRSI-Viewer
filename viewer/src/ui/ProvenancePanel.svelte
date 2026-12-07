@@ -5,11 +5,7 @@
   // where they share one record, with each absent step and its reason.
   // Renders nothing when no source said anything.
   import { describeStep, originWords } from "../ingest/processingHistory";
-  import {
-    hasProvenance,
-    PROVENANCE_SOURCE_LABELS,
-    type ProvenanceRecord,
-  } from "../ingest/provenance";
+  import { hasProvenance, PROVENANCE_SOURCE_LABELS, type ProvenanceRecord } from "../ingest/provenance";
   import { outwardName, stepDisplay } from "./outwardNames";
 
   let { record }: { record: ProvenanceRecord | null } = $props();
@@ -61,7 +57,9 @@
     class="prov-btn"
     popovertarget="provenance-panel"
     title="How these spectra and maps were made, from {PROVENANCE_SOURCE_LABELS[record.source]}"
-  >Provenance</button>
+  >
+    Provenance
+  </button>
   <div id="provenance-panel" class="provenance" popover="auto">
     <header>
       <span>
@@ -74,7 +72,9 @@
         popovertarget="provenance-panel"
         popovertargetaction="hide"
         aria-label="Close provenance"
-      >&times;</button>
+      >
+        &times;
+      </button>
     </header>
     {#if steps.length > 0}
       <ol class="steps">
@@ -147,7 +147,10 @@
     line-height: 1.1;
     user-select: none;
   }
-  .prov-btn:hover { color: #fff; border-color: #555; }
+  .prov-btn:hover {
+    color: #fff;
+    border-color: #555;
+  }
   .prov-btn:focus-visible {
     outline: 1px solid #5a86c2;
     outline-offset: 1px;
@@ -184,7 +187,9 @@
     line-height: 1;
     cursor: pointer;
   }
-  .close:hover { color: #fff; }
+  .close:hover {
+    color: #fff;
+  }
   .source {
     color: #777;
     margin-left: 0.3rem;

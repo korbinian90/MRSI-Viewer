@@ -112,8 +112,14 @@ function parseCsaHeader(buf: Uint8Array): Map<string, CsaElement> {
 
   // Check magic "SV10\x04\x03\x02\x01"
   if (
-    buf[0] !== 0x53 || buf[1] !== 0x56 || buf[2] !== 0x31 || buf[3] !== 0x30 ||
-    buf[4] !== 0x04 || buf[5] !== 0x03 || buf[6] !== 0x02 || buf[7] !== 0x01
+    buf[0] !== 0x53 ||
+    buf[1] !== 0x56 ||
+    buf[2] !== 0x31 ||
+    buf[3] !== 0x30 ||
+    buf[4] !== 0x04 ||
+    buf[5] !== 0x03 ||
+    buf[6] !== 0x02 ||
+    buf[7] !== 0x01
   ) {
     return out;
   }
@@ -204,9 +210,15 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
     const csaBytes = head.subarray(csaEl.dataOffset, csaEl.dataOffset + csaEl.length);
     const csa = parseCsaHeader(csaBytes);
 
-    const X = parseInt(csa.get("Columns")?.items[0] || csa.get("SpectroscopyAcquisitionPhaseColumns")?.items[0] || "64", 10);
+    const X = parseInt(
+      csa.get("Columns")?.items[0] || csa.get("SpectroscopyAcquisitionPhaseColumns")?.items[0] || "64",
+      10,
+    );
     const Y = parseInt(csa.get("Rows")?.items[0] || csa.get("SpectroscopyAcquisitionPhaseRows")?.items[0] || "64", 10);
-    const T = parseInt(csa.get("DataPointColumns")?.items[0] || csa.get("SpectroscopyAcquisitionDataColumns")?.items[0] || "1024", 10);
+    const T = parseInt(
+      csa.get("DataPointColumns")?.items[0] || csa.get("SpectroscopyAcquisitionDataColumns")?.items[0] || "1024",
+      10,
+    );
 
     let Z = files.length;
     if (Z === 1) {
@@ -241,7 +253,9 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
         // pixel spacing and slice thickness.
         const csaOf = (tag: string) => {
           const el = sliceDs.elements[tag];
-          return el ? parseCsaHeader(buf.subarray(el.dataOffset, el.dataOffset + el.length)) : new Map<string, CsaElement>();
+          return el
+            ? parseCsaHeader(buf.subarray(el.dataOffset, el.dataOffset + el.length))
+            : new Map<string, CsaElement>();
         };
         const imageCsa = csaOf("x00291120");
         const sliceCsa = csaOf("x00291110");
@@ -262,7 +276,7 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
         }
 
         return { file, ipp, iop, psStd, stStd, dataOffset, csa: sliceCsa };
-      })
+      }),
     );
 
     const slices =
@@ -278,7 +292,10 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
     const ippLast = slices.length > 1 ? slices[slices.length - 1].ipp : null;
 
     const psStr = slice0.csa.get("PixelSpacing")?.items || [];
-    const psCsa = psStr.slice(0, 2).map((v) => parseFloat(v)).filter((v) => Number.isFinite(v));
+    const psCsa = psStr
+      .slice(0, 2)
+      .map((v) => parseFloat(v))
+      .filter((v) => Number.isFinite(v));
     const ps = psCsa.length >= 2 ? psCsa : slice0.psStd;
 
     const stStr = slice0.csa.get("SliceThickness")?.items || [];
@@ -325,9 +342,7 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
     const ds = parseDicomBytes(head, "x56000020");
     if (!ds) throw new Error(`loadSpectraCube(${firstFile.name}): not readable DICOM`);
     if (sopClass !== SOP_MR_SPECTROSCOPY) {
-      throw new Error(
-        `loadSpectraCube(${firstFile.name}): SOP class ${sopClass} is not MRSpectroscopy`,
-      );
+      throw new Error(`loadSpectraCube(${firstFile.name}): SOP class ${sopClass} is not MRSpectroscopy`);
     }
 
     const X = ds.uint16("x00280011");
@@ -451,9 +466,7 @@ async function fidSupport(cube: SpectraCube): Promise<number> {
  * Detectable but not repairable - the true sub-band width is written nowhere in
  * the file - so the caller should warn rather than silently "fix" the trace.
  */
-export async function checkSpectralGrids(
-  cubes: Map<string, SpectraCube>,
-): Promise<string | null> {
+export async function checkSpectralGrids(cubes: Map<string, SpectraCube>): Promise<string | null> {
   const suspect: string[] = [];
   for (const [name, cube] of cubes) {
     if (!isFitterSeries(name)) continue;
@@ -627,7 +640,7 @@ export function resampleOntoPpm(
     // Exact inverse of ppmAxis's ppm[k] = ref + dir*(offset + k - half)*step,
     // so a windowed overlay lands on the ppm it was fitted at and reads NaN
     // outside it. dir is +/-1, so dividing by it is multiplying by it.
-    let kf = dir * (dstPpm[j] - ref) / step + half - offset;
+    let kf = (dir * (dstPpm[j] - ref)) / step + half - offset;
     // On a shared grid kf is an integer up to float32 rounding; interpolating
     // there would mix in a NaN neighbour and blank a sample beside a gap.
     const nearest = Math.round(kf);
@@ -659,9 +672,7 @@ function deriveName(ds: DataSet, fname: string): string {
     if (m) return m[0];
     return sd;
   }
-  return fname
-    .replace(/^MRSpectroscopy_[^_]+(?:_[^_]+)*?_/, "")
-    .replace(/_\d+\.dcm$/i, "");
+  return fname.replace(/^MRSpectroscopy_[^_]+(?:_[^_]+)*?_/, "").replace(/_\d+\.dcm$/i, "");
 }
 
 /**
@@ -804,10 +815,7 @@ export function mmToCubeViaGrid(
  * its own DICOM-derived affine. Returns null if either the affine is
  * missing or the point lies outside the cube.
  */
-export function mmToCube(
-  cube: SpectraCube,
-  mm_ras: [number, number, number],
-): [number, number, number] | null {
+export function mmToCube(cube: SpectraCube, mm_ras: [number, number, number]): [number, number, number] | null {
   if (!cube.rasMmToVoxel) return null;
   return nearestVoxel(applyAffine(cube.rasMmToVoxel, mm_ras), cube.shape.slice(0, 3));
 }
@@ -844,9 +852,9 @@ export function anatomicalVoxelToCube(
   const [adx, ady, adz] = anatomicalDims;
   const [cx, cy, cz] = cube.shape;
   if (adx <= 0 || ady <= 0 || adz <= 0) return null;
-  const sx = Math.floor((ax + 0.5) * cx / adx);
-  const sy = Math.floor((ay + 0.5) * cy / ady);
-  const sz = Math.floor((az + 0.5) * cz / adz);
+  const sx = Math.floor(((ax + 0.5) * cx) / adx);
+  const sy = Math.floor(((ay + 0.5) * cy) / ady);
+  const sz = Math.floor(((az + 0.5) * cz) / adz);
   return [
     Math.min(cx - 1, Math.max(0, cx - 1 - sx)),
     Math.min(cy - 1, Math.max(0, cy - 1 - sy)),

@@ -27,8 +27,7 @@
     onreset?: () => void;
   } = $props();
 
-  const pct = (v: number) =>
-    max > min ? Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100)) : 0;
+  const pct = (v: number) => (max > min ? Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100)) : 0);
 
   function setLo(v: number) {
     lo = Math.min(v, hi);

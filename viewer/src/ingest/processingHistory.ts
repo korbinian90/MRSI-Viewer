@@ -87,9 +87,7 @@ export function currentStepNames(text: string): string {
 const KEY_VALUE = /^([A-Za-z][A-Za-z0-9_+.-]*):(.*)$/;
 
 /** Null for a missing or empty list. */
-export function parseProcessingHistory(
-  tokens: readonly string[] | null | undefined,
-): ParsedHistory | null {
+export function parseProcessingHistory(tokens: readonly string[] | null | undefined): ParsedHistory | null {
   const list = (tokens ?? []).map((t) => (t ?? "").trim()).filter((t) => t.length > 0);
   if (list.length === 0) return null;
   const isLegacyVersion = (t: string) => /^Deep-CRT-MRSI/i.test(t);
@@ -326,11 +324,7 @@ export function describeStep(step: HistoryStep): StepText {
       const w = step.walrus ?? {};
       if (!w.model) return { label, text: "WALRUS, model not recorded", absent: false };
       const parts = [`WALRUS model ${w.model}`];
-      parts.push(
-        !w.checkpoint || w.checkpoint === "unknown"
-          ? "weights not identified"
-          : `weights ${w.checkpoint}`,
-      );
+      parts.push(!w.checkpoint || w.checkpoint === "unknown" ? "weights not identified" : `weights ${w.checkpoint}`);
       if (w.field && w.field !== "unknown") parts.push(`at ${spaceUnit(w.field)}`);
       else parts.push("field not recorded");
       return { label, text: parts.join(", "), absent: false };
@@ -376,8 +370,7 @@ function b0Words(step: HistoryStep): { text: string } {
   }
   if (step.state === "off") {
     const why = reasonWords("B0", step.reason);
-    const measured =
-      b0.source !== "none" ? `field map measured by ${b0.source}${median ? `, ${median}` : ""}` : median;
+    const measured = b0.source !== "none" ? `field map measured by ${b0.source}${median ? `, ${median}` : ""}` : median;
     return { text: ["not applied", why, measured].filter(Boolean).join(", ") };
   }
   return { text: `${b0.source}, ${b0.state}${median ? `, ${median}` : ""}` };

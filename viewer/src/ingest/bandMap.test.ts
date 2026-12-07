@@ -48,7 +48,17 @@ describe("bandArea", () => {
     expect(bandArea(re, im, [2, 5], "real", 0, false, 0.5)).toBeCloseTo((3 + 4 + 5) * 0.5, 6);
     // Phase pi turns the real part over; magnitude does not care.
     expect(bandArea(re, im, [2, 5], "real", Math.PI, false, 0.5)).toBeCloseTo(-(3 + 4 + 5) * 0.5, 5);
-    expect(bandArea(re, Float32Array.from(re, (v) => -v), [0, 1], "abs", 0, false, 1)).toBeCloseTo(Math.SQRT2, 6);
+    expect(
+      bandArea(
+        re,
+        Float32Array.from(re, (v) => -v),
+        [0, 1],
+        "abs",
+        0,
+        false,
+        1,
+      ),
+    ).toBeCloseTo(Math.SQRT2, 6);
   });
 
   it("removes the straight line through the band's ends", () => {
@@ -71,7 +81,11 @@ describe("buildBandMap", () => {
     expect(k).toBe(52);
     const cube = storedCube([2, 1, 1, T], (x, _y, _z, t) => [x === 0 && t === k ? 8 : 0, 0]);
     const at = async (band: [number, number]) =>
-      (await mapData((await buildBandMap(cube, { affine: AFFINE, band, component: "real", phase: 0, baseline: false })).file)).data;
+      (
+        await mapData(
+          (await buildBandMap(cube, { affine: AFFINE, band, component: "real", phase: 0, baseline: false })).file,
+        )
+      ).data;
     const naa = await at([2.3, 2.1]);
     expect(naa[0]).toBeCloseTo(8 * STEP, 6);
     expect(naa[1]).toBe(0);
@@ -85,7 +99,11 @@ describe("buildBandMap", () => {
     const cube = { ...storedCube([1, 1, 1, T], (_x, _y, _z, t) => [t === k ? 8 : 0, 0]), ppmIncreasesWithIndex: true };
     expect(bandPoints(cube, [2.3, 2.1])).toEqual([12, 13]);
     const at = async (band: [number, number]) =>
-      (await mapData((await buildBandMap(cube, { affine: AFFINE, band, component: "real", phase: 0, baseline: false })).file)).data[0];
+      (
+        await mapData(
+          (await buildBandMap(cube, { affine: AFFINE, band, component: "real", phase: 0, baseline: false })).file,
+        )
+      ).data[0];
     expect(await at([2.3, 2.1])).toBeCloseTo(8 * STEP, 6);
     expect(await at([7.3, 7.1])).toBe(0);
   });
@@ -115,42 +133,52 @@ describe("buildBandMap", () => {
     expect(data[11]).toBeCloseTo(Math.log10((2 + 10 + 100 - 1) * 5 * STEP), 5);
   });
 
-  it.each([false, true])("reads each voxel's band where B0 put it, as the display correction would (ppm rising: %s)", async (rising) => {
-    // Voxel 0 sits 50 Hz (0.5 ppm, four points) low; its peak belongs at 2.7 ppm.
-    const hz = 50;
-    const k = rising ? 64 - pointOf(2.2) : pointOf(2.2);
-    const cube = {
-      ...storedCube([2, 1, 1, T], (_x, _y, _z, t) => [t === k ? 8 : 0, t === k ? -3 : 0]),
-      ppmIncreasesWithIndex: rising,
-    };
-    const off = -b0ShiftPpm(hz, cube);
-    expect(off).toBeCloseTo(-0.5, 9);
-    const { file, offAxis } = await buildBandMap(cube, {
-      affine: AFFINE,
-      band: [2.8, 2.6],
-      component: "abs",
-      phase: 0,
-      baseline: false,
-      offsetPpm: Float32Array.from([off, 0]),
-    });
-    const { data } = await mapData(file);
-    expect(offAxis).toBe(0);
+  it.each([false, true])(
+    "reads each voxel's band where B0 put it, as the display correction would (ppm rising: %s)",
+    async (rising) => {
+      // Voxel 0 sits 50 Hz (0.5 ppm, four points) low; its peak belongs at 2.7 ppm.
+      const hz = 50;
+      const k = rising ? 64 - pointOf(2.2) : pointOf(2.2);
+      const cube = {
+        ...storedCube([2, 1, 1, T], (_x, _y, _z, t) => [t === k ? 8 : 0, t === k ? -3 : 0]),
+        ppmIncreasesWithIndex: rising,
+      };
+      const off = -b0ShiftPpm(hz, cube);
+      expect(off).toBeCloseTo(-0.5, 9);
+      const { file, offAxis } = await buildBandMap(cube, {
+        affine: AFFINE,
+        band: [2.8, 2.6],
+        component: "abs",
+        phase: 0,
+        baseline: false,
+        offsetPpm: Float32Array.from([off, 0]),
+      });
+      const { data } = await mapData(file);
+      expect(offAxis).toBe(0);
 
-    // The display correction moves the peak to 2.7 ppm, inside the fixed band.
-    const corrected = shiftSpectrum(await voxelSpectrum(cube, 0, 0, 0), cube, hz);
-    const fixed = bandPoints(cube, [2.8, 2.6])!;
-    expect(fixed).toEqual(rising ? [16, 17] : [48, 49]);
-    const want = bandArea(corrected.real, corrected.imag, fixed, "abs", 0, false, STEP);
-    expect(want).toBeCloseTo(Math.hypot(8, 3) * STEP, 4);
-    expect(data[0]).toBeCloseTo(want, 4);
-    // Voxel 1 without an offset reads its band where it stands, and misses the peak.
-    expect(data[1]).toBe(0);
-  });
+      // The display correction moves the peak to 2.7 ppm, inside the fixed band.
+      const corrected = shiftSpectrum(await voxelSpectrum(cube, 0, 0, 0), cube, hz);
+      const fixed = bandPoints(cube, [2.8, 2.6])!;
+      expect(fixed).toEqual(rising ? [16, 17] : [48, 49]);
+      const want = bandArea(corrected.real, corrected.imag, fixed, "abs", 0, false, STEP);
+      expect(want).toBeCloseTo(Math.hypot(8, 3) * STEP, 4);
+      expect(data[0]).toBeCloseTo(want, 4);
+      // Voxel 1 without an offset reads its band where it stands, and misses the peak.
+      expect(data[1]).toBe(0);
+    },
+  );
 
   it("counts the voxels whose band the offset moves off the axis", async () => {
     const cube = storedCube([2, 1, 1, T], () => [1, 0]);
     const offsetPpm = Float32Array.from([-10, 0]);
-    const r = await buildBandMap(cube, { affine: AFFINE, band: [1, 0.8], component: "real", phase: 0, baseline: false, offsetPpm });
+    const r = await buildBandMap(cube, {
+      affine: AFFINE,
+      band: [1, 0.8],
+      component: "real",
+      phase: 0,
+      baseline: false,
+      offsetPpm,
+    });
     const { data } = await mapData(r.file);
     expect(r.offAxis).toBe(1);
     expect(data[0]).toBeNaN();

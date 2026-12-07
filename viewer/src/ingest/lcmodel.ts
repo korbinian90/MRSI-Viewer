@@ -88,20 +88,14 @@ export function parseCoord(text: string): LcmodelCoord {
   const concentrations = readConcentrationTable(cur);
   const misc = readMiscTable(cur);
 
-  const ny = Number(
-    seekHeader(cur, /^\s*(\d+)\s+points on ppm-axis/, "points on ppm-axis")[1],
-  );
+  const ny = Number(seekHeader(cur, /^\s*(\d+)\s+points on ppm-axis/, "points on ppm-axis")[1]);
   if (!Number.isInteger(ny) || ny <= 0) {
     throw new Error(`lcmodel: ppm-axis header declares ${ny} points`);
   }
   const ppm = readFloats(cur, ny, "ppm axis");
   seekHeader(cur, /phased data points follow/, "NY phased data points follow");
   const data = readFloats(cur, ny, "phased data");
-  seekHeader(
-    cur,
-    /points of the fit to the data follow/,
-    "NY points of the fit to the data follow",
-  );
+  seekHeader(cur, /points of the fit to the data follow/, "NY points of the fit to the data follow");
   const fit = readFloats(cur, ny, "fit");
   seekHeader(cur, /background values follow/, "NY background values follow");
   const baseline = readFloats(cur, ny, "background");
@@ -128,9 +122,7 @@ export function parseCoord(text: string): LcmodelCoord {
  * Indices are 1-based, as LCModel writes them. A filename or full path works
  * too; anything without the `_x_y_z` triple returns null.
  */
-export function parseVoxelName(
-  name: string,
-): { x: number; y: number; z: number } | null {
+export function parseVoxelName(name: string): { x: number; y: number; z: number } | null {
   const m = /_x(\d+)_y(\d+)_z(\d+)/i.exec(name);
   if (!m) return null;
   return { x: Number(m[1]), y: Number(m[2]), z: Number(m[3]) };
@@ -156,7 +148,10 @@ function readFloats(cur: Cursor, count: number, section: string): Float64Array {
   const out = new Float64Array(count);
   let n = 0;
   while (n < count && cur.i < cur.lines.length) {
-    const tokens = cur.lines[cur.i].trim().split(/\s+/).filter((t) => t.length > 0);
+    const tokens = cur.lines[cur.i]
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t.length > 0);
     // A line opening with text is the next section, i.e. this block ran short.
     if (tokens.length > 0 && !Number.isFinite(Number(tokens[0]))) break;
     cur.i++;
@@ -192,22 +187,13 @@ function readConcentrationTable(cur: Cursor): {
   rows: CoordConcentration[];
   warnings: string[];
 } {
-  const n = Number(
-    seekHeader(
-      cur,
-      /^\s*(\d+)\s+lines in following concentration table/,
-      "concentration table",
-    )[1],
-  );
+  const n = Number(seekHeader(cur, /^\s*(\d+)\s+lines in following concentration table/, "concentration table")[1]);
   cur.i++; // "Conc.  %SD   /Cr    Metabolite"
   const rows: CoordConcentration[] = [];
   const warnings: string[] = [];
   for (let k = 1; k < n; k++) {
     if (cur.i >= cur.lines.length) {
-      throw new Error(
-        `lcmodel: concentration table is truncated ` +
-          `(expected ${n - 1} rows, found ${k - 1})`,
-      );
+      throw new Error(`lcmodel: concentration table is truncated ` + `(expected ${n - 1} rows, found ${k - 1})`);
     }
     const line = cur.lines[cur.i++];
     const full = /^\s*(\S+)\s+(\S+)%\s+(\S+)\s+(\S+)\s*$/.exec(line);
@@ -234,19 +220,11 @@ function readConcentrationTable(cur: Cursor): {
 }
 
 function readMiscTable(cur: Cursor): string[] {
-  const n = Number(
-    seekHeader(
-      cur,
-      /^\s*(\d+)\s+lines in following misc\. output table/,
-      "misc. output table",
-    )[1],
-  );
+  const n = Number(seekHeader(cur, /^\s*(\d+)\s+lines in following misc\. output table/, "misc. output table")[1]);
   const out: string[] = [];
   for (let k = 0; k < n; k++) {
     if (cur.i >= cur.lines.length) {
-      throw new Error(
-        `lcmodel: misc. output table is truncated (expected ${n} lines, found ${out.length})`,
-      );
+      throw new Error(`lcmodel: misc. output table is truncated (expected ${n} lines, found ${out.length})`);
     }
     out.push(cur.lines[cur.i++].trim());
   }

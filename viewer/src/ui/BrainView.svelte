@@ -162,9 +162,7 @@
     // brightness/contrast and leaves the crosshair in place). Driving the
     // spectrum from this single event means right-drag can never change it, and
     // we don't have to hand-handle pointer/wheel/key events at all.
-    const onLocationChange = (
-      event: CustomEvent<{ mm: number[]; vox: number[]; values?: { value: number }[] }>,
-    ) => {
+    const onLocationChange = (event: CustomEvent<{ mm: number[]; vox: number[]; values?: { value: number }[] }>) => {
       const d = event.detail;
       if (!d?.mm || !d?.vox) return;
       crosshairPlaced = true;
@@ -172,14 +170,14 @@
       onOverlayValue?.(overlayValue ?? null, loadedOverlayKey);
       // Re-emitted only to read the new overlay's value: the pick is unchanged.
       if (reportingOverlay) return;
-      const mm = shownToWorld ? applyAffine(shownToWorld, d.mm) : ([d.mm[0], d.mm[1], d.mm[2]] as [number, number, number]);
+      const mm = shownToWorld
+        ? applyAffine(shownToWorld, d.mm)
+        : ([d.mm[0], d.mm[1], d.mm[2]] as [number, number, number]);
       // A frame change re-reports the crosshair; it is no pick, nor one before any.
       if (changingFrame && (!lastPickMm || mm.every((v, i) => v === lastPickMm![i]))) return;
       lastPickMm = mm;
       const bg = ctx?.backgroundVolume;
-      const dims: [number, number, number] = bg
-        ? [bg.dims.dimX, bg.dims.dimY, bg.dims.dimZ]
-        : [0, 0, 0];
+      const dims: [number, number, number] = bg ? [bg.dims.dimX, bg.dims.dimY, bg.dims.dimZ] : [0, 0, 0];
       onVoxelPick?.({
         voxel: [d.vox[0], d.vox[1], d.vox[2]],
         mm,
@@ -283,9 +281,9 @@
     const lo = calMin;
     const hi = calMax;
     if (!nv || nv.volumes.length < 2 || lo === null || hi === null || !(hi > lo)) return;
-    await nv.setVolume(1, { calMin: lo, calMax: hi }).catch(
-      (err: unknown) => console.error("setVolume(window) failed:", err),
-    );
+    await nv
+      .setVolume(1, { calMin: lo, calMax: hi })
+      .catch((err: unknown) => console.error("setVolume(window) failed:", err));
   }
 
   /** The 4D layer (0 base, 1 overlay) not on its asked-for frame, and that frame. */
@@ -347,9 +345,7 @@
     const transform = display;
     const dk = displayKey;
     const needsReload =
-      anatomicalKey !== loadedAnatomicalKey ||
-      overlayKey !== loadedOverlayKey ||
-      dk !== loadedDisplayKey;
+      anatomicalKey !== loadedAnatomicalKey || overlayKey !== loadedOverlayKey || dk !== loadedDisplayKey;
 
     // What was asked for is on screen, so an earlier failure no longer applies.
     if (!needsReload) onLoaded?.();
@@ -397,7 +393,11 @@
           const nowAnatomical = volume?.name ?? null;
           const nowOverlay = overlay?.name ?? null;
           if (anatomicalKey !== nowAnatomical || overlayKey !== nowOverlay || dk !== displayKey) {
-            if (startedAnatomicalKey !== nowAnatomical || startedOverlayKey !== nowOverlay || startedDisplayKey !== displayKey) {
+            if (
+              startedAnatomicalKey !== nowAnatomical ||
+              startedOverlayKey !== nowOverlay ||
+              startedDisplayKey !== displayKey
+            ) {
               reloadTick++;
             }
             return;
@@ -414,7 +414,9 @@
             try {
               // NiiVue keeps the crosshair's fraction of the scene, which is
               // another place when the new volumes span another box.
-              const at = lastPickMm ? nv!.model.mm2scene(transform ? applyAffine(transform, lastPickMm) : lastPickMm) : null;
+              const at = lastPickMm
+                ? nv!.model.mm2scene(transform ? applyAffine(transform, lastPickMm) : lastPickMm)
+                : null;
               if (at && Array.from(at).every((f) => f >= 0 && f <= 1)) nv!.crosshairPos = at;
               else nv!.createOnLocationChange();
             } finally {
@@ -431,14 +433,15 @@
           console.error("loadVolumes failed:", err);
           // A request that was left or overtaken says nothing about the image asked for now.
           if (request < shownLoad) return;
-          if (anatomicalKey !== (volume?.name ?? null) || overlayKey !== (overlay?.name ?? null) || dk !== displayKey) return;
+          if (anatomicalKey !== (volume?.name ?? null) || overlayKey !== (overlay?.name ?? null) || dk !== displayKey)
+            return;
           const what = overlay ? `${volume.name} with ${overlay.label}` : volume.name;
           onLoadError?.(`Could not display ${what}: ${err instanceof Error ? err.message : String(err)}`);
         });
     } else if (nv.volumes.length >= 2 && overlay) {
       // Opacity-only update — adjust the overlay layer in place.
-      nv.setVolume(1, { opacity: overlayOpacity }).catch(
-        (err: unknown) => console.error("setVolume(opacity) failed:", err),
+      nv.setVolume(1, { opacity: overlayOpacity }).catch((err: unknown) =>
+        console.error("setVolume(opacity) failed:", err),
       );
     }
   });
@@ -483,8 +486,8 @@
     const hi = calMax;
     if (!nv || !ready || nv.volumes.length < 2) return;
     if (lo === null || hi === null || !(hi > lo)) return;
-    nv.setVolume(1, { calMin: lo, calMax: hi }).catch(
-      (err: unknown) => console.error("setVolume(window) failed:", err),
+    nv.setVolume(1, { calMin: lo, calMax: hi }).catch((err: unknown) =>
+      console.error("setVolume(window) failed:", err),
     );
   });
 
@@ -493,9 +496,7 @@
   $effect(() => {
     const cm = overlayColormap(); // tracks `colormap` and `overlay`
     if (!nv || !ready || nv.volumes.length < 2) return;
-    nv.setVolume(1, { colormap: cm }).catch(
-      (err: unknown) => console.error("setVolume(colormap) failed:", err),
-    );
+    nv.setVolume(1, { colormap: cm }).catch((err: unknown) => console.error("setVolume(colormap) failed:", err));
   });
 </script>
 

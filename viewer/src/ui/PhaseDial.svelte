@@ -33,18 +33,20 @@
   const tipY = $derived(cy - r * Math.sin(angle));
 
   // Tick positions every π/2.
-  const ticks = $derived([0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2].map((t) => ({
-    x1: cx + (r - 4) * Math.cos(t),
-    y1: cy - (r - 4) * Math.sin(t),
-    x2: cx + r * Math.cos(t),
-    y2: cy - r * Math.sin(t),
-  })));
+  const ticks = $derived(
+    [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2].map((t) => ({
+      x1: cx + (r - 4) * Math.cos(t),
+      y1: cy - (r - 4) * Math.sin(t),
+      x2: cx + r * Math.cos(t),
+      y2: cy - r * Math.sin(t),
+    })),
+  );
 
   function setFromEvent(e: PointerEvent) {
     if (disabled || !svg) return;
     const rect = svg.getBoundingClientRect();
     const x = e.clientX - rect.left - cx;
-    const y = -(e.clientY - rect.top - cy);   // flip y
+    const y = -(e.clientY - rect.top - cy); // flip y
     if (x === 0 && y === 0) return;
     let a = Math.atan2(y, x);
     if (a < 0) a += 2 * Math.PI;
@@ -93,14 +95,7 @@
   >
     <circle {cx} {cy} {r} fill="#0e0e0e" stroke="#444" stroke-width="1" />
     {#each ticks as t, i}
-      <line
-        x1={t.x1}
-        y1={t.y1}
-        x2={t.x2}
-        y2={t.y2}
-        stroke={i === 0 ? "#6bd" : "#555"}
-        stroke-width="1"
-      />
+      <line x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke={i === 0 ? "#6bd" : "#555"} stroke-width="1" />
     {/each}
     <line x1={cx} y1={cy} x2={tipX} y2={tipY} stroke="#6bd" stroke-width="1.5" />
     <circle cx={tipX} cy={tipY} r="3" fill="#6bd" />
@@ -118,7 +113,9 @@
     align-items: center;
     gap: 0.15rem;
   }
-  .phase.disabled { opacity: 0.4; }
+  .phase.disabled {
+    opacity: 0.4;
+  }
   svg {
     cursor: grab;
     touch-action: none;
@@ -128,7 +125,9 @@
     outline: none;
     border-radius: 50%;
   }
-  svg:active { cursor: grabbing; }
+  svg:active {
+    cursor: grabbing;
+  }
   svg:focus-visible {
     outline: 1px solid #5a86c2;
     outline-offset: 2px;
@@ -140,7 +139,11 @@
     font-size: 0.75rem;
     color: #aaa;
   }
-  .value { font-family: ui-monospace, monospace; min-width: 2.5rem; text-align: right; }
+  .value {
+    font-family: ui-monospace, monospace;
+    min-width: 2.5rem;
+    text-align: right;
+  }
   .reset {
     background: none;
     border: 1px solid #333;
@@ -151,6 +154,12 @@
     line-height: 1;
     font-size: 0.85rem;
   }
-  .reset:hover { color: #ddd; border-color: #555; }
-  .reset:disabled { cursor: default; opacity: 0.5; }
+  .reset:hover {
+    color: #ddd;
+    border-color: #555;
+  }
+  .reset:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
 </style>

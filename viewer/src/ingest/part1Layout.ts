@@ -157,7 +157,14 @@ export async function part1Settings(parameters: File | null): Promise<Part1Setti
     const decon = matScalar(vars, "Par.Flags.LipidDecon_flag");
     const method = matPath(vars, "Par.Settings.LipidDecon_MethodAndNoOfLoops");
     const text = method?.kind === "char" ? method.value.trim().toUpperCase() : "";
-    const suppression = decon === 0 ? "" : text.startsWith("WALRUS") || text.startsWith("WALINET") ? "_walrus" : text.startsWith("L2") ? "_L2" : "";
+    const suppression =
+      decon === 0
+        ? ""
+        : text.startsWith("WALRUS") || text.startsWith("WALINET")
+          ? "_walrus"
+          : text.startsWith("L2")
+            ? "_L2"
+            : "";
     return {
       suppression,
       larmorHz: matScalar(vars, "Par.CSI.LarmorFreq"),
@@ -172,7 +179,12 @@ export async function part1Settings(parameters: File | null): Promise<Part1Setti
  * A spectral map as a cube: the real part and, when there is one, the imaginary part,
  * each a 4D float NIfTI whose header carries the ppm axis as toffset + index * pixdim[4].
  */
-export async function loadSpecMap(real: File, imag: File | null, name: string, larmorHz: number | null): Promise<SpectraCube> {
+export async function loadSpecMap(
+  real: File,
+  imag: File | null,
+  name: string,
+  larmorHz: number | null,
+): Promise<SpectraCube> {
   const rb = await readNiftiBuffer(real);
   const h = parseNifti1Header(rb);
   const [, X, Y, Z, T] = h.dims;
@@ -211,7 +223,12 @@ export async function loadSpecMap(real: File, imag: File | null, name: string, l
   const cube: SpectraCube = {
     name,
     shape: [X, Y, Z, T],
-    grid: { signal_length: T, dwelltime_ns: known ? 1e9 / (Math.abs(dppm) * fMhz * T) : 0, interval_a: 0, interval_b: T },
+    grid: {
+      signal_length: T,
+      dwelltime_ns: known ? 1e9 / (Math.abs(dppm) * fMhz * T) : 0,
+      interval_a: 0,
+      interval_b: T,
+    },
     spectrometerFrequencyMhz: fMhz,
     referencePpm: ppm0 + half * dppm,
     spectralWidthHz: Math.abs(dppm) * fMhz * T,
