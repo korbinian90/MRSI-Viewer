@@ -99,7 +99,15 @@
   import MapPicker from "./ui/MapPicker.svelte";
   import VoxelQc from "./ui/VoxelQc.svelte";
   import QcThresholds from "./ui/QcThresholds.svelte";
-  import { cutStateAt, defaultQcThresholds, EXCLUDED, QC_CRITERIA, uncutName, type CutOverlay } from "./ui/qcThreshold";
+  import {
+    cutKeepsWindow,
+    cutStateAt,
+    defaultQcThresholds,
+    EXCLUDED,
+    QC_CRITERIA,
+    uncutName,
+    type CutOverlay,
+  } from "./ui/qcThreshold";
   import { cachedReader, hasQcMaps, lcmodelPickQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
@@ -379,8 +387,11 @@
   let spectralAutoScale = $state(true);
   /** The map whose window is left as it was when the map view returns. */
   let keepWindowOfMap: string | null = null;
-  /** The last overlay of a map whose range came in: a QC cut of the same map keeps its window. */
-  let lastMapOverlay: string | null = null;
+  /** The map the map window was made for, and the map overlays shown last and before
+   *  it: a QC cut of that map keeps its window. */
+  let mapWindowOf: string | null = null;
+  let mapOverlayNow: string | null = null;
+  let mapOverlayBefore: string | null = null;
 
   // Spectrum-panel data.
   let ppm = $state<Float32Array | null>(null);
@@ -830,7 +841,7 @@
     voxelCache.clear();
     qcThresholds = defaultQcThresholds();
     qcCutOverlay = null;
-    lastMapOverlay = null;
+    mapWindowOf = null;
 
     // Log what the ingest actually saw: invaluable when a folder loads fewer
     // files than expected (partial copy, or a browser that delivered only part
@@ -1825,6 +1836,13 @@
   const mapOverlay = $derived(
     activeMap && qcCutShown ? { ...activeMap, name: qcCutShown.name, niftiFile: qcCutShown.niftiFile } : activeMap,
   );
+  $effect(() => {
+    const name = mapOverlay?.name ?? null;
+    if (name !== null && name !== mapOverlayNow) {
+      mapOverlayBefore = mapOverlayNow;
+      mapOverlayNow = name;
+    }
+  });
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
 
   /** Last short label the user actively chose. Lets us preserve the picker
@@ -2386,12 +2404,10 @@
           // An overlay on its way out says nothing about the map's window.
           const map = uncutName(name);
           if (map === null || map !== activeMap?.name) return;
-          const keep =
-            map === keepWindowOfMap ||
-            (lastMapOverlay !== null && lastMapOverlay !== name && uncutName(lastMapOverlay) === map);
+          const keep = map === keepWindowOfMap || cutKeepsWindow(name!, mapWindowOf, mapOverlayBefore);
           keepWindowOfMap = null;
-          lastMapOverlay = name;
           if (keep) return;
+          mapWindowOf = map;
           const auto = autoMapWindow(map, [robustLo, robustHi], median, studyFieldT, activeMap.source);
           mapDataRange = [Math.min(lo, auto[0]), Math.max(hi, auto[1])];
           mapAutoWindow = auto;

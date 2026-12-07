@@ -179,6 +179,17 @@ export function uncutName<T extends string | null>(name: T): T {
   return (at < 0 ? name : name.slice(0, at)) as T;
 }
 
+/**
+ * Whether the overlay `name` that reported its range keeps the window of map
+ * `windowOf`: it shows that map, and the overlay shown before it was another
+ * cut (or the uncut view) of the same map. Follows what was shown, not what
+ * reported, since a cut that hides every voxel reports no range.
+ */
+export function cutKeepsWindow(name: string, windowOf: string | null, before: string | null): boolean {
+  const map = uncutName(name);
+  return windowOf === map && before !== null && before !== name && uncutName(before) === map;
+}
+
 /** "812 of 1024 voxels (79 %)". */
 export function fmtCoverage(cut: QcCut): string {
   const pct = cut.withData > 0 ? Math.round((100 * cut.kept) / cut.withData) : 0;

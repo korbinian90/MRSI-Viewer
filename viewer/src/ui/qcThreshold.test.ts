@@ -5,6 +5,7 @@ import {
   criterionMaps,
   cutNifti,
   cutOverlayName,
+  cutKeepsWindow,
   cutStateAt,
   defaultQcThresholds,
   EXCLUDED,
@@ -148,6 +149,21 @@ describe("cutNifti", () => {
     const cut = { state: Uint8Array.from([NO_DATA, KEPT, EXCLUDED, KEPT]), kept: 2, withData: 3 };
     expect(cutStateAt({ cut, ...grid }, [2.2, 0, 0])).toBe(EXCLUDED);
     expect(cutStateAt({ cut, ...grid }, [9, 0, 0])).toBe(NO_DATA);
+  });
+});
+
+describe("cutKeepsWindow", () => {
+  const cut = cutOverlayName("NAA", "crlb<=20");
+  it("keeps the window across cuts of the map the window belongs to", () => {
+    expect(cutKeepsWindow(cut, "NAA", "NAA")).toBe(true);
+    // A cut that hid every voxel reported nothing; turning it off still keeps the window.
+    expect(cutKeepsWindow("NAA", "NAA", cut)).toBe(true);
+  });
+  it("starts a new window for another map, or one the window does not belong to yet", () => {
+    expect(cutKeepsWindow("Cr", "NAA", "NAA")).toBe(false);
+    expect(cutKeepsWindow(cutOverlayName("Cr", "crlb<=20"), "NAA", "Cr")).toBe(false);
+    expect(cutKeepsWindow("NAA", "NAA", null)).toBe(false);
+    expect(cutKeepsWindow("NAA", "NAA", "NAA")).toBe(false);
   });
 });
 
