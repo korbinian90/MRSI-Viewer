@@ -117,6 +117,20 @@ export function parseCoord(text: string): LcmodelCoord {
   };
 }
 
+/** FWHM (ppm) and S/N from the misc output table, null where a line gives none. */
+export function coordQuality(misc: string[]): { fwhmPpm: number | null; snr: number | null } {
+  const text = misc.join(" ");
+  const num = (re: RegExp): number | null => {
+    const m = re.exec(text);
+    const v = m ? Number(m[1]) : NaN;
+    return Number.isFinite(v) ? v : null;
+  };
+  return {
+    fwhmPpm: num(/FWHM\s*=\s*([\d.eE+-]+)\s*ppm/),
+    snr: num(/S\/N\s*=\s*([\d.eE+-]+)/),
+  };
+}
+
 /**
  * Voxel indices from an LCModel output name: "NoName_x07_y07_z03" -> 7, 7, 3.
  * Indices are 1-based, as LCModel writes them. A filename or full path works
