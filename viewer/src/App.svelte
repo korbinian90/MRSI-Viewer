@@ -522,24 +522,29 @@
     return v;
   }
 
-  /** Each fitted window's scale factor, by window and full cube. Keyed by the
-   *  cubes themselves, so a pick still running for a study left behind cannot
-   *  file its factor under the next study's series names. */
-  const windowScales = new WeakMap<SpectraCube, Map<SpectraCube, Promise<number | null>>>();
+  /** Each fitted window's scale factor, by window and full cube, and the companion
+   *  grid it was placed through. Keyed by the cubes themselves, so a pick still
+   *  running for a study left behind cannot file its factor under the next
+   *  study's series names. */
+  const windowScales = new WeakMap<
+    SpectraCube,
+    Map<SpectraCube, { grid: GridGeometry | null; k: Promise<number | null> }>
+  >();
 
   function windowScaleOf(full: SpectraCube, window: SpectraCube): Promise<number | null> {
     let byFull = windowScales.get(window);
     if (!byFull) windowScales.set(window, (byFull = new Map()));
+    const grid = gridGeom;
     let hit = byFull.get(full);
-    if (!hit) {
+    if (!hit || hit.grid !== grid) {
       // Read past the voxel cache, which the sample would flush.
-      hit = studyWindowScale(full, window, voxelSpectrum).catch((e: unknown) => {
+      const k = studyWindowScale(full, window, voxelSpectrum, grid).catch((e: unknown) => {
         console.warn(`[spectra] scale of ${window.name} failed:`, e);
         return null;
       });
-      byFull.set(full, hit);
+      byFull.set(full, (hit = { grid, k }));
     }
-    return hit;
+    return hit.k;
   }
 
   /** Fresh load: classify a file set and replace any loaded study. */

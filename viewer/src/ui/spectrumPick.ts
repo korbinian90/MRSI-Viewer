@@ -205,7 +205,7 @@ export async function tracesAt(
   // is the same index only when it shares the reference's grid.
   const voxelOf = (cube: SpectraCube): [number, number, number] | null => {
     if (cube === refCube) return idx;
-    const r = voxelInSeries(refCube, idx, cube);
+    const r = voxelInSeries(refCube, idx, cube, s.geometry());
     if (r.note && !notes.includes(r.note)) notes.push(r.note);
     return r.ok ? r.index : null;
   };
