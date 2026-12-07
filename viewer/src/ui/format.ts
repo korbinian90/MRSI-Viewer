@@ -1,0 +1,60 @@
+// Text for numbers and lists the page shows: manifest lines, crosshair
+// readouts, legend gains, sizes and the repetition slider.
+
+import type { PpmBand } from "../ingest/bandMap";
+
+/** Manifest text for a list of ingest complaints: the first few in full and
+ *  then a count, so a study with many does not crowd out the rest. */
+export function summarise(lines: string[], max = 3): string {
+  if (lines.length <= max) return lines.join("; ");
+  return `${lines.slice(0, max).join("; ")}; +${lines.length - max} more`;
+}
+
+/** "13.75 × 13.75 × 24" from a voxel size, trimmed to two decimals. */
+export function fmtMm(v: number[]): string {
+  return v.map((x) => String(Math.round(x * 100) / 100)).join(" × ");
+}
+
+/** A map value for the crosshair readout. NaN is a voxel the pipeline marked
+ *  undefined, e.g. an uncertainty it could not estimate. */
+export function fmtMapValue(v: number | null): string {
+  if (v === null) return "-";
+  if (Number.isNaN(v)) return "undefined";
+  return Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : String(Number(v.toPrecision(5)));
+}
+
+/** A value of the spectral image; a voxel the masked image leaves out reads NaN. */
+export function fmtSpectralValue(v: number | null, masked: boolean): string {
+  return masked && v !== null && Number.isNaN(v) ? "outside the mask" : fmtMapValue(v);
+}
+
+/** The band area at the crosshair; a log image shows its value back in linear terms. */
+export function fmtBandValue(v: number | null, log: boolean, masked: boolean): string {
+  if (v === null || Number.isNaN(v)) return fmtSpectralValue(v, masked);
+  return log ? `${fmtMapValue(10 ** v)} (log10 ${v.toFixed(2)})` : fmtMapValue(v);
+}
+
+/** A MATCH PEAKS factor for the legend: two digits, exponential when far from 1. */
+export function fmtGain(k: number): string {
+  return k >= 100 || k < 0.01 ? k.toExponential(1) : k.toPrecision(2);
+}
+
+/** "3.30 to 2.90 ppm" for a band [hi, lo]. */
+export function fmtBand([hi, lo]: PpmBand): string {
+  return `${hi.toFixed(2)} to ${lo.toFixed(2)} ppm`;
+}
+
+/** A file size in GB from 1 GB on, else in whole MB, at least 1. */
+export function sizeLabel(bytes: number): string {
+  return bytes >= 1024 ** 3
+    ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
+    : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+}
+
+/** "Repetition 3/8 · 13:54" for the slider: the 0-based `index` of `count`,
+ *  with the time since the first repetition in seconds when it is known. */
+export function fmtRepetition(index: number, count: number, seconds: number | null | undefined): string {
+  const at =
+    seconds == null ? "" : ` · ${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+  return `Repetition ${index + 1}/${count}${at}`;
+}

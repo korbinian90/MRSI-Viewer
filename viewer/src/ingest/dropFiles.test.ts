@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { assignRelativePath, collectFilesFromEntries, filesFromDataTransfer } from "./dropFiles";
+import {
+  assignRelativePath,
+  collectFilesFromEntries,
+  dropReadError,
+  dropSideAt,
+  emptyDropError,
+  filesFromDataTransfer,
+  outsideBox,
+} from "./dropFiles";
 
 // --- Fake FileSystem* entries (structural; no real DOM) ----------------------
 
@@ -135,5 +143,49 @@ describe("filesFromDataTransfer", () => {
     const files = await filesFromDataTransfer(dt);
     expect(files.length).toBe(1);
     expect(files[0].webkitRelativePath).toBe("loose.dcm");
+  });
+});
+
+describe("dropSideAt", () => {
+  const box = { left: 100, width: 200 };
+
+  it("replaces on the left half and adds on the right half", () => {
+    expect(dropSideAt(100, box)).toBe("replace");
+    expect(dropSideAt(199, box)).toBe("replace");
+    expect(dropSideAt(200, box)).toBe("add");
+    expect(dropSideAt(300, box)).toBe("add");
+  });
+});
+
+describe("outsideBox", () => {
+  const box = { left: 10, right: 20, top: 30, bottom: 40 };
+
+  it("counts the left and top edges in and the right and bottom edges out", () => {
+    expect(outsideBox(10, 30, box)).toBe(false);
+    expect(outsideBox(19.5, 39.5, box)).toBe(false);
+    expect(outsideBox(20, 35, box)).toBe(true);
+    expect(outsideBox(15, 40, box)).toBe(true);
+    expect(outsideBox(9, 35, box)).toBe(true);
+    expect(outsideBox(15, 29, box)).toBe(true);
+  });
+});
+
+describe("drop errors", () => {
+  it("points a file:// page at the button of the side dropped on", () => {
+    expect(dropReadError("add", true, new Error("EncodingError"))).toContain('Use the "+ Add to study" button');
+    expect(emptyDropError("replace", true, 1, "Files")).toContain('Use the "Choose a study folder" button');
+  });
+
+  it("names the error of a failed read over http", () => {
+    expect(dropReadError("replace", false, new Error("boom"))).toBe("Drop failed reading the folder: boom");
+    expect(dropReadError("replace", false, "odd")).toBe("Drop failed reading the folder: odd");
+  });
+
+  it("reports what an empty drop carried", () => {
+    expect(emptyDropError("add", false, 2, "Files,text/plain")).toBe(
+      'Drop saw 2 item(s) [types: Files,text/plain] but extracted 0 files. Use the "+ Add to study" button instead.',
+    );
+    // A file:// drop of no items is not the folder block.
+    expect(emptyDropError("replace", true, 0, "(none)")).toContain("Drop saw 0 item(s)");
   });
 });

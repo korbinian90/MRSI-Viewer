@@ -4,7 +4,6 @@
   // that voxel.
   import {
     classify,
-    firstDicomFile,
     group,
     groupFilesByStudy,
     crossCheckStudy,
@@ -13,7 +12,14 @@
     type StudyPackage,
     type StudyMatch,
   } from "./ingest/classify";
-  import { filesFromDataTransfer } from "./ingest/dropFiles";
+  import {
+    dropReadError,
+    dropSideAt,
+    emptyDropError,
+    filesFromDataTransfer,
+    outsideBox,
+    type DropSide,
+  } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
   import type { Vec3 } from "./ingest/affine";
   import { alignGrid, spectraCentre, type ImageGeometry } from "./ingest/halfVoxel";
@@ -51,8 +57,8 @@
   } from "./ingest/nifti";
   import { mapAgreementWarning, sameMatrix } from "./ingest/gridAgreement";
   import { ResliceCancelled, resliceToMrsiFrame, unrotation, type Grid } from "./ingest/mrsiFrame";
-  import { CLIPPED_MAP_FOLDER, loadSpecMap } from "./ingest/part1Layout";
-  import { maskFromMap, maskMapName } from "./ingest/spectralMask";
+  import { loadSpecMap } from "./ingest/part1Layout";
+  import { maskFromMap } from "./ingest/spectralMask";
   import {
     DEFAULT_MAP_COLORMAP,
     favouriteColormaps,
@@ -88,38 +94,42 @@
   } from "./ingest/spectralVolume";
   import { activePpmRange as computeActivePpmRange, rotatedProjection } from "./ingest/spectralMath";
   import { studyWindowScale } from "./ingest/windowScale";
-  import { spectralMetaFrom } from "./ingest/spectralMeta";
+  import { readJson, spectralMetaFrom } from "./ingest/spectralMeta";
   import { chooseSpectralSource, loadLcmodelStudy, type LcmodelStudyLoad } from "./ingest/lcmodelStudy";
-  import {
-    buildProvenance,
-    type DicomProvenanceFields,
-    type ProvenanceRecord,
-    type SeriesHistoryInput,
-  } from "./ingest/provenance";
-  import { readDicomProvenance } from "./ingest/provenanceDicom";
+  import type { ProvenanceRecord } from "./ingest/provenance";
+  import { cachedDicomProvenance } from "./ingest/provenanceDicom";
+  import { studyProvenance } from "./ingest/studyProvenance";
   import { pickedCubeVoxel, voxelInSeries } from "./ingest/seriesVoxel";
+  import { entryForLabel, FITTER_LABELS, VARIANT_LABELS } from "./ingest/variants";
   import {
-    entryForLabel,
-    fitterOf,
-    FITTER_LABELS,
-    fullSpectrumKey,
-    stripDicomTwin,
-    variantOf,
-    VARIANT_LABELS,
-    type Fitter,
-    type Variant,
-  } from "./ingest/variants";
-  import { EVERY_SOURCE, mapLabels, mapSources } from "./ui/mapSources";
-  import type { PlotTrace } from "./ui/plotData";
+    isSpectraSource,
+    pickerEntries as mapPickerEntries,
+    shownSource,
+    sourceChoices as mapSourceChoices,
+    spectralMaskMap as maskMapOf,
+    SPECTRA_MASKED_SOURCE,
+    studyMapSources,
+  } from "./ui/mapSources";
   import { nextWindow } from "./ui/overlayWindow";
+  import {
+    fmtBand,
+    fmtBandValue,
+    fmtMapValue,
+    fmtMm,
+    fmtRepetition,
+    fmtSpectralValue,
+    sizeLabel,
+    summarise,
+  } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
-    defaultSelection,
+    plotTraces,
+    provenanceSeries,
     referenceSeries,
-    selectionFor,
     spectrumCatalog,
-    type SeriesItem,
+    startingSeries,
+    toggledSeries,
   } from "./ui/spectrumSeries";
   import { onMount, untrack } from "svelte";
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
@@ -159,7 +169,7 @@
   let dragOver = $state(false);
   /** Which half of the split the pointer is over while dragging. Only meaningful
    *  once a study is loaded; with nothing loaded a drop always replaces. */
-  let dropSide = $state<"replace" | "add">("replace");
+  let dropSide = $state<DropSide>("replace");
   /** Hidden file input for the "Add to study" button. */
   let addInput = $state<HTMLInputElement | null>(null);
   /** Transient confirmation note after a successful "Add files". */
@@ -327,11 +337,7 @@
   /** True when the spectra record no chemical-shift reference (2H of the scanner reconstruction). */
   const assumedReference = $derived([...spectraCubes.values()].some((c) => c.assumedReference));
   /** "Repetition 3/8 · 13:54" for the slider. */
-  const repLabel = $derived.by(() => {
-    const t = repTimes[repetition];
-    const at = t == null ? "" : ` · ${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
-    return `Repetition ${repetition + 1}/${repCount}${at}`;
-  });
+  const repLabel = $derived(fmtRepetition(repetition, repCount, repTimes[repetition]));
   /** The 2H peak integrals of the picked voxel in every repetition. */
   let timeCourse = $state.raw<{ label: string; values: number[][] } | null>(null);
   // Native voxel->RAS geometry of the PatrefImage companion, which shares the
@@ -377,11 +383,6 @@
   // spectra at the same voxel.
   let lastPick = $state<PickedVoxel | null>(null);
 
-  /** The map side's sources that show a spectrum series at one ppm, as it is
-   *  and within the fit mask. */
-  const SPECTRA_SOURCE = "spectra";
-  const SPECTRA_MASKED_SOURCE = "spectra-masked";
-  const isSpectraSource = (key: string | null) => key === SPECTRA_SOURCE || key === SPECTRA_MASKED_SOURCE;
   /** The fit mask of the masked spectral image, for one mask map, cube and cube geometry. */
   let spectralMask = $state.raw<{ of: string; affine: Float64Array; mask: Uint8Array; inside: number } | null>(null);
   /** The series the map side shows at one ppm when its source is the spectra. */
@@ -488,25 +489,12 @@
   const matchGainOf = (t: VoxelTrace) => gainOf(matchGains, t.item, catalog);
 
   function toggleSeries(key: string): void {
-    const next = new Set(checkedSeries);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    checkedSeries = next;
-    rememberedSeries = next;
-  }
-
-  /** The study's starting selection; the main spectrum alone when its windowed series are mis-scaled. */
-  function startingSeries(offered: SeriesItem[], remembered: Set<string> | null): Set<string> {
-    const main = offered.find((s) => s.kind === "spectrum");
-    return gridWarning && main
-      ? new Set([main.key])
-      : remembered
-        ? selectionFor(offered, remembered)
-        : defaultSelection(offered);
+    checkedSeries = toggledSeries(checkedSeries, key);
+    rememberedSeries = checkedSeries;
   }
 
   function resetSeries(): void {
-    checkedSeries = startingSeries(catalog, null);
+    checkedSeries = startingSeries(catalog, null, !!gridWarning);
     rememberedSeries = null;
   }
 
@@ -515,33 +503,8 @@
     catalog.filter((s) => checkedSeries.has(s.key) && (s.kind === "spectrum" || s.kind === "window")).length > 1,
   );
 
-  function fmtGain(k: number): string {
-    return k >= 100 || k < 0.01 ? k.toExponential(1) : k.toPrecision(2);
-  }
-
   /** The plotted lines, in catalog order: projected, calibrated and matched. */
-  const plotTraces = $derived.by((): PlotTrace[] => {
-    const mainKey = catalog.find((s) => s.kind === "spectrum")?.key;
-    return voxelTraces.map((t) => {
-      const gain = matchGainOf(t);
-      const k = t.calibration * gain;
-      const data = rotatedProjection(t.re, t.im, displayMode, phaseRad)!;
-      if (t.fitRe && t.fitIm) {
-        const fit = rotatedProjection(t.fitRe, t.fitIm, displayMode, phaseRad)!;
-        for (let i = 0; i < data.length; i++) data[i] -= fit[i];
-      }
-      if (k !== 1 && Number.isFinite(k)) for (let i = 0; i < data.length; i++) data[i] *= k;
-      return {
-        key: t.item.key,
-        label: gain !== 1 && Number.isFinite(gain) ? `${t.item.label} ×${fmtGain(gain)}` : t.item.label,
-        data,
-        colour: t.item.colour,
-        dash: t.item.dash,
-        width: t.item.width,
-        layer: t.item.kind === "spectrum" ? (t.item.key === mainKey ? 1 : 0) : 2,
-      };
-    });
-  });
+  const shownTraces = $derived(plotTraces(voxelTraces, catalog, matchGainOf, displayMode, phaseRad));
 
   /** Y-range for STABLE-AXIS; null lets the plot autoscale. */
   const stableYRange = $derived(
@@ -793,9 +756,8 @@
   }
 
   /** Which half of the dropzone the pointer is over (left = replace, right = add). */
-  function sideFromEvent(e: DragEvent): "replace" | "add" {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    return e.clientX < r.left + r.width / 2 ? "replace" : "add";
+  function sideFromEvent(e: DragEvent): DropSide {
+    return dropSideAt(e.clientX, (e.currentTarget as HTMLElement).getBoundingClientRect());
   }
 
   function onDragOver(e: DragEvent): void {
@@ -813,10 +775,7 @@
 
   function onDragLeave(e: DragEvent): void {
     if (!DRAG_DROP_ENABLED) return;
-    // dragleave also fires when crossing onto child elements, so only clear the
-    // highlight when the pointer actually leaves the box bounds.
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) {
+    if (outsideBox(e.clientX, e.clientY, (e.currentTarget as HTMLElement).getBoundingClientRect())) {
       dragOver = false;
     }
   }
@@ -832,16 +791,7 @@
       error = "Drop carried no data (event.dataTransfer was null).";
       return;
     }
-    const btn = side === "add" ? "+ Add to study" : "Choose a study folder";
     const onFileProto = location.protocol === "file:";
-    // Chrome treats file:// as a unique origin and blocks the directory-read API
-    // (webkitGetAsEntry/readEntries) — depending on version it either throws an
-    // EncodingError or yields no files. Either way a dropped FOLDER can't be read
-    // on file://. The picker buttons and individual-file drops are unaffected.
-    const fileProtoHint =
-      `Folder drag-and-drop is blocked on a file:// page — Chrome won't let a ` +
-      `local page read a dropped folder. Use the "${btn}" button (it works here), ` +
-      `or serve the app over http (in viewer/: \`npm run preview\`) to drag folders.`;
     const itemCount = dt.items ? dt.items.length : -1;
     const typesStr = dt.types ? Array.from(dt.types).join(",") : "(none)";
     let files: File[] = [];
@@ -849,17 +799,12 @@
       files = await filesFromDataTransfer(dt);
     } catch (err) {
       console.error("[drop] filesFromDataTransfer threw", err);
-      error = onFileProto
-        ? fileProtoHint
-        : `Drop failed reading the folder: ${err instanceof Error ? err.message : String(err)}`;
+      error = dropReadError(side, onFileProto, err);
       return;
     }
     console.debug("[drop]", { side, itemCount, types: typesStr, files: files.length });
     if (files.length === 0) {
-      error =
-        onFileProto && itemCount > 0
-          ? fileProtoHint
-          : `Drop saw ${itemCount} item(s) [types: ${typesStr}] but extracted 0 files. Use the "${btn}" button instead.`;
+      error = emptyDropError(side, onFileProto, itemCount, typesStr);
       return;
     }
     if (side === "add") await addFiles(files);
@@ -970,7 +915,7 @@
         gridWarning = warning;
         if (gridWarning) console.warn(`[spectra] ${gridWarning}`);
         // Mis-scaled windowed series start hidden: the full spectrum alone.
-        checkedSeries = startingSeries(spectrumCatalog(loaded.keys(), FITTER_LABELS), rememberedSeries);
+        checkedSeries = startingSeries(spectrumCatalog(loaded.keys(), FITTER_LABELS), rememberedSeries, !!gridWarning);
 
         // Build the spectra-grid geometry from the PatrefImage companion (it
         // shares the cubes' voxels). This is what we map picks through, and it
@@ -1235,75 +1180,6 @@
     fitWindowOn = !gridWarning;
   });
 
-  // A spectra DICOM header read costs a few MB, and the panel asks again
-  // whenever the map or the checked series change.
-  const dicomProvenanceCache = new WeakMap<File, Promise<DicomProvenanceFields | null>>();
-  function dicomProvenanceOf(file: File | null | undefined): Promise<DicomProvenanceFields | null> {
-    if (!file || file.name.endsWith(".nii") || file.name.endsWith(".nii.gz")) {
-      return Promise.resolve(null);
-    }
-    let hit = dicomProvenanceCache.get(file);
-    if (!hit) {
-      hit = readDicomProvenance(file).catch(() => null);
-      dicomProvenanceCache.set(file, hit);
-    }
-    return hit;
-  }
-
-  /** Provenance of a variant's Spectra series, from its NIfTI-MRS
-   *  companion or DICOM header, the study meta.json and the series names, plus
-   *  the step record of each series on display. */
-  async function studyProvenance(
-    g: ClassifiedStudy,
-    v: Variant,
-    f: Fitter | null,
-    shown: { role: string; name: string }[],
-  ): Promise<ProvenanceRecord> {
-    const key = fullSpectrumKey(g.spectra, v, f);
-    const seriesName = g.spectra.has(key) ? key : [...g.spectra.keys()][0];
-    const first = (seriesName ? g.spectra.get(seriesName)?.[0]?.file : null) ?? null;
-    const isNifti = (file: File) => file.name.endsWith(".nii") || file.name.endsWith(".nii.gz");
-    const specDicom = first && !isNifti(first) ? first : null;
-    // Only names of this variant and fitter describe what is shown.
-    const ours = (key: string) => {
-      const n = stripDicomTwin(key);
-      return variantOf(n) === v && (!f || (fitterOf(n) ?? f) === f);
-    };
-    // A map keeps ImageComments as the pipeline set it; on a spectra series
-    // the scanner reconstruction writes its own string there.
-    const mapDicom = firstDicomFile(g.maps, [...g.maps.keys()].filter(ours));
-    const mrs = seriesName ? g.niftiMrs.get(seriesName)?.[0]?.file : undefined;
-    const shownFile = (name: string) => g.spectra.get(name)?.[0]?.file ?? g.maps.get(name)?.[0]?.file ?? null;
-    const [niftiMrs, metaJson, fromSpec, fromMap, shownDicom] = await Promise.all([
-      mrs ? readNiftiMrsHeader(mrs) : null,
-      g.metaJson ? readJson(g.metaJson.file) : null,
-      dicomProvenanceOf(specDicom),
-      dicomProvenanceOf(mapDicom),
-      Promise.all(shown.map((s) => dicomProvenanceOf(shownFile(s.name)))),
-    ]);
-    const dicom = fromSpec
-      ? {
-          ...fromSpec,
-          imageComments: fromMap?.imageComments ?? fromSpec.imageComments,
-          // A map went through the fit; the full Spectra series never does.
-          processingHistory: fromMap?.processingHistory ?? fromSpec.processingHistory,
-          pipelineImageComments: fromSpec.pipelineImageComments ?? fromMap?.pipelineImageComments,
-        }
-      : fromMap;
-    const series: SeriesHistoryInput[] = shown.map((s, i) => ({
-      ...s,
-      history: shownDicom[i]?.processingHistory,
-    }));
-    return buildProvenance({
-      niftiMrs,
-      metaJson,
-      dicom,
-      names: [...g.spectra.keys(), ...g.maps.keys()].filter(ours),
-      variant: v,
-      series,
-    });
-  }
-
   $effect(() => {
     const g = studyGroup;
     const ref = referenceSeries(catalog, checkedSeries);
@@ -1311,23 +1187,9 @@
       provenance = null;
       return;
     }
-    const on = catalog.filter((s) => checkedSeries.has(s.key));
-    // The fitter named in the record: that of the first checked fitter series,
-    // when the study has more than one.
-    const fitters = new Set(catalog.map((s) => s.fitter).filter((f) => f !== null));
-    const f = fitters.size > 1 ? (on.find((s) => s.fitter !== null)?.fitter ?? null) : null;
-    // The series on display, in the order the panel lists them.
-    const shown: { role: string; name: string }[] = [];
-    const add = (role: string, name: string | null | undefined) => {
-      if (name && !shown.some((s) => s.name === name)) shown.push({ role, name });
-    };
-    add("map", selectedMapName);
-    const ROLE = { fit: "fit", baseline: "baseline", window: "windowed spectrum", spectrum: "spectrum" } as const;
-    for (const kind of ["fit", "baseline", "window", "spectrum"] as const) {
-      for (const s of on) if (s.kind === kind) add(ROLE[kind], s.cube);
-    }
+    const { fitter, shown } = provenanceSeries(catalog, checkedSeries, selectedMapName);
     let stale = false;
-    studyProvenance(g, ref.variant, f, shown)
+    studyProvenance(g, ref.variant, fitter, shown)
       .then((rec) => {
         if (!stale) provenance = rec;
       })
@@ -1346,7 +1208,7 @@
     if (first?.b0Corrected !== undefined) return { corrected: first.b0Corrected, basis: "record" as const };
     const mrs = studyGroup?.niftiMrs.get(c.name)?.[0]?.file;
     const [dicom, header] = await Promise.all([
-      dicomProvenanceOf(first?.file),
+      cachedDicomProvenance(first?.file),
       mrs ? readNiftiMrsHeader(mrs).catch(() => null) : null,
     ]);
     return seriesB0(c.name, dicom?.processingHistory, header?.processingApplied);
@@ -1420,28 +1282,10 @@
   /** Voxel -> world geometry the spectral overlay is placed with: the one picks map through. */
   const spectralAffine = $derived(spectralCube ? cubeToWorldAffine(spectralCube, gridGeom) : null);
 
-  /** The fitted map the masked spectral image takes its mask from: an amplitude
-   *  map of the first source that has one, outside the clipped LCModel maps,
-   *  whose zeros mark outliers rather than the voxels left unfitted. */
-  const spectralMaskMap = $derived.by((): { name: string; label: string } | null => {
-    if (!studyGroup) return null;
-    const names = [...studyGroup.maps.keys()];
-    const of = mapSourceInfo.sourceOf;
-    const fitted = names.filter((n) => of.get(n) !== EVERY_SOURCE);
-    const sources = mapSourceInfo.sources
-      .filter(
-        (src) => src.key !== `folder:${CLIPPED_MAP_FOLDER}` && !src.key.endsWith("lcmodel_clip") && src.key !== "other",
-      )
-      .map((src) => ({ key: src.key, names: names.filter((n) => of.get(n) === src.key) }));
-    // Labelled as the map picker labels each source.
-    const labels = new Map(
-      sources.flatMap((src) => mapLabels(src.names, [fitted, src.names]).map((e) => [e.name, e.label])),
-    );
-    const name = maskMapName(sources, (n) => labels.get(n) ?? n);
-    if (!name) return null;
-    const source = mapSourceInfo.sources.find((src) => src.key === of.get(name));
-    return { name, label: `${labels.get(name) ?? name}${source ? ` (${source.label})` : ""}` };
-  });
+  /** The fitted map the masked spectral image takes its mask from. */
+  const spectralMaskMap = $derived.by(() =>
+    studyGroup ? maskMapOf([...studyGroup.maps.keys()], mapSourceInfo) : null,
+  );
 
   const spectralMaskKey = $derived(
     spectralCube && spectralMaskMap ? `${spectralMaskMap.name}|${spectralCube.name}` : null,
@@ -1779,8 +1623,6 @@
     }
   }
 
-  const fmtBand = ([hi, lo]: PpmBand) => `${hi.toFixed(2)} to ${lo.toFixed(2)} ppm`;
-
   /** Which part of the spectral axis the view holds, when not all of it. */
   const spectralCropNote = $derived.by(() => {
     const v = spectralVolume;
@@ -1940,8 +1782,6 @@
     cubesOnDisk.reduce((n, c) => n + (c.files ? c.files.reduce((m, f) => m + f.size, 0) : c.file.size), 0),
   );
   let preloading = $state(false);
-  const sizeLabel = (bytes: number) =>
-    bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
 
   /** Read the spectra files into memory, so voxel picks no longer go back to disk. */
   async function preloadSpectra(): Promise<void> {
@@ -2347,49 +2187,6 @@
     return { cubes: lc.cubes, base: { name: lc.baseName, niftiFile: lc.baseImage }, lcmodel: lc };
   }
 
-  /** Manifest text for a list of ingest complaints: the first few in full and
-   *  then a count, so a study with many does not crowd out the rest. */
-  function summarise(lines: string[], max = 3): string {
-    if (lines.length <= max) return lines.join("; ");
-    return `${lines.slice(0, max).join("; ")}; +${lines.length - max} more`;
-  }
-
-  /** "13.75 × 13.75 × 24" from a voxel size, trimmed to two decimals. */
-  function fmtMm(v: number[]): string {
-    return v.map((x) => String(Math.round(x * 100) / 100)).join(" × ");
-  }
-
-  /** A map value for the crosshair readout. NaN is a voxel the pipeline marked
-   *  undefined, e.g. an uncertainty it could not estimate. */
-  function fmtMapValue(v: number | null): string {
-    if (v === null) return "-";
-    if (Number.isNaN(v)) return "undefined";
-    return Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3)
-      ? v.toExponential(3)
-      : String(Number(v.toPrecision(5)));
-  }
-
-  /** A voxel the masked spectral image leaves out reads NaN. */
-  function fmtSpectralValue(v: number | null): string {
-    return shownMapSource === SPECTRA_MASKED_SOURCE && v !== null && Number.isNaN(v)
-      ? "outside the mask"
-      : fmtMapValue(v);
-  }
-
-  /** The band area at the crosshair; a log image shows its value back in linear terms. */
-  function fmtBandValue(v: number | null, log: boolean): string {
-    if (v === null || Number.isNaN(v)) return fmtSpectralValue(v);
-    return log ? `${fmtMapValue(10 ** v)} (log10 ${v.toFixed(2)})` : fmtMapValue(v);
-  }
-
-  async function readJson(f: File): Promise<unknown> {
-    try {
-      return JSON.parse(await f.text());
-    } catch {
-      return null;
-    }
-  }
-
   /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's
    *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
    *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
@@ -2404,46 +2201,18 @@
   }
 
   /** The map side's sources, and the source of each map. */
-  const mapSourceInfo = $derived.by(() => {
-    const entries = studyGroup
-      ? [...studyGroup.maps.entries()].map(([name, files]) => ({ name, folder: files[0]?.mapFolder }))
-      : [];
-    return mapSources(entries, FITTER_LABELS);
-  });
+  const mapSourceInfo = $derived(studyMapSources(studyGroup?.maps ?? new Map(), FITTER_LABELS));
 
-  /** The Source choices: the maps' sources (the measured maps alone when no
-   *  fitter made any), then the spectra. */
-  const sourceChoices = $derived([
-    ...(mapSourceInfo.sources.length > 0
-      ? mapSourceInfo.sources
-      : [...mapSourceInfo.sourceOf.values()].includes(EVERY_SOURCE)
-        ? [{ key: "measured", label: "Measured maps" }]
-        : []),
-    ...(spectralChoices.length > 0
-      ? [
-          ...(spectralMaskMap ? [{ key: SPECTRA_MASKED_SOURCE, label: "From spectra (masked)" }] : []),
-          { key: SPECTRA_SOURCE, label: "From spectra" },
-        ]
-      : []),
-  ]);
+  /** The Source choices: the maps' sources, then the spectra. */
+  const sourceChoices = $derived(mapSourceChoices(mapSourceInfo, spectralChoices.length > 0, spectralMaskMap !== null));
 
   /** The source the map picker offers: the chosen one, else the first. */
-  const shownMapSource = $derived(
-    sourceChoices.find((s) => s.key === activeMapSource)?.key ?? sourceChoices[0]?.key ?? null,
-  );
+  const shownMapSource = $derived(shownSource(sourceChoices, activeMapSource));
 
-  /** Maps of the shown source and the measured maps, with short labels; the
-   *  protocol prefix is the one the study's fitted maps share, so a map keeps
-   *  its label across sources, else the one the source's maps share. */
-  const pickerEntries = $derived.by(() => {
-    if (!studyGroup) return [] as { name: string; label: string }[];
-    const names = [...studyGroup.maps.keys()];
-    const of = mapSourceInfo.sourceOf;
-    return mapLabels(
-      names.filter((n) => of.get(n) === shownMapSource || of.get(n) === EVERY_SOURCE),
-      [names.filter((n) => of.get(n) !== EVERY_SOURCE), names.filter((n) => of.get(n) === shownMapSource)],
-    );
-  });
+  /** Maps of the shown source and the measured maps, with short labels. */
+  const pickerEntries = $derived(
+    studyGroup ? mapPickerEntries([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, shownMapSource) : [],
+  );
 
   const pickerNames = $derived(pickerEntries.map((e) => e.name));
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
@@ -2808,7 +2577,13 @@
           {#if spectralOverlay && bandShown && lastPick}
             <span class="map-value" title="Area of the band at the crosshair, in signal x ppm">
               {fmtBand(bandShown.band)} at crosshair:
-              <code>{fmtBandValue(selectedMapValue(mapValue, spectralOverlay.name), bandShown.log)}</code>
+              <code>
+                {fmtBandValue(
+                  selectedMapValue(mapValue, spectralOverlay.name),
+                  bandShown.log,
+                  shownMapSource === SPECTRA_MASKED_SOURCE,
+                )}
+              </code>
             </span>
           {:else if spectralOverlay && spectralShownPpm !== null && lastPick}
             <span class="map-value" title="Value of the spectral-point image at the crosshair">
@@ -2823,7 +2598,12 @@
                 title="Type a ppm and press Enter, or step one point with the arrow keys"
               />
               ppm at crosshair:
-              <code>{fmtSpectralValue(selectedMapValue(mapValue, spectralOverlay.name))}</code>
+              <code>
+                {fmtSpectralValue(
+                  selectedMapValue(mapValue, spectralOverlay.name),
+                  shownMapSource === SPECTRA_MASKED_SOURCE,
+                )}
+              </code>
             </span>
           {/if}
         {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && lastPick}
@@ -3265,7 +3045,7 @@
       <div class="panel">
         <Spectrum
           {ppm}
-          traces={plotTraces}
+          traces={shownTraces}
           voxel={cubeVoxel}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}

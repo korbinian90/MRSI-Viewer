@@ -8,6 +8,7 @@
 // is the second channel: dashed baselines, long-dashed fitted windows, dotted
 // residuals.
 
+import { rotatedProjection } from "../ingest/spectralMath";
 import {
   DENOISED_SPECTRA,
   fitterOf,
@@ -19,6 +20,9 @@ import {
   type Fitter,
   type Variant,
 } from "../ingest/variants";
+import { fmtGain } from "./format";
+import type { PlotTrace } from "./plotData";
+import type { VoxelTrace } from "./plotScale";
 
 export type SeriesKind = "spectrum" | "window" | "fit" | "baseline" | "residual";
 
@@ -248,4 +252,93 @@ export function selectionFor(catalog: SeriesItem[], remembered: ReadonlySet<stri
 export function referenceSeries(catalog: SeriesItem[], checked: ReadonlySet<string>): SeriesItem | null {
   const on = catalog.filter((s) => checked.has(s.key));
   return on.find((s) => s.kind === "spectrum") ?? on.find((s) => s.kind !== "residual") ?? on[0] ?? null;
+}
+
+/**
+ * The selection a study starts with: the main spectrum alone when its windowed
+ * series are mis-scaled, else the remembered keys it holds, else its default.
+ */
+export function startingSeries(
+  catalog: SeriesItem[],
+  remembered: ReadonlySet<string> | null,
+  misScaled: boolean,
+): Set<string> {
+  const main = catalog.find((s) => s.kind === "spectrum");
+  if (misScaled && main) return new Set([main.key]);
+  return remembered ? selectionFor(catalog, remembered) : defaultSelection(catalog);
+}
+
+/** The selection with `key` checked if it was not, unchecked if it was. */
+export function toggledSeries(checked: ReadonlySet<string>, key: string): Set<string> {
+  const next = new Set(checked);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return next;
+}
+
+/**
+ * The plotted lines, in the order of `traces`: each projected through the
+ * display mode and phase, a residual as its input minus its fit, scaled by its
+ * calibration and MATCH PEAKS `gain`, the gain named in its label. The main
+ * spectrum is drawn over the other spectra, fitter series over both.
+ */
+export function plotTraces(
+  traces: VoxelTrace[],
+  catalog: SeriesItem[],
+  gain: (t: VoxelTrace) => number,
+  mode: "real" | "imag" | "abs",
+  phase: number,
+): PlotTrace[] {
+  const mainKey = catalog.find((s) => s.kind === "spectrum")?.key;
+  return traces.map((t) => {
+    const g = gain(t);
+    const k = t.calibration * g;
+    const data = rotatedProjection(t.re, t.im, mode, phase)!;
+    if (t.fitRe && t.fitIm) {
+      const fit = rotatedProjection(t.fitRe, t.fitIm, mode, phase)!;
+      for (let i = 0; i < data.length; i++) data[i] -= fit[i];
+    }
+    if (k !== 1 && Number.isFinite(k)) for (let i = 0; i < data.length; i++) data[i] *= k;
+    return {
+      key: t.item.key,
+      label: g !== 1 && Number.isFinite(g) ? `${t.item.label} ×${fmtGain(g)}` : t.item.label,
+      data,
+      colour: t.item.colour,
+      dash: t.item.dash,
+      width: t.item.width,
+      layer: t.item.kind === "spectrum" ? (t.item.key === mainKey ? 1 : 0) : 2,
+    };
+  });
+}
+
+const PROVENANCE_ROLE = {
+  fit: "fit",
+  baseline: "baseline",
+  window: "windowed spectrum",
+  spectrum: "spectrum",
+} as const;
+
+/**
+ * What the provenance record covers: the series on display in the order the
+ * panel lists them (the map, then the checked fits, baselines, windows and
+ * spectra, each cube once), and the fitter it names, that of the first
+ * checked fitter series when the study has more than one fitter.
+ */
+export function provenanceSeries(
+  catalog: SeriesItem[],
+  checked: ReadonlySet<string>,
+  mapName: string | null,
+): { fitter: Fitter | null; shown: { role: string; name: string }[] } {
+  const on = catalog.filter((s) => checked.has(s.key));
+  const fitters = new Set(catalog.map((s) => s.fitter).filter((f) => f !== null));
+  const fitter = fitters.size > 1 ? (on.find((s) => s.fitter !== null)?.fitter ?? null) : null;
+  const shown: { role: string; name: string }[] = [];
+  const add = (role: string, name: string | null | undefined) => {
+    if (name && !shown.some((s) => s.name === name)) shown.push({ role, name });
+  };
+  add("map", mapName);
+  for (const kind of ["fit", "baseline", "window", "spectrum"] as const) {
+    for (const s of on) if (s.kind === kind) add(PROVENANCE_ROLE[kind], s.cube);
+  }
+  return { fitter, shown };
 }

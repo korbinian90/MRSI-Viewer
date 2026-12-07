@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { spectralMetaFrom } from "./spectralMeta";
+import { readJson, spectralMetaFrom } from "./spectralMeta";
 
 const GRID_7T = { signal_length: 558, dwelltime_ns: 360000, interval_a: 107, interval_b: 244 };
 const META_7T = { SpectrometerFrequency: [297.223001] };
@@ -78,5 +78,13 @@ describe("spectralMetaFrom", () => {
     expect(d.signalLength).toBe(558);
     expect(d.intervalA).toBe(107);
     expect(d.intervalB).toBeUndefined();
+  });
+});
+
+describe("readJson", () => {
+  it("parses a JSON file and gives null for one that does not parse", async () => {
+    expect(await readJson(new File(['{"a": [1, 2]}'], "meta.json"))).toEqual({ a: [1, 2] });
+    expect(await readJson(new File(["{a: 1"], "meta.json"))).toBeNull();
+    expect(await readJson(new File([], "meta.json"))).toBeNull();
   });
 });

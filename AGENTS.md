@@ -87,7 +87,7 @@ pick is still current (`cancelled` flags, `pickToken`).
 
 `ui/`: `BrainView.svelte` (NiiVue), `Spectrum.svelte` (uPlot), `spectrumSvg.ts` and `spectrumPython.ts`
 (SVG/PDF and Python export), `plotStyle.ts` (shared by all renderers), `plotScale.ts` (ppm window,
-peak gains, y-range), `spectrumSeries.ts` (the series a study offers).
+peak gains, y-range), `spectrumSeries.ts` (the series a study offers), `format.ts` (readout text).
 
 ## Domain rules
 
