@@ -12,8 +12,10 @@ permissions:
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    # Shared with the deploy of this branch, so a running deploy finishes
+    # before its preview is removed.
     concurrency:
-      group: gh-pages
+      group: preview-${{ github.event.pull_request.head.ref }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
