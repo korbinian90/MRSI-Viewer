@@ -27,6 +27,7 @@
       <tr><td><kbd>D</kbd></td><td>developer mode: show / hide the controls for checking a pipeline</td></tr>
       <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated (developer mode)</td></tr>
       <tr><td><kbd>R</kbd></td><td>radiological / neurological convention</td></tr>
+      <tr><td><kbd>Q</kbd></td><td>quality table of the picked voxel</td></tr>
       <tr><td><kbd>I</kbd></td><td>a drag on the spectrum zooms / chooses the band (From spectra)</td></tr>
     </tbody>
   </table>

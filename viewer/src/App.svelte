@@ -97,6 +97,8 @@
   import { onMount, untrack } from "svelte";
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
+  import VoxelQc from "./ui/VoxelQc.svelte";
+  import { cachedReader, hasQcMaps, lcmodelVoxelQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
@@ -226,6 +228,8 @@
       radiological = !radiological;
     } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn && devMode) {
       plotDrag = plotDrag === "band" ? "zoom" : "band";
+    } else if (e.key.toUpperCase() === "Q" && !e.repeat && !e.shiftKey && qcAvailable) {
+      qcOpen = !qcOpen;
     }
   }
   /** The axes the slices are cut along. "mrsi" reslices the base image onto
@@ -1764,6 +1768,47 @@
   );
 
   const pickerNames = $derived(pickerEntries.map((e) => e.name));
+
+  /** The quality table of the picked voxel: the maps of the overlay's source, or
+   *  the voxel's LCModel table in a study of .coord files. */
+  let qcOpen = $state(false);
+  const qcSourceShown = $derived(qcSource(shownMapSource, mapSourceInfo.sources));
+  const qcMaps = $derived(
+    qcMapSet(
+      studyGroup && qcSourceShown
+        ? mapPickerEntries([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, qcSourceShown.key)
+        : [],
+    ),
+  );
+  const qcRead = $derived.by(() => {
+    const g = studyGroup;
+    const centre = studyCentre;
+    if (!g || centre === undefined) return null;
+    return cachedReader(async (name) => {
+      const files = g.maps.get(name);
+      if (!files) throw new Error("not in this study");
+      const m =
+        mapCache.get(name) ??
+        (await loadMap(
+          files.map((cf) => cf.file),
+          name,
+          centre,
+        ));
+      return {
+        field: fieldMapFromNifti(await readNiftiBuffer(m.niftiFile), name),
+        source: m.source,
+        byFolder: files[0]?.mapFolder !== undefined,
+      };
+    });
+  });
+  const qcLcmodel = $derived(
+    lcmodelLoad
+      ? cubeVoxel
+        ? lcmodelVoxelQuality(lcmodelLoad, [cubeVoxel.x, cubeVoxel.y, cubeVoxel.z])
+        : null
+      : undefined,
+  );
+  const qcAvailable = $derived(lcmodelLoad !== null || hasQcMaps(qcMaps));
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
 
   /** Last short label the user actively chose. Lets us preserve the picker
@@ -2071,6 +2116,16 @@
             <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
           </span>
         {/if}
+        {#if qcAvailable}
+          <ToggleButton
+            active={qcOpen}
+            aria-pressed={qcOpen}
+            onclick={() => (qcOpen = !qcOpen)}
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value."
+          >
+            QC
+          </ToggleButton>
+        {/if}
         {#if spectralOn && spectralOverlay && spectralDataRange}
           <RangeSlider
             label="Window"
@@ -2191,6 +2246,15 @@
               <span class="muted">The image shows the spectra as stored, without the B0 correction (display).</span>
             {/if}
           </div>
+        {/if}
+        {#if qcOpen && qcAvailable}
+          <VoxelQc
+            set={qcMaps}
+            sourceLabel={lcmodelLoad ? "LCModel" : (qcSourceShown?.label ?? null)}
+            read={qcRead}
+            mm={lastPick?.mm ?? null}
+            lcmodel={qcLcmodel}
+          />
         {/if}
       </div>
 
