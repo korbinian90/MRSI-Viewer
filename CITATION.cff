@@ -6,7 +6,7 @@ authors:
   - family-names: Eckstein
     given-names: Korbinian
 license: MIT
-repository-code: "https://github.com/korbinian90/MRSI-Viewer"
+repository-code: "https://github.com/korbinian90/MRSI-VoxelSpectrum-Viewer"
 abstract: "Browser-based viewer for magnetic resonance spectroscopic imaging: metabolite maps over anatomical images and per-voxel spectra with fit and baseline. Research use only."
 keywords:
   - MRI
