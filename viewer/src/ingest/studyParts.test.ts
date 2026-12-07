@@ -153,6 +153,13 @@ describe("a Part1 run loaded in parts", () => {
     expect(reads).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a file of another run that has the same name, size and time", async () => {
+    const study = await load([file("a/maps/SpecMap_Raw_real.nii.gz")]);
+    const added = await addToStudy(study, [file("b/maps/SpecMap_Raw_real.nii.gz")]);
+    expect(added.duplicates).toBe(0);
+    expect(added.files).toHaveLength(2);
+  });
+
   it("skips files the study already holds, also when chosen loose", async () => {
     const study = await addSteps(mapFolder("Orig_SpatialRegu"), specMaps(false));
     const again = await addToStudy(study, [...specMaps(true), ...mapFolder("Orig_SpatialRegu")]);
@@ -216,6 +223,9 @@ describe("sameFile", () => {
     expect(sameFile(file("a/maps/NAA.nii.gz"), file("maps/NAA.nii.gz"))).toBe(true);
     expect(sameFile(file("maps/NAA.nii.gz"), file("", "NAA.nii.gz"))).toBe(true);
     expect(sameFile(file("Orig_PHIVE/NAA.nii.gz"), file("Orig_SpatialRegu/NAA.nii.gz"))).toBe(false);
+    expect(sameFile(file("a/maps/SpecMap_Raw_real.nii.gz"), file("b/maps/SpecMap_Raw_real.nii.gz"))).toBe(false);
+    expect(sameFile(file("x/a/maps/NAA.nii.gz"), file("a/maps/NAA.nii.gz"))).toBe(true);
+    expect(sameFile(file("a/maps/NAA.nii.gz"), file("amaps/NAA.nii.gz"))).toBe(false);
     expect(sameFile(file("maps/NAA.nii.gz"), file("maps/NAA.nii.gz", undefined, "x"))).toBe(false);
   });
 });

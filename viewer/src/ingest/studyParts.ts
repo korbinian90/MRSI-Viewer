@@ -6,22 +6,21 @@
 
 import { classify, type ClassifiedFile, type ClassifiedStudy } from "./classify";
 
-/** The folder a file was chosen in, "" for a loose file. */
-function parentFolder(file: File): string {
-  const parts = (file.webkitRelativePath || "").split("/");
-  return parts.length > 1 ? parts[parts.length - 2] : "";
+/** The folders of a file's path, outermost first; none for a loose file. */
+function folders(file: File): string[] {
+  return (file.webkitRelativePath || "").split("/").slice(0, -1);
 }
 
 const identity = (f: File) => `${f.name}|${f.size}|${f.lastModified}`;
 
 /** Whether `b` is the file `a` chosen again, from another selection: the same name,
- *  size and time, in a folder of the same name unless one of them came loose. */
+ *  size and time, where one folder path ends in the other ("run/maps" and "maps";
+ *  a loose file matches any). */
 export function sameFile(a: File, b: File): boolean {
   if (a === b) return true;
   if (identity(a) !== identity(b)) return false;
-  const fa = parentFolder(a);
-  const fb = parentFolder(b);
-  return fa === fb || fa === "" || fb === "";
+  const [short, long] = [folders(a), folders(b)].sort((x, y) => x.length - y.length);
+  return short.every((dir, i) => dir === long[long.length - short.length + i]);
 }
 
 export interface StudyAddition {
