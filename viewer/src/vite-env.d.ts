@@ -13,6 +13,8 @@ declare const __REPO_URL__: string;
 declare const __MINC__: boolean;
 /** Where the source of this build is published (shown by the MINC build). */
 declare const __SOURCE_URL__: string;
+/** The pull request a preview build shows (`PREVIEW_PR`); null otherwise. */
+declare const __PREVIEW_PR__: number | null;
 
 declare module "@niivue/minc-loader" {
   export function mnc2nii(buffer: ArrayBuffer, isVerbose?: boolean): Promise<Uint8Array>;

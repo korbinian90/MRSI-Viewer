@@ -5,7 +5,8 @@
   //
   // A clean release build shows a plain badge; a non-release build (dev) or a
   // build made from a dirty working tree is tinted amber and labelled "dev" so
-  // it is visually obvious the artifact is not a tagged release.
+  // it is visually obvious the artifact is not a tagged release. A pull
+  // request preview is labelled with its pull request instead.
 
   const version = __APP_VERSION__;
   const hash = __GIT_HASH__;
@@ -15,7 +16,8 @@
 
   /** Anything other than a clean release build is flagged as dev. */
   const isDev = !isRelease || dirty;
-  const label = isDev ? `v${version} dev` : `v${version}`;
+  const pr = __PREVIEW_PR__;
+  const label = pr ? `v${version} PR ${pr}` : isDev ? `v${version} dev` : `v${version}`;
   const commitLine = `commit: ${hash}${dirty ? " (dirty)" : ""}`;
 
   const releaseNotes = `${__REPO_URL__}/releases/tag/v${version}`;
@@ -32,6 +34,13 @@
   {/if}
   <button type="button" class="badge-label" aria-haspopup="true">{label}</button>
   <div class="popover" role="tooltip">
+    {#if pr}
+      <div class="meta">
+        preview of <a href={`${__REPO_URL__}/pull/${pr}`} target="_blank" rel="noopener noreferrer">
+          pull request {pr}
+        </a>
+      </div>
+    {/if}
     <div class="meta">{commitLine}</div>
     <div class="meta">built: {buildDate}</div>
     {#if minc}

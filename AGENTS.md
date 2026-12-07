@@ -46,7 +46,7 @@ hard limits, then working principles, then the project rules below, then style.
 
 - `viewer/` Svelte 5 + TypeScript + Vite + NiiVue (images) + uPlot (spectrum). Nearly all work is here.
 - `viewer/scripts/` version info. `viewer/vite/` build plugins and their tests.
-- `.github/workflows/` CI on every pull request, and the release workflow.
+- `.github/workflows/` CI on every pull request, the release workflow and the pull request previews.
 - `viewer/minc/` licence and notices of the MINC build only.
 
 ## Commands (in `viewer/`)
@@ -120,10 +120,22 @@ peak gains, y-range), `spectrumSeries.ts` (the series a study offers), `format.t
 
 A maintainer merges a pull request that bumps the version in `viewer/package.json`, then runs the
 Release workflow on main from the Actions tab. It tests, builds both pages, tags the commit, publishes
-the GitHub release (research-use notice, which file carries which licence, then generated notes) with the MIT page, the MINC page and its source archive, and
-deploys the MIT page to GitHub Pages. A pre-release (`-rc.N`) becomes a GitHub pre-release and leaves
-Pages alone. Pages must be enabled once (Settings, Pages, source GitHub Actions); the workflow checks
-it before publishing a release.
+the GitHub release (research-use notice, which file carries which licence, then generated notes) with
+the MIT page, the MINC page and its source archive, and puts the MIT page at the root of the
+`gh-pages` branch. A pre-release (`-rc.N`) becomes a GitHub pre-release and leaves Pages alone.
+
+## Pull request previews
+
+Every pull request from a branch of this repository gets its page built and published at
+`pr-<n>/` on GitHub Pages; a comment and a `preview` status on the pull request link to it, and the
+version badge reads `PR <n>`. It is rebuilt on every push and removed when the pull request closes.
+Forks and Dependabot get none. Workflows `preview-build.yml` (runs the pull request's code, read
+only), `preview-deploy.yml` (publishes, never runs pull request code) and `preview-cleanup.yml`;
+`.github/scripts/gh-pages.sh` is the one writer of the branch.
+
+GitHub Pages serves the `gh-pages` branch: set once in Settings, Pages, "Deploy from a branch",
+`gh-pages`, `/ (root)`, after the first release or preview has created the branch. The previews
+are public to anyone with the link but asked not to be indexed.
 
 ## Review guidelines
 

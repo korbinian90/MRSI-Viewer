@@ -8,6 +8,7 @@ import { dcm2niixWorker } from "./vite/dcm2niixWorker.ts";
 import { debugFs } from "./vite/debugFs.ts";
 import { embeddedNotices } from "./vite/embeddedNotices.ts";
 import { MINC_NOTICE_FILES, sourceArchive, sourceHeader, sourceLink } from "./vite/mincBuild.ts";
+import { previewPr } from "./vite/previewBuild.ts";
 
 // Read version and git state once at config-load time and bake the values
 // in as compile-time constants. The badge in the UI reads these globals.
@@ -58,6 +59,7 @@ export default defineConfig(({ command, mode }) => {
       __REPO_URL__: JSON.stringify(repo),
       __MINC__: JSON.stringify(minc),
       __SOURCE_URL__: JSON.stringify(sourceUrl),
+      __PREVIEW_PR__: JSON.stringify(previewPr(process.env.PREVIEW_PR)),
     },
     // debugFs() is apply:"serve" — dev-server only, absent from the built bundle.
     plugins: [
