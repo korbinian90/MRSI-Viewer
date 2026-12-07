@@ -38,7 +38,7 @@
 
   const LABELS: Record<QcCriterion, string> = { crlb: "CRLB ≤", snr: "SNR ≥", linewidth: "Linewidth ≤" };
   const TITLES: Record<QcCriterion, string> = {
-    crlb: "Hide the voxels whose CRLB of this metabolite is above the limit (its SD in percent where the source has no CRLB), or undefined",
+    crlb: "Hide the voxels whose CRLB of this metabolite (its SD where the source has no CRLB) is above the limit, or undefined. In percent where the map is known to be; otherwise in the map's stored units, as the QC table shows them.",
     snr: "Hide the voxels whose SNR is below the limit, or undefined",
     linewidth: "Hide the voxels whose linewidth is above the limit, or undefined",
   };

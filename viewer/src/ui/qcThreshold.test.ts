@@ -77,7 +77,7 @@ describe("criterionMaps", () => {
 
 describe("readCriteria", () => {
   const reads: Record<string, QcMapRead> = {
-    NAA_crlb: { field: field([1]), source: "nifti", byFolder: false },
+    NAA_crlb: { field: field([1]), source: "nifti", byFolder: true },
     Glu_sd: { field: field([1]), source: "nifti", byFolder: false },
   };
   const read = async (n: string) => {
@@ -86,16 +86,17 @@ describe("readCriteria", () => {
   };
   it("reads each map with its units", async () => {
     const { criteria, notes } = await readCriteria({ crlb: { name: "NAA_crlb", quantity: "crlb" } }, read);
-    expect(criteria.crlb).toMatchObject({ name: "NAA_crlb", per: 10, unit: "%" });
+    expect(criteria.crlb).toMatchObject({ name: "NAA_crlb", per: 1, unit: "%" });
     expect(notes).toEqual([]);
   });
-  it("leaves out an SD that is not in percent and a map that cannot be read", async () => {
+  it("cuts an uncertainty of unknown units as stored, and leaves out a map that cannot be read", async () => {
     const { criteria, notes } = await readCriteria(
       { crlb: { name: "Glu_sd", quantity: "sd" }, snr: { name: "SNR", quantity: "snr" } },
       read,
     );
-    expect(criteria).toEqual({});
-    expect(notes).toEqual(["Glu_sd is not in percent, so there is no CRLB to cut on.", "SNR could not be read: gone"]);
+    expect(criteria.crlb).toMatchObject({ name: "Glu_sd", per: 1, unit: "" });
+    expect(criteria.snr).toBeUndefined();
+    expect(notes).toEqual(["SNR could not be read: gone"]);
   });
 });
 

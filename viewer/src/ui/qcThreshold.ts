@@ -58,9 +58,9 @@ export interface QcCriterionRead {
 }
 
 /**
- * Each criterion's map read and its units. An uncertainty in unknown units (an
- * SD that is not in percent) cannot be cut in percent and is left out, as is a
- * map that cannot be read; `notes` says which and why.
+ * Each criterion's map read and its units; an uncertainty of unknown units is
+ * cut in its stored units. A map that cannot be read is left out, and `notes`
+ * says why.
  */
 export async function readCriteria(
   maps: QcCriterionMaps,
@@ -74,10 +74,6 @@ export async function readCriteria(
     try {
       const r = await read(m.name);
       const { per, unit } = qcUnit(m.quantity, m.name, r);
-      if (c === "crlb" && unit !== "%") {
-        notes.push(`${m.name} is not in percent, so there is no CRLB to cut on.`);
-        continue;
-      }
       criteria[c] = { name: m.name, field: r.field, per, unit };
     } catch (e: unknown) {
       notes.push(`${m.name} could not be read: ${e instanceof Error ? e.message : String(e)}`);
