@@ -87,7 +87,9 @@
     compareChoices,
     comparedMap,
     compareSourceOf,
-    sharedWindow,
+    compareWindowStep,
+    NO_SHARED_WINDOW,
+    type CompareWindowState,
     type ComparedMap,
     type WindowStats,
   } from "./ui/mapCompare";
@@ -1839,19 +1841,29 @@
   /** The window statistics of the selected map and of the map compared with it. */
   let mainStats = $state<(WindowStats & { name: string }) | null>(null);
   let compareStats = $state<(WindowStats & { name: string }) | null>(null);
-  let windowShared = false;
+  let compareWindow: CompareWindowState = NO_SHARED_WINDOW;
   // Compared maps open with one window, so a colour means one value in both;
-  // the selected map gets its own back when the comparison ends.
+  // the window set before comes back when the comparison ends.
   $effect(() => {
     const a = mainStats;
     const b = compareStats && compareStats.name === comparePair?.name ? compareStats : null;
-    if (!a || a.name !== activeMap?.name || (!b && !windowShared)) return;
-    windowShared = b !== null;
-    const w = sharedWindow(a, b);
+    const study = studyGroup;
+    if (!a || a.name !== activeMap?.name) return;
     untrack(() => {
-      mapDataRange = w.range;
-      mapAutoWindow = w.auto;
-      [mapWinLo, mapWinHi] = w.auto;
+      const current = mapDataRange &&
+        mapAutoWindow && { range: mapDataRange, auto: mapAutoWindow, window: [mapWinLo, mapWinHi] as [number, number] };
+      const step = compareWindowStep(
+        compareWindow,
+        study,
+        a,
+        b,
+        current ?? { range: a.range, auto: a.auto, window: a.auto },
+      );
+      compareWindow = step.state;
+      if (!step.window) return;
+      mapDataRange = step.window.range;
+      mapAutoWindow = step.window.auto;
+      [mapWinLo, mapWinHi] = step.window.window;
     });
   });
 </script>

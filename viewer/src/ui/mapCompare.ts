@@ -126,3 +126,43 @@ export function crosshairFraction<T extends ArrayLike<number>>(
   const f = mm2scene(display ? applyAffine(display, mm) : [mm[0], mm[1], mm[2]]);
   return Array.from(f).every((v) => Number.isFinite(v) && v >= 0 && v <= 1) ? f : null;
 }
+
+/** A map's window control: the range it spans, the window it opens with, the window set. */
+export interface MapWindow {
+  range: [number, number];
+  auto: [number, number];
+  window: [number, number];
+}
+
+/** Whether compared maps share the window now, and the window the selected map had before. */
+export interface CompareWindowState {
+  shared: boolean;
+  saved: { study: unknown; name: string; window: MapWindow } | null;
+}
+
+export const NO_SHARED_WINDOW: CompareWindowState = { shared: false, saved: null };
+
+/**
+ * The window of the selected map `a` (of `study`) as a comparison with `b`
+ * starts, goes on or ends, given the `current` window; null leaves it as it is.
+ * The window set before a comparison comes back when it ends, while the same
+ * map of the same study is selected; another map gets its own opening window.
+ */
+export function compareWindowStep(
+  state: CompareWindowState,
+  study: unknown,
+  a: WindowStats & { name: string },
+  b: WindowStats | null,
+  current: MapWindow,
+): { state: CompareWindowState; window: MapWindow | null } {
+  if (b) {
+    const w = sharedWindow(a, b);
+    const saved = state.shared ? state.saved : { study, name: a.name, window: current };
+    return { state: { shared: true, saved }, window: { ...w, window: w.auto } };
+  }
+  if (!state.shared) return { state, window: null };
+  const s = state.saved;
+  const window =
+    s && s.study === study && s.name === a.name ? s.window : { range: a.range, auto: a.auto, window: a.auto };
+  return { state: NO_SHARED_WINDOW, window };
+}

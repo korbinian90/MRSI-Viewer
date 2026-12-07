@@ -5,6 +5,8 @@ import { readNiftiGrid } from "../ingest/nifti";
 import {
   compareChoices,
   compareSourceOf,
+  compareWindowStep,
+  NO_SHARED_WINDOW,
   comparedMap,
   crosshairFraction,
   samePoint,
@@ -188,5 +190,50 @@ describe("crosshair sync", () => {
     expect(samePoint([1, 2, 3], [1, 2, 3.00001])).toBe(true);
     expect(samePoint([1, 2, 3], [1, 2, 3.1])).toBe(false);
     expect(samePoint(null, [1, 2, 3])).toBe(false);
+  });
+});
+
+describe("compareWindowStep", () => {
+  const study = {};
+  const a = { name: "NAA", range: [0, 10] as [number, number], auto: [1, 8] as [number, number], median: 4 };
+  const b = { range: [-2, 6] as [number, number], auto: [0, 9] as [number, number], median: 3 };
+  const userSet = {
+    range: [0, 10] as [number, number],
+    auto: [1, 8] as [number, number],
+    window: [2, 6] as [number, number],
+  };
+
+  it("shares the window as a comparison starts and gives the set window back as it ends", () => {
+    const start = compareWindowStep(NO_SHARED_WINDOW, study, a, b, userSet);
+    expect(start.window).toEqual({ range: [-2, 10], auto: [0, 9], window: [0, 9] });
+    const shared = {
+      range: [-2, 10] as [number, number],
+      auto: [0, 9] as [number, number],
+      window: [3, 7] as [number, number],
+    };
+    const again = compareWindowStep(start.state, study, a, b, shared);
+    expect(again.state.saved?.window).toEqual(userSet);
+    const end = compareWindowStep(again.state, study, a, null, shared);
+    expect(end.window).toEqual(userSet);
+    expect(end.state).toEqual(NO_SHARED_WINDOW);
+  });
+
+  it("leaves the window alone without a comparison", () => {
+    expect(compareWindowStep(NO_SHARED_WINDOW, study, a, null, userSet).window).toBeNull();
+  });
+
+  it("opens another map, or the same name in another study, with its own window", () => {
+    const start = compareWindowStep(NO_SHARED_WINDOW, study, a, b, userSet);
+    const cr = { ...a, name: "Cr", auto: [2, 5] as [number, number] };
+    expect(compareWindowStep(start.state, study, cr, null, userSet).window).toEqual({
+      range: [0, 10],
+      auto: [2, 5],
+      window: [2, 5],
+    });
+    expect(compareWindowStep(start.state, {}, a, null, userSet).window).toEqual({
+      range: [0, 10],
+      auto: [1, 8],
+      window: [1, 8],
+    });
   });
 });
