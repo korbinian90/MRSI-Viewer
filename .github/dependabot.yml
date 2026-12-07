@@ -16,7 +16,6 @@ updates:
     # or runs the DICOM converter.
     ignore:
       - dependency-name: '@niivue/niivue'
-      - dependency-name: '@niivue/nv-ext-dcm2niix'
       - dependency-name: '@niivue/dcm2niix'
     groups:
       viewer:
