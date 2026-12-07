@@ -31,12 +31,21 @@
     lcmodel: LcmodelVoxelQuality | null | undefined;
   } = $props();
 
-  let table = $state.raw<QcTable | null>(null);
+  /** The table read last, with the maps and the position it was read for. */
+  let read_ = $state.raw<{ set: QcMapSet; mm: Vec3; table: QcTable } | null>(null);
+  const table = $derived(
+    lcmodel !== undefined
+      ? lcmodel
+        ? lcmodelQcTable(lcmodel)
+        : null
+      : read_ && read_.set === set && read_.mm === mm
+        ? read_.table
+        : null,
+  );
   let progress = $state<[number, number] | null>(null);
 
   $effect(() => {
     if (lcmodel !== undefined) {
-      table = lcmodel ? lcmodelQcTable(lcmodel) : null;
       progress = null;
       return;
     }
@@ -44,7 +53,6 @@
     const r = read;
     const at = mm;
     if (!r || !at) {
-      table = null;
       progress = null;
       return;
     }
@@ -58,7 +66,7 @@
       },
       () => alive,
     ).then((t) => {
-      if (alive) table = t;
+      if (alive) read_ = { set: s, mm: at, table: t };
     });
     return () => {
       alive = false;
