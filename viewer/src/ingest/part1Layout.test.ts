@@ -71,7 +71,8 @@ describe("part1Role", () => {
       folder: "Orig_SpatialRegu",
       quantity: "iu",
     });
-    expect(part1Role("SpecMAP/SpecMap_PHIVEFit_real.nii.gz")).toMatchObject({ kind: "specmap", run: "" });
+    expect(part1Role("SpecMAP/SpecMap_PHIVEFit_real.nii.gz")).toMatchObject({ kind: "specmap", run: "SpecMAP" });
+    expect(part1Role("run/Orig_PHIVE/NAA_amp_map.nii.gz")).toMatchObject({ kind: "map", run: "run" });
     expect(part1Role("SpecMap_Raw_imag.nii.gz")).toMatchObject({ kind: "specmap", run: "", part: "imag" });
     expect(part1Role("maps/mask.nii.gz")).toMatchObject({ kind: "unused", run: "" });
   });
@@ -291,12 +292,31 @@ describe("a Part1 run dropped as a folder", () => {
       coord,
     ]);
     expect([a[0].arrayName, a[0].larmorHz]).toEqual(["Spectra_walrus", null]);
+    const studies = groupFilesByStudy(a).map((p) => p.files.map((cf) => cf.file.webkitRelativePath).sort());
+    expect(studies.sort()).toEqual([
+      ["a/CombinedCSI_beforeWalrus.mat", "a/maps/SpecMap_Processed_real.nii.gz"],
+      ["b/Parameters.mat", "b/spectra/CoordFiles/NoName_x01_y01_z01.coord"],
+    ]);
     const b = await classify([
       file("a/maps/SpecMap_Processed_real.nii.gz"),
       file("b/CombinedCSI_beforeWalrus.mat"),
       coord,
     ]);
     expect(b[0].arrayName).toBe("Spectra");
+  });
+
+  it("leaves spectral maps in a folder of their own alone with a sibling run's metadata", async () => {
+    const res = await classify([
+      file("a/SpecMap_Raw_real.nii.gz"),
+      file("a/SpecMap_Processed_real.nii.gz"),
+      file("b/Parameters.mat", parametersMat("L2 10", 123255000)),
+      file("b/spectra/CoordFiles/NoName_x01_y01_z01.coord"),
+    ]);
+    expect(res.slice(0, 2).map((cf) => [cf.arrayName, cf.larmorHz])).toEqual([
+      ["Spectra", null],
+      [undefined, undefined], // processed spectra without a lipid-removal label are the raw ones
+    ]);
+    expect(groupFilesByStudy(res).map((p) => p.name)).toHaveLength(2);
   });
 
   it("reads the maps folder and loose spectral maps with the drop's Parameters.mat as one run", async () => {

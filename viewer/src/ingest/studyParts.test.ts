@@ -186,6 +186,88 @@ describe("a Part1 run loaded in parts", () => {
   });
 });
 
+describe("a whole folder", () => {
+  /** Each study a load gives, with every file as it is read. */
+  async function readAs(files: File[]) {
+    return groupFilesByStudy(await classify(files)).map((pkg) => [
+      pkg.name,
+      ...pkg.files.map((cf) =>
+        [cf.file.webkitRelativePath, cf.category, cf.arrayName, cf.larmorHz, cf.b0Corrected].join(" "),
+      ),
+    ]);
+  }
+
+  it("is read as before parts could be loaded", async () => {
+    const part1 = [
+      ...[
+        "maps/Orig_SpatialRegu/NAA_amp_map.nii.gz",
+        "maps/Orig_PHIVE/NAA_amp_map.nii.gz",
+        "maps/Orig_PHIVE/NAA_crlb_map.nii.gz",
+        "maps/Orig/Glu_amp_map.mnc",
+        "maps/QualityAndOutlier_Clip/Glu_amp_map.nii",
+        "maps/WaterReference/Water_amp_map.nii.gz",
+        "maps/SpecMap_Raw_real.nii.gz",
+        "maps/SpecMap_Processed_real.nii.gz",
+        "maps/SpecMap_PHIVEFit_real.nii.gz",
+        "maps/csi_template.nii.gz",
+        "maps/magnitude.nii.gz",
+        "AlignFreq/B0map_Hz.nii.gz",
+        "CombinedCSI_beforeWalrus.mat",
+        "spectra/CoordFiles/NoName_x01_y01_z01.coord",
+      ].map((p) => file(`run/${p}`)),
+      parameters("run/Parameters.mat"),
+    ];
+    const fire = [
+      "rep_1/Spectra.nii.gz",
+      "rep_1/Spectra.grid.json",
+      "rep_1/NAA_walrus.nii.gz",
+      "meta.json",
+      "steps/rep_1/Spectra.nii.gz",
+    ].map((p) => file(`fire/${p}`));
+    const dicom = [mp2rage("dicom/UNI/IM_0001.dcm"), mp2rage("dicom/UNI/IM_0002.dcm")];
+    expect([await readAs(part1), await readAs(fire), await readAs(dicom)]).toMatchInlineSnapshot(`
+      [
+        [
+          [
+            "run",
+            "run/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz map-nifti NAA_walrus_spreg  ",
+            "run/maps/Orig_PHIVE/NAA_amp_map.nii.gz map-nifti NAA_walrus_phive  ",
+            "run/maps/Orig_PHIVE/NAA_crlb_map.nii.gz map-nifti NAA_crlb_walrus_phive  ",
+            "run/maps/Orig/Glu_amp_map.mnc map-nifti Glu_walrus_lcmodel  ",
+            "run/maps/QualityAndOutlier_Clip/Glu_amp_map.nii map-nifti Glu_walrus_lcmodel_clip  ",
+            "run/maps/WaterReference/Water_amp_map.nii.gz map-nifti Water_amp_map  ",
+            "run/maps/SpecMap_Raw_real.nii.gz spectra-nifti Spectra 297221816 false",
+            "run/maps/SpecMap_Processed_real.nii.gz spectra-nifti Spectra_walrus 297221816 true",
+            "run/maps/SpecMap_PHIVEFit_real.nii.gz spectra-nifti Fits_walrus_phive 297221816 true",
+            "run/maps/csi_template.nii.gz ignored   ",
+            "run/maps/magnitude.nii.gz anatomical-nifti magnitude  ",
+            "run/AlignFreq/B0map_Hz.nii.gz map-nifti B0map_Hz  ",
+            "run/CombinedCSI_beforeWalrus.mat ignored   ",
+            "run/spectra/CoordFiles/NoName_x01_y01_z01.coord lcmodel-coord NoName_x01_y01_z01  ",
+            "run/Parameters.mat lcmodel-params   ",
+          ],
+        ],
+        [
+          [
+            "fire",
+            "fire/rep_1/Spectra.nii.gz spectra-nifti Spectra  ",
+            "fire/rep_1/Spectra.grid.json grid-sidecar Spectra  ",
+            "fire/rep_1/NAA_walrus.nii.gz map-nifti NAA_walrus  ",
+            "fire/meta.json meta-json   ",
+          ],
+        ],
+        [
+          [
+            "dicom",
+            "dicom/UNI/IM_0001.dcm anatomical-dicom UNI_Images  ",
+            "dicom/UNI/IM_0002.dcm anatomical-dicom UNI_Images  ",
+          ],
+        ],
+      ]
+    `);
+  });
+});
+
 describe("several folders dropped together", () => {
   it("are one study when they complement each other", async () => {
     const pkgs = groupFilesByStudy(

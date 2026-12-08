@@ -192,43 +192,39 @@ interface Part1Run {
   layout: Part1Layout;
 }
 
-/** Files whose folder is a Part1 run, as a folder above maps/ is. */
+/** Files that anchor a Part1 run in the folder holding them. */
 const PART1_RUN_FILES = ["Parameters.mat", "CombinedCSI_beforeWalrus.mat"];
 
 /** The Part1 run of each file of the drop that belongs to one, with the settings its
  *  Parameters.mat records and the fitters its maps name; read once, before any file is named. */
 async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
   const pathOf = (f: File) => f.webkitRelativePath || f.name;
-  const dirOf = (path: string) => path.split("/").slice(0, -1).join("/");
   const found = files.flatMap((file) => {
     const role = part1Role(pathOf(file));
     return role ? [{ file, path: pathOf(file), role }] : [];
   });
 
-  // A part's run: the folder above its maps/, else the nearest run folder around it,
-  // else the one run folder the drop names (a part chosen on its own).
-  const runDirs = new Set(
-    [
-      ...found.map(({ role }) => role.run),
-      ...files.filter((f) => PART1_RUN_FILES.includes(f.name)).map((f) => dirOf(pathOf(f))),
-    ].filter((dir) => dir),
+  // A part in a folder is that folder's run. A part chosen on its own joins the one run
+  // the drop holds, if there is exactly one; an anchored run reads only its own files,
+  // any other run the one copy chosen loose when it is the only run.
+  const anchors = new Set(
+    files
+      .filter((f) => PART1_RUN_FILES.includes(f.name))
+      .map(folderOf)
+      .filter((d) => d),
   );
-  const around = (path: string) => {
-    for (let dir = dirOf(path); dir; dir = dirOf(dir)) if (runDirs.has(dir)) return dir;
-    return runDirs.size === 1 ? [...runDirs][0] : "";
-  };
-  const placed = found.map((f) => ({ ...f, run: f.role.run || around(f.path) }));
-  const runNames = [...new Set(placed.map(({ run }) => run))];
-
-  // A run's own copy of a file, else the one copy chosen loose (outside any folder) when
-  // this is the only run without its own. A copy in another folder is another study's.
-  const ownCopy = (run: string, name: string) => files.find((f) => run && pathOf(f) === `${run}/${name}`) ?? null;
+  const runDirs = new Set([...anchors, ...found.map(({ role }) => role.run).filter((d) => d)]);
+  const sole = runDirs.size > 1 ? null : ([...runDirs][0] ?? "");
+  const placed = found.map((f) => ({ ...f, run: f.role.run || (sole ?? "") }));
   const runFile = (run: string, name: string) =>
-    ownCopy(run, name) ??
-    (runNames.filter((r) => !ownCopy(r, name)).length === 1 ? only(files.filter((f) => pathOf(f) === name)) : null);
+    anchors.has(run)
+      ? (files.find((f) => pathOf(f) === `${run}/${name}`) ?? null)
+      : run === sole
+        ? only(files.filter((f) => pathOf(f) === name))
+        : null;
 
   const runs = new Map<string, Part1Run>();
-  for (const run of runNames) {
+  for (const run of new Set(placed.map((p) => p.run))) {
     const parts = placed.filter((p) => p.run === run);
     const settings = await part1Settings(runFile(run, "Parameters.mat"));
     // Without Parameters.mat, the copy Part1 keeps from before WALRUS still says it ran.
@@ -243,6 +239,11 @@ async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
     });
   }
   return new Map(placed.map(({ file, run }) => [file, runs.get(run)!]));
+}
+
+/** The folder of a file chosen in one, "" for a loose file. */
+function folderOf(file: File): string {
+  return (file.webkitRelativePath || "").split("/").slice(0, -1).join("/");
 }
 
 function only<T>(list: T[]): T | null {
@@ -811,16 +812,23 @@ function seriesKeys(pkg: StudyPackage): Set<string> {
 const isIntermediate = (pkg: StudyPackage) =>
   pkg.files.some((cf) => /(?:^|\/)steps\/rep_\d+\//.test(cf.file.webkitRelativePath || ""));
 
+/** A package with a Part1 run folder: a run file or a part in a folder. */
+const isPart1Run = (pkg: StudyPackage) =>
+  pkg.files.some(({ file }) =>
+    PART1_RUN_FILES.includes(file.name) ? folderOf(file) !== "" : !!part1Role(file.webkitRelativePath || "")?.run,
+  );
+
 /**
  * A selection of several folders or files (the maps folder, the spectra and an
  * anatomical folder, dropped together) is one study when its packages complement
  * each other: no series is in two of them, and their DICOMs name at most one
- * StudyInstanceUID. Several whole studies overlap, and stay studies of their own.
+ * StudyInstanceUID, and at most one is a Part1 run. Several whole studies overlap, and
+ * stay studies of their own.
  */
 function combineParts(packages: StudyPackage[], classified: ClassifiedFile[]): StudyPackage[] {
   if (selectionRoots(classified).size < 2) return packages;
   const parts = packages.filter((pkg) => !isIntermediate(pkg));
-  if (parts.length < 2) return packages;
+  if (parts.length < 2 || parts.filter(isPart1Run).length > 1) return packages;
   const seen = new Set<string>();
   for (const pkg of parts) {
     for (const key of seriesKeys(pkg)) {
