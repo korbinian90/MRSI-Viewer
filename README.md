@@ -1,4 +1,4 @@
-# VoxelSpectrum (MRSI-Viewer)
+# MRSI-VoxelSpectrum-Viewer
 
 **Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.**
 
@@ -13,9 +13,9 @@ voxel at a time, so studies with multi-gigabyte spectroscopy files open quickly.
 
 ## Use it
 
-- Online: <https://korbinian90.github.io/MRSI-Viewer/>, the latest release. The page only reads the
+- Online: <https://korbinian90.github.io/MRSI-VoxelSpectrum-Viewer/>, the latest release. The page only reads the
   files you drop into it, in your browser; nothing is uploaded.
-- Offline: download the HTML file from the [latest release](https://github.com/korbinian90/MRSI-Viewer/releases/latest)
+- Offline: download the HTML file from the [latest release](https://github.com/korbinian90/MRSI-VoxelSpectrum-Viewer/releases/latest)
   and open it in a current desktop browser with WebGL2.
 
 ## Build from source
