@@ -76,7 +76,10 @@ several folders to load them in one step.
   `QualityAndOutlier_Clip`; the folder names the fitter, so choose the folder rather than its
   files), the `SpecMap_*` files loose or in any folder, and the run's `Parameters.mat`, which
   gives the lipid-removal label and the spectrometer frequency. Other folders such as the water
-  reference maps load as in the whole run.
+  reference maps load as in the whole run. A folder holding `Parameters.mat` or
+  `CombinedCSI_beforeWalrus.mat` is a run of its own: it reads only its own files and is never
+  merged with another run. Parts chosen without a run folder (loose files, the `maps` folder or a
+  map folder) join the run of the selection when there is exactly one.
 - Runs with `rep_<n>/` result folders: maps, spectra and anatomical images in any split. A
   spectra NIfTI needs its `.grid.json` and the run's `meta.json`, or its `.mrs.nii.gz` companion.
 - DICOM: series folders in any split. A series of another acquisition (another
