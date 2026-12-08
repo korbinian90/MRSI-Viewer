@@ -79,6 +79,12 @@ describe("roiQcTable", () => {
     expect(t.snr!.value).toBeCloseTo(8.5);
   });
 
+  it("counts the voxels by SNR where the source has no metabolite rows", () => {
+    const t = roiQcTable([voxel({}, 4), voxel({}, 6), voxel({}, null)], SOURCE, [])!;
+    expect(t.region).toEqual({ kept: 2, withData: 2 });
+    expect(t.snr!.value).toBeCloseTo(5);
+  });
+
   it("does not cut on a criterion the source has no map for", () => {
     const noUnc = { ...SOURCE, uncertainty: () => null };
     expect(roiQcTable(voxels, noUnc, [{ criterion: "crlb", limit: 1 }])!.rows[0].n).toBe(3);

@@ -66,7 +66,9 @@ export function roiQcTable(
 ): QcTable | null {
   const first = voxels.find((t) => t !== null);
   if (!first) return null;
-  const withData = voxels.filter((t): t is QcTable => t !== null && t.rows.some(hasValue));
+  // A source with only SNR or linewidth maps has no rows; its voxels count by those.
+  const hasData = (t: QcTable) => (t.rows.length > 0 ? t.rows.some(hasValue) : t.snr !== null || t.linewidth !== null);
+  const withData = voxels.filter((t): t is QcTable => t !== null && hasData(t));
   const kept = withData.filter((t) => passes(t, null, source, limits));
   const cells = new Map<string, { values: Record<QcQuantity, QcValue[]>; n: number }>();
   for (const t of [first, ...kept])

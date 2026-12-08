@@ -51,7 +51,7 @@
       if (roi?.lcmodel) return { roi: true, tables: roi.lcmodel.map((q) => q && lcmodelQcTable(q)) };
       return lcmodel ? { roi: false, tables: [lcmodelQcTable(lcmodel)] } : null;
     }
-    return read_ && read_.set === set ? read_ : null;
+    return at && read_ && read_.set === set ? read_ : null;
   });
   const table = $derived(
     voxels?.roi

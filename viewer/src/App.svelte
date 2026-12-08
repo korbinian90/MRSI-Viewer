@@ -123,6 +123,7 @@
     EXCLUDED,
     fmtPass,
     keptField,
+    criterionMaps,
     QC_CRITERIA,
     uncutName,
     type CutOverlay,
@@ -1996,7 +1997,12 @@
       lcmodel: load ? members.map((v) => lcmodelVoxelQuality(load, v)) : undefined,
     };
   });
-  const qcLimits = $derived(activeLimits(qcThresholds));
+  // Only the limits whose controls are on screen, as for the overlay.
+  const qcLimits = $derived.by(() => {
+    if (isSpectraSource(shownMapSource) || !activeMap || !qcRead) return [];
+    const shown = criterionMaps(qcMaps, activeMap.name);
+    return activeLimits(qcThresholds).filter((l) => shown[l.criterion] !== undefined);
+  });
   /** The map overlay: the selected map, cut where the thresholds hide voxels. */
   const mapOverlay = $derived(
     activeMap && qcCutShown ? { ...activeMap, name: qcCutShown.name, niftiFile: qcCutShown.niftiFile } : activeMap,
