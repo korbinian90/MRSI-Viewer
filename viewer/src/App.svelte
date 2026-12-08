@@ -1688,12 +1688,9 @@
     const f = framedBase;
     return f && f.of === frameKey(base, grid) && f.volume ? f.volume : base;
   });
-  /** A map chosen as the base image carries a scale worth a colour bar; an anatomical image does not. */
-  const baseColorbar = $derived(
-    !!selectedAnatomicalName &&
-      !!studyGroup?.maps.has(selectedAnatomicalName) &&
-      !studyGroup.anatomicals.has(selectedAnatomicalName),
-  );
+  /** A map as the base image carries a scale worth a colour bar; an anatomical image does not.
+   *  Checked against the image shown, which stays the old one when a chosen map fails to load. */
+  const baseColorbar = $derived(!!mapOnScreen && !!anatomical && mapOnScreen.niftiFile === anatomical.niftiFile);
 
   /** Spectra read voxel by voxel from their files (scanner DICOMs); slow over a network share. */
   const cubesOnDisk = $derived(
