@@ -34,28 +34,41 @@ export function maskMapName(
 }
 
 /**
- * The voxels of a `dims` grid (voxel -> world `affine`) inside the mask:
- * where the map's nearest voxel to the voxel centre holds a finite, non-zero
- * value. In the cube's order, x fastest; `inside` counts them.
+ * The value of `map` at each voxel of a `dims` grid (voxel -> world `affine`):
+ * the map's voxel nearest to the voxel centre, NaN where none is. In the grid's
+ * order, x fastest.
  */
-export function maskFromMap(map: FieldMap, affine: Float64Array, dims: Vec3): { mask: Uint8Array; inside: number } {
+export function sampleOnGrid(map: FieldMap, affine: Float64Array, dims: Vec3): Float32Array {
   const inv = map.rasMmToVoxel;
   if (!inv) throw new Error(`${map.name} carries no geometry to place it on the spectra`);
   const [X, Y, Z] = dims;
   const [mx, my] = map.dims;
-  const mask = new Uint8Array(X * Y * Z);
-  let inside = 0;
+  const out = new Float32Array(X * Y * Z).fill(NaN);
   for (let z = 0; z < Z; z++)
     for (let y = 0; y < Y; y++)
       for (let x = 0; x < X; x++) {
         const at = nearestVoxel(applyAffine(inv, applyAffine(affine, [x, y, z])), map.dims);
         if (!at) continue;
         const [i, j, k] = at;
-        const v = map.hz[(k * my + j) * mx + i];
-        if (Number.isFinite(v) && v !== 0) {
-          mask[(z * Y + y) * X + x] = 1;
-          inside++;
-        }
+        out[(z * Y + y) * X + x] = map.hz[(k * my + j) * mx + i];
       }
+  return out;
+}
+
+/**
+ * The voxels of a `dims` grid (voxel -> world `affine`) inside the mask:
+ * where the map's nearest voxel to the voxel centre holds a finite, non-zero
+ * value. In the cube's order, x fastest; `inside` counts them.
+ */
+export function maskFromMap(map: FieldMap, affine: Float64Array, dims: Vec3): { mask: Uint8Array; inside: number } {
+  const values = sampleOnGrid(map, affine, dims);
+  const mask = new Uint8Array(values.length);
+  let inside = 0;
+  for (let i = 0; i < values.length; i++) {
+    if (Number.isFinite(values[i]) && values[i] !== 0) {
+      mask[i] = 1;
+      inside++;
+    }
+  }
   return { mask, inside };
 }
