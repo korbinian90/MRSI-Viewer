@@ -22,7 +22,14 @@
 //    size in a display that offers nothing to contradict it.
 
 import { float32NiftiFile } from "./nifti";
-import { parseCoord, parseVoxelName, type CoordFooter, type LcmodelCoord } from "./lcmodel";
+import {
+  coordQuality,
+  parseCoord,
+  parseVoxelName,
+  type CoordConcentration,
+  type CoordFooter,
+  type LcmodelCoord,
+} from "./lcmodel";
 import { matScalar, readMatFile } from "./matfile";
 import { centredAffine, invertAffine4 } from "./affine";
 import type { SpectraCube } from "./spectra";
@@ -66,6 +73,15 @@ export interface LcmodelStudyLoad {
   skipped: string[];
   /** One line per oddity that did not cost a voxel. */
   notes: string[];
+  /** Each fitted voxel's concentration table, FWHM and S/N, by its index in the
+   *  cubes' grid (x fastest, 0-based). */
+  quality: Map<number, LcmodelVoxelQuality>;
+}
+
+export interface LcmodelVoxelQuality {
+  concentrations: CoordConcentration[];
+  fwhmPpm: number | null;
+  snr: number | null;
 }
 
 /**
@@ -203,6 +219,12 @@ export async function loadLcmodelStudy(
     voxels: voxels.length,
     skipped,
     notes,
+    quality: new Map(
+      voxels.map((p) => [
+        ((p.z - 1) * Y + (p.y - 1)) * X + (p.x - 1),
+        { concentrations: p.coord.concentrations, ...coordQuality(p.coord.misc) },
+      ]),
+    ),
   };
 }
 

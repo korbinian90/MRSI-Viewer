@@ -112,6 +112,18 @@
   import { onMount, untrack } from "svelte";
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
+  import VoxelQc from "./ui/VoxelQc.svelte";
+  import QcThresholds from "./ui/QcThresholds.svelte";
+  import {
+    cutKeepsWindow,
+    cutStateAt,
+    defaultQcThresholds,
+    EXCLUDED,
+    QC_CRITERIA,
+    uncutName,
+    type CutOverlay,
+  } from "./ui/qcThreshold";
+  import { cachedReader, hasQcMaps, lcmodelPickQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
@@ -248,6 +260,8 @@
       radiological = !radiological;
     } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn && devMode) {
       plotDrag = plotDrag === "band" ? "zoom" : "band";
+    } else if (e.key.toUpperCase() === "Q" && !e.repeat && !e.shiftKey && qcAvailable) {
+      qcOpen = !qcOpen;
     } else if (e.key.toUpperCase() === "S" && !e.repeat && !e.shiftKey && compareOptions.length > 0) {
       chooseCompare(compareSource ? null : (compareSourceOf(compareOptions, lastCompared) ?? compareOptions[0]).key);
     }
@@ -405,6 +419,11 @@
   let spectralAutoScale = $state(true);
   /** The map whose window is left as it was when the map view returns. */
   let keepWindowOfMap: string | null = null;
+  /** The map the map window was made for, and the map overlays shown last and before
+   *  it: a QC cut of that map keeps its window. */
+  let mapWindowOf: string | null = null;
+  let mapOverlayNow: string | null = null;
+  let mapOverlayBefore: string | null = null;
 
   // Spectrum-panel data.
   let ppm = $state<Float32Array | null>(null);
@@ -858,6 +877,9 @@
     timeCourse = null;
     mapCache.clear();
     voxelCache.clear();
+    qcThresholds = defaultQcThresholds();
+    qcCutOverlay = null;
+    mapWindowOf = null;
 
     // Log what the ingest actually saw: invaluable when a folder loads fewer
     // files than expected (partial copy, or a browser that delivered only part
@@ -952,7 +974,7 @@
     // A map goes through the map loader, which masks undefined uncertainty values.
     const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
       ? loadAnatomical(shown, loadName, centre)
-      : loadMap(shown, name, centre)
+      : loadMap(shown, name, centre, undefined, files[0]?.mapFolder !== undefined)
           .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
           .catch(() => loadAnatomical(shown, loadName, centre)); // a header the masking cannot read
     loaded
@@ -998,6 +1020,7 @@
       name,
       centre,
       shortLabel,
+      cls[0]?.mapFolder !== undefined,
     )
       .then((m) => {
         // Another study can hold a map of the same name.
@@ -1295,7 +1318,7 @@
   );
 
   /** The image on top of the base image: the spectral frames while the source is the spectra. */
-  const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : activeMap));
+  const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : mapOverlay));
 
   function setDisplayMode(m: SpectralComponent): void {
     displayMode = m;
@@ -1888,6 +1911,65 @@
   );
 
   const pickerNames = $derived(pickerEntries.map((e) => e.name));
+
+  /** The quality table of the picked voxel: the maps of the overlay's source, or
+   *  the voxel's LCModel table in a study of .coord files. */
+  let qcOpen = $state(false);
+  const qcSourceShown = $derived(qcSource(shownMapSource, mapSourceInfo.sources));
+  const qcMaps = $derived(
+    qcMapSet(
+      studyGroup && qcSourceShown
+        ? mapPickerEntries([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, qcSourceShown.key)
+        : [],
+    ),
+  );
+  const qcRead = $derived.by(() => {
+    const g = studyGroup;
+    const centre = studyCentre;
+    if (!g || centre === undefined) return null;
+    return cachedReader(async (name) => {
+      const files = g.maps.get(name);
+      if (!files) throw new Error("not in this study");
+      const m =
+        mapCache.get(name) ??
+        (await loadMap(
+          files.map((cf) => cf.file),
+          name,
+          centre,
+          undefined,
+          files[0]?.mapFolder !== undefined,
+        ));
+      return {
+        field: fieldMapFromNifti(await readNiftiBuffer(m.niftiFile), name),
+        source: m.source,
+        byFolder: files[0]?.mapFolder !== undefined,
+      };
+    });
+  });
+  const qcLcmodel = $derived(
+    lcmodelLoad ? (lastPick ? lcmodelPickQuality(lcmodelLoad, gridGeom, lastPick) : null) : undefined,
+  );
+  const qcAvailable = $derived(lcmodelLoad !== null || hasQcMaps(qcMaps));
+
+  /** Quality thresholds on the map overlay, per study, and the map they cut. */
+  let qcThresholds = $state(defaultQcThresholds());
+  const qcThresholdsOn = $derived(QC_CRITERIA.some((c) => qcThresholds[c].on));
+  let qcCutOverlay = $state.raw<CutOverlay | null>(null);
+  // The parent's own check: the controls are gone once the last threshold is off.
+  const qcCutShown = $derived(
+    qcThresholdsOn && qcCutOverlay && activeMap && qcCutOverlay.of === activeMap.name ? qcCutOverlay : null,
+  );
+  /** The map overlay: the selected map, cut where the thresholds hide voxels. */
+  const mapOverlay = $derived(
+    activeMap && qcCutShown ? { ...activeMap, name: qcCutShown.name, niftiFile: qcCutShown.niftiFile } : activeMap,
+  );
+  $effect(() => {
+    const name = mapOverlay?.name ?? null;
+    if (name !== null && name !== mapOverlayNow) {
+      mapOverlayBefore = mapOverlayNow;
+      mapOverlayNow = name;
+    }
+  });
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
 
   /** Last short label the user actively chose. Lets us preserve the picker
@@ -2295,8 +2377,22 @@
         {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && lastPick}
           <span class="map-value" title="Value of the selected map at the crosshair">
             {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
-            <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
+            <code>
+              {qcCutShown && lastPick && cutStateAt(qcCutShown, lastPick.mm) === EXCLUDED
+                ? "hidden by QC"
+                : fmtMapValue(selectedMapValue(mapValue, selectedMapName))}
+            </code>
           </span>
+        {/if}
+        {#if qcAvailable}
+          <ToggleButton
+            active={qcOpen}
+            aria-pressed={qcOpen}
+            onclick={() => (qcOpen = !qcOpen)}
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
+          >
+            QC
+          </ToggleButton>
         {/if}
         {#if spectralOn && spectralOverlay && spectralDataRange}
           <RangeSlider
@@ -2419,6 +2515,24 @@
             {/if}
           </div>
         {/if}
+        {#if !isSpectraSource(shownMapSource) && activeMap && qcRead && (qcOpen || qcThresholdsOn)}
+          <QcThresholds
+            set={qcMaps}
+            map={activeMap}
+            read={qcRead}
+            bind:thresholds={qcThresholds}
+            oncut={(c) => (qcCutOverlay = c)}
+          />
+        {/if}
+        {#if qcOpen && qcAvailable}
+          <VoxelQc
+            set={qcMaps}
+            sourceLabel={lcmodelLoad ? "LCModel" : (qcSourceShown?.label ?? null)}
+            read={qcRead}
+            mm={lastPick?.mm ?? null}
+            lcmodel={qcLcmodel}
+          />
+        {/if}
       </div>
 
       <div class="spectrum-side">
@@ -2507,7 +2621,7 @@
         }}
         calMin={spectralOn ? (spectralDataRange ? spectralWinLo : null) : mapDataRange ? mapWinLo : null}
         calMax={spectralOn ? (spectralDataRange ? spectralWinHi : null) : mapDataRange ? mapWinHi : null}
-        onOverlayValue={(value, map) => (mapValue = { map, value })}
+        onOverlayValue={(value, map) => (mapValue = { map: uncutName(map), value })}
         onOverlayRange={(lo, hi, robustLo, robustHi, name, median) => {
           if (name !== null && name === spectralOverlay?.name) {
             // Each spectral point starts from its own window (their ranges differ by orders
@@ -2521,13 +2635,16 @@
             return;
           }
           // An overlay on its way out says nothing about the map's window.
-          if (name === null || name !== activeMap?.name) return;
-          const auto = autoMapWindow(name, [robustLo, robustHi], median, studyFieldT, activeMap.source);
+          const map = uncutName(name);
+          if (map === null || map !== activeMap?.name) return;
+          const auto = autoMapWindow(map, [robustLo, robustHi], median, studyFieldT, activeMap.source);
           const range: [number, number] = [Math.min(lo, auto[0]), Math.max(hi, auto[1])];
-          mainStats = { name, range, auto, median };
-          const keep = name === keepWindowOfMap;
+          // A QC cut changes the statistics but not the map: the compare window stays.
+          if (name === map) mainStats = { name: map, range, auto, median };
+          const keep = map === keepWindowOfMap || cutKeepsWindow(name!, mapWindowOf, mapOverlayBefore);
           keepWindowOfMap = null;
           if (keep) return;
+          mapWindowOf = map;
           mapDataRange = range;
           mapAutoWindow = auto;
           [mapWinLo, mapWinHi] = auto;

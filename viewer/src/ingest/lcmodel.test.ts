@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseCoord, parseVoxelName } from "./lcmodel";
+import { coordQuality, parseCoord, parseVoxelName } from "./lcmodel";
 
 interface Overrides {
   /** Emit only this many background values, leaving the block short. */
@@ -186,5 +186,19 @@ describe("parseVoxelName", () => {
 
   it("returns null for a name without indices", () => {
     expect(parseVoxelName("water_ref.coord")).toBeNull();
+  });
+});
+
+describe("coordQuality", () => {
+  it("reads FWHM in ppm and S/N from the misc table", () => {
+    expect(coordQuality(["FWHM = 0.056 ppm    S/N =   3", "Data shift =-0.139 ppm"])).toEqual({
+      fwhmPpm: 0.056,
+      snr: 3,
+    });
+  });
+
+  it("gives null for a value the table does not carry", () => {
+    expect(coordQuality(["Data shift =-0.139 ppm"])).toEqual({ fwhmPpm: null, snr: null });
+    expect(coordQuality(["FWHM = ***** ppm    S/N =  12"])).toEqual({ fwhmPpm: null, snr: 12 });
   });
 });
