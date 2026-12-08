@@ -28,6 +28,7 @@
       <tr><td><kbd>M</kbd></td><td>next frame: image axes, MRSI axes, MRSI unrotated (developer mode)</td></tr>
       <tr><td><kbd>R</kbd></td><td>radiological / neurological convention</td></tr>
       <tr><td><kbd>I</kbd></td><td>a drag on the spectrum zooms / chooses the band (From spectra)</td></tr>
+      <tr><td><kbd>S</kbd></td><td>compare the map with a second source side by side, or back to one view</td></tr>
     </tbody>
   </table>
 </div>
