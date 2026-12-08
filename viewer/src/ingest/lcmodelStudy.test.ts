@@ -61,6 +61,16 @@ describe("loadLcmodelStudy", () => {
     }
   });
 
+  it("keeps each voxel's concentration table, FWHM and S/N by its grid index", async () => {
+    const load = await loadLcmodelStudy([coordFile("NoName_x07_y06_z02", 1), coordFile("NoName_x08_y07_z03", 2)]);
+    expect([...load.quality.keys()].sort((a, b) => a - b)).toEqual([(1 * 7 + 5) * 8 + 6, (2 * 7 + 6) * 8 + 7]);
+    expect(load.quality.get((1 * 7 + 5) * 8 + 6)).toEqual({
+      concentrations: [{ name: "NAA", conc: 1.22e-5, sdPercent: 85, ratio: 0 }],
+      fwhmPpm: 0.056,
+      snr: 3,
+    });
+  });
+
   it("places a gapped axis on the grid it came from, not on a line through its ends", async () => {
     // PPMGAP excises bins 8..12 of a 20-bin grid, so the file holds 15 values
     // that step uniformly except across the gap. Reading the step from the two
