@@ -219,7 +219,11 @@ export function mapValueAt(map: FieldMap, gridAffine: Float64Array, v: readonly 
  * voxels without a value are left out. Null when none has one.
  */
 export function roiMapStats(map: FieldMap, gridAffine: Float64Array, members: Vec3[]): RoiStats | null {
-  const values = members.map((v) => mapValueAt(map, gridAffine, v)).filter(Number.isFinite);
+  return meanSd(members.map((v) => mapValueAt(map, gridAffine, v)).filter(Number.isFinite));
+}
+
+/** Mean and sample SD of `values`; null when there are none. */
+export function meanSd(values: readonly number[]): RoiStats | null {
   const n = values.length;
   if (n === 0) return null;
   const mean = values.reduce((a, b) => a + b, 0) / n;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FieldMap } from "../ingest/b0Display";
 import { float32NiftiFile, parseNifti1Header, readNiftiBuffer, scalarValues, voxelCount } from "../ingest/nifti";
 import {
+  activeLimits,
   criterionMaps,
   cutNifti,
   cutOverlayName,
@@ -177,5 +178,15 @@ describe("overlay names", () => {
     expect(uncutName(cutOverlayName("NAA/tCr_walinet", key))).toBe("NAA/tCr_walinet");
     expect(uncutName("NAA")).toBe("NAA");
     expect(uncutName(null)).toBeNull();
+  });
+});
+
+describe("activeLimits", () => {
+  it("lists the limits that are on and hold a number", () => {
+    const t = defaultQcThresholds();
+    expect(activeLimits(t)).toEqual([]);
+    t.crlb = { on: true, value: 15 };
+    t.snr = { on: true, value: NaN };
+    expect(activeLimits(t)).toEqual([{ criterion: "crlb", limit: 15 }]);
   });
 });

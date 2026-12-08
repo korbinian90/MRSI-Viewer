@@ -29,6 +29,19 @@ export function passesLimit(criterion: QcCriterion, value: number, limit: number
   return criterion === "snr" ? value >= limit : value <= limit;
 }
 
+/** A limit that is on, with a value to cut at. */
+export interface ActiveLimit {
+  criterion: QcCriterion;
+  limit: number;
+}
+
+/** The limits that are on and hold a number. */
+export function activeLimits(t: QcThresholds): ActiveLimit[] {
+  return QC_CRITERIA.flatMap((c) =>
+    t[c].on && Number.isFinite(t[c].value) ? [{ criterion: c, limit: t[c].value }] : [],
+  );
+}
+
 /** The map each criterion of the shown map reads, and its quantity. */
 export type QcCriterionMaps = Partial<
   Record<QcCriterion, { name: string; quantity: QcQuantity | "snr" | "linewidth" }>

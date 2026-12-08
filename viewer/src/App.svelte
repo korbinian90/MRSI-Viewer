@@ -20,7 +20,7 @@
     type DropSide,
   } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
-  import type { Vec3 } from "./ingest/affine";
+  import { applyAffine, type Vec3 } from "./ingest/affine";
   import type { ImageGeometry } from "./ingest/halfVoxel";
   import { anatomicalLabel } from "./ingest/anatomicalNames";
   import {
@@ -115,6 +115,7 @@
   import VoxelQc from "./ui/VoxelQc.svelte";
   import QcThresholds from "./ui/QcThresholds.svelte";
   import {
+    activeLimits,
     cutKeepsWindow,
     cutStateAt,
     defaultQcThresholds,
@@ -123,7 +124,7 @@
     uncutName,
     type CutOverlay,
   } from "./ui/qcThreshold";
-  import { cachedReader, hasQcMaps, lcmodelPickQuality, qcMapSet, qcSource } from "./ui/voxelQc";
+  import { cachedReader, hasQcMaps, lcmodelPickQuality, lcmodelVoxelQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
@@ -1959,6 +1960,18 @@
   const qcCutShown = $derived(
     qcThresholdsOn && qcCutOverlay && activeMap && qcCutOverlay.of === activeMap.name ? qcCutOverlay : null,
   );
+  /** The ROI the QC table summarises in the ROI mode, and the limits that cut it. */
+  const qcRoi = $derived.by(() => {
+    const g = mrsiGrid;
+    if (!roiShown || !g) return null;
+    const members = roiRegion!.members;
+    const load = lcmodelLoad;
+    return {
+      mm: members.map((v) => applyAffine(g.affine, v)),
+      lcmodel: load ? members.map((v) => lcmodelVoxelQuality(load, v)) : undefined,
+    };
+  });
+  const qcLimits = $derived(activeLimits(qcThresholds));
   /** The map overlay: the selected map, cut where the thresholds hide voxels. */
   const mapOverlay = $derived(
     activeMap && qcCutShown ? { ...activeMap, name: qcCutShown.name, niftiFile: qcCutShown.niftiFile } : activeMap,
@@ -2389,7 +2402,7 @@
             active={qcOpen}
             aria-pressed={qcOpen}
             onclick={() => (qcOpen = !qcOpen)}
-            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
           >
             QC
           </ToggleButton>
@@ -2531,6 +2544,8 @@
             read={qcRead}
             mm={lastPick?.mm ?? null}
             lcmodel={qcLcmodel}
+            roi={qcRoi}
+            limits={qcLimits}
           />
         {/if}
       </div>
