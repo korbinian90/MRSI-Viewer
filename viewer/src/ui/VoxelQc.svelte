@@ -33,15 +33,18 @@
 
   /** The table read last, with the maps and the position it was read for. */
   let read_ = $state.raw<{ set: QcMapSet; mm: Vec3; table: QcTable } | null>(null);
+  // While a new voxel is read, the last table of the same source stays, dimmed,
+  // so the panel keeps its height and the page does not scroll away.
   const table = $derived(
     lcmodel !== undefined
       ? lcmodel
         ? lcmodelQcTable(lcmodel)
         : null
-      : read_ && read_.set === set && read_.mm === mm
+      : read_ && read_.set === set
         ? read_.table
         : null,
   );
+  const stale = $derived(lcmodel === undefined && table !== null && read_?.mm !== mm);
   let progress = $state<[number, number] | null>(null);
 
   $effect(() => {
@@ -78,7 +81,7 @@
   const units = $derived(table ? new Map(table.columns.map((q) => [q, columnUnit(table!, q)])) : new Map());
 </script>
 
-<div class="voxel-qc">
+<div class="voxel-qc" class:stale>
   <div class="qc-head">
     <span>Quality at the voxel{sourceLabel ? `, ${sourceLabel}` : ""}</span>
     {#if table?.snr}<span>SNR <code>{fmt(table.snr, null)}</code></span>{/if}
@@ -154,6 +157,10 @@
     color: #eee;
     /* Fits the widest value fmtMapValue gives, so columns keep their width between voxels. */
     min-width: 10ch;
+  }
+  .stale table,
+  .stale code {
+    opacity: 0.45;
   }
   .muted {
     color: #777;
