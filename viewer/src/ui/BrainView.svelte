@@ -6,7 +6,9 @@
   // *anatomical* RAS-voxel space and in *world* mm) back to the parent via
   // an `onVoxelPick` callback whenever the user clicks on a slice. A
   // `display` transform moves every volume shown, by its header alone; picks
-  // are still reported in world mm. An `roi` region is drawn last, as an outline.
+  // are still reported in world mm. `crosshairMm` moves the crosshair to a
+  // point picked elsewhere, which is not reported back as a pick. An `roi`
+  // region is drawn last, as an outline.
   //
   // WebGL2 backend chosen explicitly for compatibility with
   // browsers without WebGPU.
@@ -19,6 +21,8 @@
   import { applyAffine, invertAffine4 } from "../ingest/affine";
   import { transformNiftiFile } from "../ingest/nifti";
   import { clampFrame, volumeFrameStats } from "./overlayWindow";
+  import { crosshairFraction, samePoint } from "./mapCompare";
+  import { guardAttach } from "./attachGuard";
 
   /** "multi": the three planes and the 3D render; "planes": the three planes alone. */
   export type ViewMode = "multi" | "planes" | "axial" | "coronal" | "sagittal" | "render";
@@ -53,6 +57,7 @@
     /** Intensity window for the overlay. Null keeps NiiVue's own full range. */
     calMin = null,
     calMax = null,
+    crosshairMm = null,
     onVoxelPick = undefined,
     onColormaps = undefined,
     onOverlayRange = undefined,
@@ -77,6 +82,8 @@
     display?: Float64Array | null;
     calMin?: number | null;
     calMax?: number | null;
+    /** World mm to put the crosshair at, from a pick in another view; null leaves it. */
+    crosshairMm?: readonly number[] | null;
     onVoxelPick?: (v: PickedVoxel) => void;
     /** Reports the full list of NiiVue colormap names once the canvas is
      *  initialised, so the parent can populate a colormap dropdown. */
@@ -125,7 +132,8 @@
   const displayKey = $derived(display ? Array.from(display, (v) => v.toFixed(6)).join() : "");
   let loadedDisplayKey = "";
   let startedDisplayKey = "";
-  /** The mm shown back to world mm, for the volumes on screen. */
+  /** World mm to the mm shown and back, for the volumes on screen. */
+  let shownTransform: Float64Array | null = null;
   let shownToWorld: Float64Array | null = null;
   /** Each file as shown under the latest display transform it was asked for. */
   const displayed = new WeakMap<File, { key: string; file: Promise<File> }>();
@@ -161,7 +169,8 @@
   let frameLoopRunning = false;
 
   onMount(() => {
-    nv = new NiiVueGPU({
+    const el = canvas;
+    const view = new NiiVueGPU({
       backgroundColor: [0.06, 0.06, 0.06, 1],
       crosshairColor: [1, 0, 0, 1],
       is3DCrosshairVisible: true,
@@ -170,6 +179,7 @@
       // A file dropped on the canvas is the parent's to handle (an ROI mask).
       isDragDropEnabled: false,
     });
+    nv = view;
     // The spectrum always follows the CROSSHAIR. NiiVue emits `locationChange`
     // whenever the crosshair moves — left-click, left-drag, wheel scroll, and
     // the H/L/J/K keys — but NOT on a right-drag (which only adjusts
@@ -199,33 +209,44 @@
       });
     };
 
-    nv.attachToCanvas(canvas).then(() => {
-      ctx = nv!.createExtensionContext();
-      nv!.addEventListener("locationChange", onLocationChange);
-      try {
-        roiColormap = nv!.addColormap("roi_outline", {
-          R: [0, 255],
-          G: [0, 230],
-          B: [0, 0],
-          A: [0, 255],
-          I: [0, 1],
-          labels: ["", "ROI"],
-        });
-      } catch (err: unknown) {
-        console.error("addColormap(roi) failed, no ROI outline:", err);
-      }
-      ready = true;
-      try {
-        onColormaps?.(nv!.colormaps);
-      } catch {
-        /* older NiiVue without the colormaps getter — parent keeps its default */
-      }
-    });
+    const attach = guardAttach(
+      view.attachToCanvas(el),
+      () => {
+        ctx = view.createExtensionContext();
+        view.addEventListener("locationChange", onLocationChange);
+        try {
+          roiColormap = view.addColormap("roi_outline", {
+            R: [0, 255],
+            G: [0, 230],
+            B: [0, 0],
+            A: [0, 255],
+            I: [0, 1],
+            labels: ["", "ROI"],
+          });
+        } catch (err: unknown) {
+          console.error("addColormap(roi) failed, no ROI outline:", err);
+        }
+        ready = true;
+        try {
+          onColormaps?.(view.colormaps);
+        } catch {
+          /* older NiiVue without the colormaps getter — parent keeps its default */
+        }
+      },
+      (err: unknown) => console.error("NiiVue could not start:", err),
+    );
 
     return () => {
-      nv?.removeEventListener("locationChange", onLocationChange);
-      ctx?.dispose();
-      ctx = null;
+      nv = null;
+      // What the start installs is released once it settles. Browsers keep few
+      // WebGL contexts, and a second view comes and goes.
+      attach.dispose(() => {
+        view.removeEventListener("locationChange", onLocationChange);
+        ctx?.dispose();
+        ctx = null;
+        view.destroy();
+        el.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      });
     };
   });
 
@@ -257,6 +278,28 @@
       nv.drawScene?.();
     }
   }
+
+  /** Put the crosshair back at the last pick, reporting the overlay value there but no pick. */
+  function placeCrosshair(transform: Float64Array | null): void {
+    if (!nv) return;
+    reportingOverlay = true;
+    try {
+      const at = lastPickMm ? crosshairFraction(lastPickMm, transform, (p) => nv!.model.mm2scene(p)) : null;
+      if (at) nv.crosshairPos = at;
+      else nv.createOnLocationChange();
+    } finally {
+      reportingOverlay = false;
+    }
+  }
+
+  // Follow a pick made in another view; a load under way places the crosshair when it ends.
+  $effect(() => {
+    const mm = crosshairMm;
+    if (!mm || !nv || !ready || samePoint(mm, lastPickMm)) return;
+    lastPickMm = [mm[0], mm[1], mm[2]];
+    crosshairPlaced = true;
+    if (nv.volumes.length > 0) placeCrosshair(shownTransform);
+  });
 
   /** Recompute the overlay's range for the frame on screen and report it. */
   async function reportOverlayRange(): Promise<void> {
@@ -393,14 +436,14 @@
       // A load overtaken before its turn is dropped.
       const handed = loadQueue.then(async () => {
         const urls = await files;
-        if (request !== loadsStarted) return false;
+        if (request !== loadsStarted || !nv) return false;
         await nv!.loadVolumes(layers.map((l, i) => ({ ...l, url: urls[i] })));
         return true;
       });
       loadQueue = handed.catch(() => undefined);
       handed
         .then(async (loaded) => {
-          if (!loaded) return;
+          if (!loaded || !nv) return;
           // Loads end in the order they started; this guards the bookkeeping.
           if (request < shownLoad) return;
           shownLoad = request;
@@ -408,6 +451,7 @@
           loadedOverlayKey = overlayKey;
           loadedRoiKey = roiKey;
           loadedDisplayKey = dk;
+          shownTransform = transform;
           shownToWorld = transform ? invertAffine4(transform) : null;
           // Not what is asked for now. Unless a newer load for it is under way,
           // the request was taken as on screen already while this load ran.
@@ -433,18 +477,9 @@
           const layer = overlayKey !== null ? nv!.volumes[1] : undefined;
           if (layer && (layer.nFrame4D ?? 1) > 1) layer.frame4D = clampFrame(overlayFrame, layer.nFrame4D ?? 1);
           if (crosshairPlaced) {
-            reportingOverlay = true;
-            try {
-              // NiiVue keeps the crosshair's fraction of the scene, which is
-              // another place when the new volumes span another box.
-              const at = lastPickMm
-                ? nv!.model.mm2scene(transform ? applyAffine(transform, lastPickMm) : lastPickMm)
-                : null;
-              if (at && Array.from(at).every((f) => f >= 0 && f <= 1)) nv!.crosshairPos = at;
-              else nv!.createOnLocationChange();
-            } finally {
-              reportingOverlay = false;
-            }
+            // NiiVue keeps the crosshair's fraction of the scene, which is
+            // another place when the new volumes span another box.
+            placeCrosshair(transform);
           } else if (!overlay) {
             onOverlayValue?.(null, null);
           }
