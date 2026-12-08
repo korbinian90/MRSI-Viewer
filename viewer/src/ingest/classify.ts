@@ -204,24 +204,16 @@ async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
     return role ? [{ file, path: pathOf(file), role }] : [];
   });
 
-  // A part in a folder is that folder's run. A part chosen on its own joins the one run
-  // the drop holds, if there is exactly one; an anchored run reads only its own files,
-  // any other run the one copy chosen loose when it is the only run.
-  const anchors = new Set(
-    files
-      .filter((f) => PART1_RUN_FILES.includes(f.name))
-      .map(folderOf)
-      .filter((d) => d),
-  );
-  const runDirs = new Set([...anchors, ...found.map(({ role }) => role.run).filter((d) => d)]);
+  // A part in a folder is that folder's run; one chosen on its own joins the drop's only run.
+  // An anchored run reads its own copy of a file, the only other run the one chosen loose.
+  const anchors = new Set(files.filter((f) => PART1_RUN_FILES.includes(f.name) && part1Folder(f)).map(part1Folder));
+  const runDirs = new Set(files.map(part1Folder).filter((dir) => dir));
   const sole = runDirs.size > 1 ? null : ([...runDirs][0] ?? "");
   const placed = found.map((f) => ({ ...f, run: f.role.run || (sole ?? "") }));
-  const runFile = (run: string, name: string) =>
-    anchors.has(run)
-      ? (files.find((f) => pathOf(f) === `${run}/${name}`) ?? null)
-      : run === sole
-        ? only(files.filter((f) => pathOf(f) === name))
-        : null;
+  const runFile = (run: string, name: string) => {
+    const path = anchors.has(run) ? `${run}/${name}` : run === sole ? name : null;
+    return only(files.filter((f) => pathOf(f) === path));
+  };
 
   const runs = new Map<string, Part1Run>();
   for (const run of new Set(placed.map((p) => p.run))) {
@@ -241,9 +233,10 @@ async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
   return new Map(placed.map(({ file, run }) => [file, runs.get(run)!]));
 }
 
-/** The folder of a file chosen in one, "" for a loose file. */
-function folderOf(file: File): string {
-  return (file.webkitRelativePath || "").split("/").slice(0, -1).join("/");
+/** The run folder a file names: the folder of a run file, the run of a part in one; else "". */
+function part1Folder(file: File): string {
+  const path = file.webkitRelativePath || "";
+  return PART1_RUN_FILES.includes(file.name) ? path.split("/").slice(0, -1).join("/") : (part1Role(path)?.run ?? "");
 }
 
 function only<T>(list: T[]): T | null {
@@ -812,12 +805,6 @@ function seriesKeys(pkg: StudyPackage): Set<string> {
 const isIntermediate = (pkg: StudyPackage) =>
   pkg.files.some((cf) => /(?:^|\/)steps\/rep_\d+\//.test(cf.file.webkitRelativePath || ""));
 
-/** A package with a Part1 run folder: a run file or a part in a folder. */
-const isPart1Run = (pkg: StudyPackage) =>
-  pkg.files.some(({ file }) =>
-    PART1_RUN_FILES.includes(file.name) ? folderOf(file) !== "" : !!part1Role(file.webkitRelativePath || "")?.run,
-  );
-
 /**
  * A selection of several folders or files (the maps folder, the spectra and an
  * anatomical folder, dropped together) is one study when its packages complement
@@ -828,7 +815,8 @@ const isPart1Run = (pkg: StudyPackage) =>
 function combineParts(packages: StudyPackage[], classified: ClassifiedFile[]): StudyPackage[] {
   if (selectionRoots(classified).size < 2) return packages;
   const parts = packages.filter((pkg) => !isIntermediate(pkg));
-  if (parts.length < 2 || parts.filter(isPart1Run).length > 1) return packages;
+  const runs = parts.filter((pkg) => pkg.files.some((cf) => part1Folder(cf.file)));
+  if (parts.length < 2 || runs.length > 1) return packages;
   const seen = new Set<string>();
   for (const pkg of parts) {
     for (const key of seriesKeys(pkg)) {
