@@ -42,7 +42,7 @@ const FIELD_MATCH_T = 0.5;
 const RATIO_SCALES = [1, 100, 1000];
 
 /** The units the pipeline stores a ratio map in, per format. */
-const RATIO_SCALE_OF: Partial<Record<ImageSource, number>> = { dicom: 100, nifti: 1000 };
+export const RATIO_SCALE_OF: Partial<Record<ImageSource, number>> = { dicom: 100, nifti: 1000 };
 
 /** A median further than this factor from the expected one at the format's units
  *  says the map is in other units (another producer or build). */
@@ -63,10 +63,25 @@ function ratioWindow(name: string): { top: number; expected: number } | null {
 }
 
 /**
+ * The units ratio map `name` is stored in, as stored values per ratio: its format's
+ * units (`source`) unless its `median` (of the non-zero voxels) sits far from the
+ * expected one there; then the units closest to the median. Null for a map that is
+ * not a ratio with an expected median, or without a median.
+ */
+export function ratioMapScale(name: string, median: number | null, source?: ImageSource): number | null {
+  const ratio = ratioWindow(stripFitter(stripDicomTwin(name)));
+  if (ratio === null || median === null || !(median > 0)) return null;
+  const off = (s: number) => Math.abs(Math.log(median / (s * ratio.expected)));
+  const given = source === undefined ? undefined : RATIO_SCALE_OF[source];
+  return given !== undefined && off(given) <= Math.log(RATIO_SCALE_DOUBT)
+    ? given
+    : RATIO_SCALES.reduce((a, b) => (off(b) < off(a) ? b : a));
+}
+
+/**
  * The fixed window of map `name`, in the units it is stored in, or null for a map
- * without one. A ratio map is taken in its format's units (`source`) unless its
- * `median` (of the non-zero voxels) sits far from the expected one there; then the
- * units closest to the median are. `fieldT` picks the B0 window.
+ * without one. A ratio map takes its units from `ratioMapScale`. `fieldT` picks
+ * the B0 window.
  */
 export function fixedMapWindow(
   name: string,
@@ -80,15 +95,9 @@ export function fixedMapWindow(
     const entry = B0_WINDOW_HALF_WIDTH_HZ.find(([t]) => Math.abs(fieldT - t) < FIELD_MATCH_T);
     return entry ? [-entry[1], entry[1]] : null;
   }
+  const scale = ratioMapScale(n, median, source);
   const ratio = ratioWindow(n);
-  if (ratio === null || median === null || !(median > 0)) return null;
-  const off = (s: number) => Math.abs(Math.log(median / (s * ratio.expected)));
-  const given = source === undefined ? undefined : RATIO_SCALE_OF[source];
-  const scale =
-    given !== undefined && off(given) <= Math.log(RATIO_SCALE_DOUBT)
-      ? given
-      : RATIO_SCALES.reduce((a, b) => (off(b) < off(a) ? b : a));
-  return [0, ratio.top * scale];
+  return scale === null || ratio === null ? null : [0, ratio.top * scale];
 }
 
 /** An uncertainty map's window stops at this many times its median: far more
