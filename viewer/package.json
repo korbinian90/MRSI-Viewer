@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/korbinian90/MRSI-Viewer.git"
+    "url": "git+https://github.com/korbinian90/MRSI-VoxelSpectrum-Viewer.git"
   },
   "type": "module",
   "scripts": {
