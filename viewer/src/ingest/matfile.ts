@@ -10,6 +10,8 @@
 //
 // Reference: MathWorks "MAT-File Format", chapter 1, Level 5.
 
+import { timedRead } from "./loadTrace";
+
 /** One MATLAB array. `unsupported` keeps a class we can skip over intact,
  *  since its bytes still have to be stepped past to reach its siblings. */
 export type MatValue =
@@ -21,7 +23,11 @@ export type MatValue =
   | { kind: "unsupported"; dims: number[]; className: number };
 
 /** Read every top-level variable of a MAT-file, keyed by its name. */
-export async function readMatFile(blob: Blob): Promise<Map<string, MatValue>> {
+export function readMatFile(blob: Blob): Promise<Map<string, MatValue>> {
+  return timedRead("mat", blob.size, () => parseMatFile(blob));
+}
+
+async function parseMatFile(blob: Blob): Promise<Map<string, MatValue>> {
   const buf = await blob.arrayBuffer();
   if (buf.byteLength < HEADER_BYTES + 8) {
     throw new Error("mat: too short to be a MAT-file");

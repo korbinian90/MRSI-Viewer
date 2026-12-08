@@ -67,6 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
+  import { beginLoad, mark, notePickerClick, span } from "./ingest/loadTrace";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -562,7 +563,7 @@
     loading = true;
 
     try {
-      const classified = await classify(files);
+      const classified = await span("classify", () => classify(files));
 
       // Diagnostic: if we ignored most of the selection, the DICOM magic check
       // (byte 128 == "DICM") is failing. Sample a few to show WHAT the browser
@@ -591,7 +592,7 @@
         );
       }
 
-      const pkgs = groupFilesByStudy(classified);
+      const pkgs = await span("group", () => groupFilesByStudy(classified));
       if (pkgs.length === 0) {
         throw new Error("No studies found in the selected folder.");
       }
@@ -637,6 +638,7 @@
         files.push(f);
       }
       console.info(`[debug_load] ${files.length} file(s) from ${dir}${asAdd ? " (added)" : ""}`);
+      beginLoad("debug", files);
       await (asAdd ? addFiles(files) : loadFiles(files));
     } catch (e: unknown) {
       error = "debug_load failed: " + (e instanceof Error ? e.message : String(e));
@@ -649,6 +651,7 @@
     const files = input.files ? Array.from(input.files) : [];
     // Reset so picking the same folder twice re-fires onchange.
     input.value = "";
+    if (files.length > 0) beginLoad("picker", files);
     await loadFiles(files);
   }
 
@@ -670,7 +673,7 @@
     gridWarning = null;
     loading = true;
     try {
-      const incoming = await classify(files);
+      const incoming = await span("classify", () => classify(files));
       const real = incoming.filter((cf) => cf.category !== "ignored");
       if (real.length === 0) {
         throw new Error("No recognizable study files in the added selection.");
@@ -711,6 +714,7 @@
     const input = event.target as HTMLInputElement;
     const files = input.files ? Array.from(input.files) : [];
     input.value = "";
+    if (files.length > 0) beginLoad("add", files);
     await addFiles(files);
   }
 
@@ -754,6 +758,7 @@
     const itemCount = dt.items ? dt.items.length : -1;
     const typesStr = dt.types ? Array.from(dt.types).join(",") : "(none)";
     let files: File[] = [];
+    const walkStart = performance.now();
     try {
       files = await filesFromDataTransfer(dt);
     } catch (err) {
@@ -766,6 +771,7 @@
       error = emptyDropError(side, onFileProto, itemCount, typesStr);
       return;
     }
+    beginLoad(side === "add" ? "add" : "drop", files, { label: "drop folder walk", ms: performance.now() - walkStart });
     if (side === "add") await addFiles(files);
     else await loadFiles(files);
   }
@@ -912,11 +918,16 @@
     const shown = perRep ? filesOfRepetition(all, repKeys[repetition] ?? null) : all;
     const loadName = perRep ? `${name} #${repetitionFolder(shown[0])}` : name;
     // A map goes through the map loader, which masks undefined uncertainty values.
-    const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
-      ? loadAnatomical(shown, loadName, centre)
-      : loadMap(shown, name, centre)
-          .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
-          .catch(() => loadAnatomical(shown, loadName, centre)); // a header the masking cannot read
+    const loaded: Promise<AnatomicalVolume> = span(
+      "base image",
+      () =>
+        studyGroup!.anatomicals.has(name)
+          ? loadAnatomical(shown, loadName, centre)
+          : loadMap(shown, name, centre)
+              .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
+              .catch(() => loadAnatomical(shown, loadName, centre)), // a header the masking cannot read
+      () => cancelled,
+    );
     loaded
       .then((a) => {
         if (cancelled) return;
@@ -955,11 +966,16 @@
     const centre = studyCentre;
     if (centre === undefined) return;
     let cancelled = false;
-    loadMap(
-      cls.map((cf) => cf.file),
-      name,
-      centre,
-      shortLabel,
+    span(
+      "map overlay",
+      () =>
+        loadMap(
+          cls.map((cf) => cf.file),
+          name,
+          centre,
+          shortLabel,
+        ),
+      () => cancelled,
     )
       .then((m) => {
         // Another study can hold a map of the same name.
@@ -980,6 +996,7 @@
   });
 
   function handleVoxelPick(picked: PickedVoxel) {
+    mark("first pick");
     lastPick = picked;
     updateSpectrumPanel(picked);
   }
@@ -1741,6 +1758,7 @@
         traces: (axis, traces) => {
           ppm = axis;
           voxelTraces = traces;
+          mark("first spectrum shown");
         },
         timeCourse: (course) => (timeCourse = course),
         activeRange: (range) => (activePpmRange = range),
@@ -1809,7 +1827,7 @@
       >
         <div class="dropzone-main">
           <label class="file-btn">
-            <input type="file" webkitdirectory multiple onchange={onPick} />
+            <input type="file" webkitdirectory multiple onclick={notePickerClick} onchange={onPick} />
             <span>Choose a study folder…</span>
           </label>
           {#if studyGroup}
@@ -1827,6 +1845,7 @@
               type="file"
               webkitdirectory
               multiple
+              onclick={notePickerClick}
               onchange={onAddPick}
             />
           {/if}

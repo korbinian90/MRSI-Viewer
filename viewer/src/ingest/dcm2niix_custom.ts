@@ -1,7 +1,14 @@
 // The worker of the installed @niivue/dcm2niix, see vite/dcm2niixWorker.ts.
 import Dcm2niixWorker from "$dcm2niix-worker?worker&inline";
+import { timedRead } from "./loadTrace";
 
-export async function runDcm2niix(files: File[], options: { niftiOnly?: boolean } = {}): Promise<File[]> {
+/** Convert one DICOM series to NIfTI in the dcm2niix WASM worker. */
+export function runDcm2niix(files: File[], options: { niftiOnly?: boolean } = {}): Promise<File[]> {
+  const bytes = files.reduce((n, f) => n + f.size, 0);
+  return timedRead("dcm2niix", bytes, () => convert(files, options));
+}
+
+async function convert(files: File[], options: { niftiOnly?: boolean }): Promise<File[]> {
   const { niftiOnly = true } = options;
   if (!files || files.length === 0) return [];
 

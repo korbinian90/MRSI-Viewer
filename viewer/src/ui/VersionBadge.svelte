@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { formatLoadReport, traceCount } from "../ingest/loadTrace";
+  import { downloadBlob } from "./download";
+
   // Top-right version badge. Reads the compile-time constants baked in by
   // vite.config.ts (define block, see scripts/version.mjs). Hover reveals a
   // popover with commit, build date and, for a release, its release notes.
@@ -26,9 +29,29 @@
   // (AGPL section 13).
   const minc = __MINC__;
   const sourceUrl = __SOURCE_URL__;
+
+  // Timing of the last loads, without file names, for a tester to send.
+  let hasReport = $state(false);
+  let reportNote = $state("");
+  async function copyReport(): Promise<void> {
+    const text = formatLoadReport(`${label}, ${commitLine}`);
+    try {
+      await navigator.clipboard.writeText(text);
+      reportNote = "copied";
+    } catch {
+      downloadBlob(text, "load-report.txt");
+      reportNote = "saved as load-report.txt";
+    }
+  }
 </script>
 
-<div class="version-badge" class:dev={isDev}>
+<div
+  class="version-badge"
+  class:dev={isDev}
+  role="group"
+  onmouseenter={() => (hasReport = traceCount() > 0)}
+  onfocusin={() => (hasReport = traceCount() > 0)}
+>
   {#if minc}
     <a class="source-link" href={sourceUrl} target="_blank" rel="noopener noreferrer">Source</a>
   {/if}
@@ -48,6 +71,12 @@
     {/if}
     {#if !isDev}
       <div class="meta"><a href={releaseNotes} target="_blank" rel="noopener noreferrer">release notes</a></div>
+    {/if}
+    {#if hasReport}
+      <div class="meta">
+        <button type="button" class="report" onclick={copyReport}>Copy load report</button>
+        {reportNote}
+      </div>
     {/if}
   </div>
 </div>
@@ -137,7 +166,16 @@
     right: 0;
     height: 8px;
   }
-  .popover a {
+  .popover a,
+  .popover .report {
     color: #2f5f9e;
+  }
+  .popover .report {
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
 </style>
