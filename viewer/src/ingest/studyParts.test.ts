@@ -7,7 +7,7 @@ import {
   type ClassifiedStudy,
   type StudyPackage,
 } from "./classify";
-import { addToStudy, missingParts, replaceStudyFiles, sameFile, selectionLabel, serially } from "./studyParts";
+import { addToStudy, missingParts, refusal, replaceStudyFiles, sameFile, selectionLabel, serially } from "./studyParts";
 import { ascii, bytes, el, elLong, fileFromBytes, part10 } from "./dicomFixture";
 import { writeMatFile } from "./matfileFixture";
 
@@ -183,6 +183,40 @@ describe("a Part1 run loaded in parts", () => {
     expect(again.incoming).toEqual([]);
     expect(again.duplicates).toBe(specMaps(true).length + mapFolder("Orig_SpatialRegu").length);
     expect(again.files).toHaveLength(study.length);
+    expect(refusal(again)).toMatch(/already holds/);
+  });
+
+  it("takes an addition that only changes how the study is read", async () => {
+    const study = await load(RUN.map((p) => file(p)));
+    for (const added of [
+      [...RUN.map((p) => file(`run/${p}`)), file("run/CombinedCSI_beforeWalrus.mat")],
+      [file("CombinedCSI_beforeWalrus.mat")],
+    ]) {
+      const addition = await addToStudy(study, added);
+      expect(addition.incoming).toEqual([]);
+      expect(refusal(addition)).toBeNull();
+      expect([...group(addition.files).spectra.keys()]).toContain("Spectra_walrus");
+    }
+  });
+
+  it("is one study when its maps, MP2RAGE, spectral maps and Parameters.mat come one by one", async () => {
+    const whole = await wholeRun();
+    const maps = RUN.filter((p) => !p.includes("SpecMap_")).map((p) => file(p));
+    const mp2rages = [mp2rage("MP2RAGE/UNI/IM_0001.dcm"), mp2rage("MP2RAGE/UNI/IM_0002.dcm")];
+    for (const params of [[parameters("Parameters.mat")], []]) {
+      const [first, ...rest] = [maps, mp2rages, specMaps(true), params].filter((step) => step.length > 0);
+      let study = await load(first);
+      for (const step of rest) {
+        const addition = await addToStudy(study, step);
+        expect(refusal(addition)).toBeNull();
+        study = addition.files;
+      }
+      const parts = placement(group(study));
+      expect(parts).toEqual(placement(group(await load([...first, ...rest.flat()]))));
+      expect(parts.get("UNI/IM_0001.dcm")).toBe("anatomical:UNI_Images");
+      if (params.length > 0)
+        for (const [where, name] of whole) expect([where, parts.get(where)]).toEqual([where, name]);
+    }
   });
 });
 

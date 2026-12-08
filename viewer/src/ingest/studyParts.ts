@@ -31,6 +31,8 @@ export interface StudyAddition {
   incoming: ClassifiedFile[];
   /** Added files the study already held, or that came twice in the addition. */
   duplicates: number;
+  /** Files the study held that the addition reads otherwise (another name, frequency, ...). */
+  renamed: number;
 }
 
 /** The study `existing` with the files `added`, all classified together. */
@@ -45,11 +47,22 @@ export async function addToStudy(existing: ClassifiedFile[], added: File[]): Pro
     return true;
   });
   const all = await classify([...existing.map((cf) => cf.file), ...fresh]);
+  const changed = (a: ClassifiedFile, b: ClassifiedFile) =>
+    (Object.keys({ ...a, ...b }) as (keyof ClassifiedFile)[]).some((k) => a[k] !== b[k]);
   return {
     files: all,
     incoming: all.slice(existing.length).filter((cf) => cf.category !== "ignored"),
     duplicates: added.length - fresh.length,
+    renamed: existing.filter((cf, i) => changed(cf, all[i])).length,
   };
+}
+
+/** Why an addition changes nothing, or null: it must bring a series or read the study's files otherwise. */
+export function refusal(a: StudyAddition): string | null {
+  if (a.incoming.length > 0 || a.renamed > 0) return null;
+  return a.duplicates > 0
+    ? `The study already holds the ${a.duplicates} added file(s).`
+    : "No recognizable study files in the added selection.";
 }
 
 /** Runs tasks one after another: an addition starts once the previous one has

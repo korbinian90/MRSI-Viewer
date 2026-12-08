@@ -67,7 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
-  import { addToStudy, missingParts, replaceStudyFiles, selectionLabel, serially } from "./ingest/studyParts";
+  import { addToStudy, missingParts, refusal, replaceStudyFiles, selectionLabel, serially } from "./ingest/studyParts";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -693,21 +693,18 @@
     loading = true;
     try {
       const before = study.files;
-      const { files: all, incoming, duplicates } = await addToStudy(before, files);
+      const addition = await addToStudy(before, files);
       if (generation !== loadGeneration) return;
-      if (incoming.length === 0) {
-        throw new Error(
-          duplicates > 0
-            ? `The study already holds the ${duplicates} added file(s).`
-            : "No recognizable study files in the added selection.",
-        );
-      }
+      const refused = refusal(addition);
+      if (refused) throw new Error(refused);
+      const { files: all, incoming } = addition;
       const match = crossCheckStudy(before, incoming);
       if (match.verdict === "mismatch") {
         pendingAdd = { id, before, files: all, added: incoming.length, match };
         return;
       }
-      if (applyAddition(id, before, all)) addNote = `Added ${incoming.length} file(s) — ${match.reason}`;
+      const what = incoming.length > 0 ? `Added ${incoming.length} file(s)` : `Read ${addition.renamed} file(s) anew`;
+      if (applyAddition(id, before, all)) addNote = `${what} — ${match.reason}`;
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
