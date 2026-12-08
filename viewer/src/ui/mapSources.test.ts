@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { part1Role, part1SeriesName } from "../ingest/part1Layout";
 import {
   EVERY_SOURCE,
   isSpectraSource,
@@ -228,5 +229,28 @@ describe("spectralMaskMap", () => {
   it("gives none without a fitted amplitude map", () => {
     const names = ["B0map_Hz"];
     expect(spectralMaskMap(names, studyMapSources(new Map([["B0map_Hz", [{}]]]), FITTERS))).toBeNull();
+  });
+});
+
+describe("labels of concentration maps", () => {
+  it("name the unit, never mM, and leave the water reference's maps alone", () => {
+    const settings = { suppression: "_walrus", larmorHz: null, b0Corrected: false };
+    const names = [
+      "r/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz",
+      "r/maps/Orig_SpatialRegu/NAA_iu_map.nii.gz",
+      "r/maps/Orig_SpatialRegu/NAA_mM_map.nii.gz",
+      "r/maps/Orig_SpatialRegu/tCho_mM_map.nii.gz",
+    ].map((p) => part1SeriesName(part1Role(p)!, settings, new Set(), { hasRaw: false, deepMaps: true })!);
+    const labels = mapLabels([...names, "Water_amp_map", "molal_valid_map", "GM_fraction_map"]).map((e) => e.label);
+    expect(labels).toEqual([
+      "GM_fraction_map",
+      "molal_valid_map",
+      "NAA",
+      "NAA (i.u.)",
+      "NAA (mmol/kg)",
+      "tCho (mmol/kg)",
+      "Water_amp_map",
+    ]);
+    expect(labels.join(" ")).not.toMatch(/mM/);
   });
 });

@@ -3,6 +3,13 @@ import { clampFrame, frameStats, nextWindow, volumeFrameStats } from "./overlayW
 
 const robustRange = (...a: Parameters<typeof frameStats>) => frameStats(...a).robust;
 
+describe("frameStats of a concentration map", () => {
+  it("leaves its zeros, the undefined voxels, out of the window", () => {
+    const img = [0, 0, 0, 0, 0, 0, 0, 0, 8, 9, 10, 11, 12];
+    expect(frameStats(img, 0, img.length)).toEqual({ robust: [8, 11], median: 10 });
+  });
+});
+
 describe("nextWindow", () => {
   it("starts from the robust range when automatic", () => {
     expect(nextWindow([0, 10], [1, 8], null)).toEqual({ range: [0, 10], window: [1, 8] });

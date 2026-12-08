@@ -8,7 +8,7 @@
   import { readNiftiGrid } from "../ingest/nifti";
   import type { MetaboliteMap } from "../ingest/map";
   import BrainView, { type PickedVoxel, type ViewMode } from "./BrainView.svelte";
-  import { fmtMapValue } from "./format";
+  import { fmtMapReading } from "./format";
   import { sameGrid, scaleMismatch, type ComparedMap, type WindowStats } from "./mapCompare";
   import type { MapSource } from "./mapSources";
   import { autoMapWindow } from "./mapWindow";
@@ -173,7 +173,7 @@
   <ViewCaption
     source={source.label}
     label={pair.name !== null ? pair.label : null}
-    value={overlay && crosshairMm ? fmtMapValue(value) : null}
+    value={overlay && crosshairMm ? fmtMapReading(value, overlay.name) : null}
   />
   {#if note}<p class="view-note">{note}</p>{/if}
 </div>

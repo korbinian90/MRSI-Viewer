@@ -4,6 +4,7 @@
 import { applyAffine, nearestVoxel, type Vec3 } from "./affine";
 import type { FieldMap } from "./b0Display";
 import { choNaaRatio, isMeasuredMap, stripDicomTwin } from "./variants";
+import { concentrationUnit } from "./waterScaling";
 
 /** A map label that marks an uncertainty or ratio rather than an amplitude. */
 const NOT_AMPLITUDE = /_(SD|CRLB|tCr)$/i;
@@ -14,7 +15,8 @@ const PREFERRED = [/^NAA\+NAAG$/i, /^t?NAA$/i, /^(Cr\+PCr|t?Cr)$/i];
  * The map to take the mask from: an amplitude map of the first source in
  * `sources` that has one, NAA (or total NAA, else total creatine) when it is
  * there. `labelOf` gives a map's label as the map picker shows it (see
- * mapLabels). Measured maps never qualify. Null when no map does.
+ * mapLabels). Measured maps never qualify, nor concentration maps, whose zeros
+ * also mark voxels the water reference left undefined. Null when no map does.
  */
 export function maskMapName(
   sources: { key: string; names: string[] }[],
@@ -22,7 +24,9 @@ export function maskMapName(
 ): string | null {
   const label = (n: string) => stripDicomTwin(labelOf(n));
   for (const { names } of sources) {
-    const amp = names.filter((n) => !isMeasuredMap(n) && !choNaaRatio(n) && !NOT_AMPLITUDE.test(label(n))).sort();
+    const amp = names
+      .filter((n) => !isMeasuredMap(n) && !choNaaRatio(n) && !concentrationUnit(n) && !NOT_AMPLITUDE.test(label(n)))
+      .sort();
     if (amp.length === 0) continue;
     for (const re of PREFERRED) {
       const hit = amp.find((n) => re.test(label(n)));

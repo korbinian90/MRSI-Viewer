@@ -2,6 +2,7 @@
 // readouts, legend gains, sizes and the repetition slider.
 
 import type { PpmBand } from "../ingest/bandMap";
+import { concentrationUnit } from "../ingest/waterScaling";
 
 /** Manifest text for a list of ingest complaints: the first few in full and
  *  then a count, so a study with many does not crowd out the rest. */
@@ -21,6 +22,14 @@ export function fmtMapValue(v: number | null): string {
   if (v === null) return "-";
   if (Number.isNaN(v)) return "undefined";
   return Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3) : String(Number(v.toPrecision(5)));
+}
+
+/** The value of map `name` for the crosshair readout, with the unit of a
+ *  concentration map, whose zero marks a voxel left undefined. */
+export function fmtMapReading(v: number | null, name: string | null): string {
+  const c = concentrationUnit(name);
+  if (!c || v === null || Number.isNaN(v)) return fmtMapValue(v);
+  return v === 0 ? "undefined" : `${fmtMapValue(v)} ${c.unit}`;
 }
 
 /** A value of the spectral image; a voxel the masked image leaves out reads NaN. */

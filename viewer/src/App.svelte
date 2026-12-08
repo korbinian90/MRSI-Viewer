@@ -81,7 +81,7 @@
     studyMapSources,
   } from "./ui/mapSources";
   import { nextWindow } from "./ui/overlayWindow";
-  import { fmtBand, fmtBandValue, fmtMapValue, fmtRepetition, fmtSpectralValue, sizeLabel } from "./ui/format";
+  import { fmtBand, fmtBandValue, fmtMapReading, fmtRepetition, fmtSpectralValue, sizeLabel } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import {
     compareChoices,
@@ -2246,7 +2246,7 @@
             <code>
               {qcCutShown && lastPick && cutStateAt(qcCutShown, lastPick.mm) === EXCLUDED
                 ? "hidden by QC"
-                : fmtMapValue(selectedMapValue(mapValue, selectedMapName))}
+                : fmtMapReading(selectedMapValue(mapValue, selectedMapName), selectedMapName)}
             </code>
           </span>
         {/if}
@@ -2255,7 +2255,7 @@
             active={qcOpen}
             aria-pressed={qcOpen}
             onclick={() => (qcOpen = !qcOpen)}
-            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, water-referenced concentrations, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
           >
             QC
           </ToggleButton>
@@ -2518,7 +2518,9 @@
         <ViewCaption
           source={sourceChoices.find((s) => s.key === shownMapSource)?.label ?? ""}
           label={selectedMapName ? (pickerLabels.get(selectedMapName) ?? null) : null}
-          value={selectedMapName && lastPick ? fmtMapValue(selectedMapValue(mapValue, selectedMapName)) : null}
+          value={selectedMapName && lastPick
+            ? fmtMapReading(selectedMapValue(mapValue, selectedMapName), selectedMapName)
+            : null}
         />
       {/if}
       {#if showShortcuts}
