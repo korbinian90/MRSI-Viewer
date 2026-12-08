@@ -9,7 +9,7 @@
 // the series name (`NAA_mM_walrus_spreg`). A zero voxel of either map is
 // undefined: no fit, or outside the valid mask.
 
-import { stripDicomTwin } from "./variants";
+import { stripDicomTwin, stripFitter, stripVariant } from "./variants";
 
 export type ConcentrationKind = "iu" | "mM";
 
@@ -38,23 +38,26 @@ export const CONCENTRATION_UNITS: Record<ConcentrationKind, ConcentrationUnit> =
   },
 };
 
-/** The suffix after the metabolite, in a file stem (`NAA_mM_map`) or a series name. */
-const CONCENTRATION_TOKEN = /^.+?_(iu|mM)(?=_|$)/;
+/** The last token of the stem, in a file stem (`NAA_mM_map`) or a series name without its variant and fitter. */
+const CONCENTRATION_SUFFIX = /^.+_(iu|mM)(?:_map)?$/;
 
 /** The unit of a water-referenced concentration map, by its name; null for any other map. */
 export function concentrationUnit(name: string | null | undefined): ConcentrationUnit | null {
-  const m = name ? stripDicomTwin(name).match(CONCENTRATION_TOKEN) : null;
+  const m = name ? stripVariant(stripFitter(stripDicomTwin(name))).match(CONCENTRATION_SUFFIX) : null;
   return m ? CONCENTRATION_UNITS[m[1] as ConcentrationKind] : null;
 }
 
-/** A map label with its `_iu` or `_mM` token as the unit: "NAA_mM" reads "NAA (mmol/kg)". */
+/** A map label with its trailing `_iu` or `_mM` token as the unit: "NAA_mM" reads "NAA (mmol/kg)". */
 export function concentrationLabel(label: string): string {
-  return label.replace(/_(iu|mM)(?=_|$)/, (_, k: ConcentrationKind) => ` (${CONCENTRATION_UNITS[k].unit})`);
+  return label.replace(
+    /^(.+?)_(iu|mM)(?:_map)?$/,
+    (_, head: string, k: ConcentrationKind) => `${head} (${CONCENTRATION_UNITS[k].unit})`,
+  );
 }
 
 /** The label without the unit concentrationLabel gave it. */
 export function stripConcentrationLabel(label: string): string {
-  return label.replace(/ \((?:i\.u\.|mmol\/kg)\)/, "");
+  return label.replace(/ \((?:i\.u\.|mmol\/kg)\)$/, "");
 }
 
 const WATER_SCALING_PATH = /(?:^|\/)maps\/WaterReference\/water_scaling\.json$/;

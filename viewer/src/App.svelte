@@ -1140,7 +1140,11 @@
       provenance = null;
       return;
     }
-    const { fitter, shown } = provenanceSeries(catalog, checkedSeries, selectedMapName);
+    const { fitter, shown } = provenanceSeries(
+      catalog,
+      checkedSeries,
+      isSpectraSource(shownMapSource) ? null : selectedMapName,
+    );
     let stale = false;
     studyProvenance(g, ref.variant, fitter, shown)
       .then((rec) => {

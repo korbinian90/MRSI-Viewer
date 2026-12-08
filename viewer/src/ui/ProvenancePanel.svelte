@@ -50,7 +50,7 @@
       rows.push(["Map unit", c.unit]);
       rows.push([
         "Map scaling",
-        c.recorded ? c.method : `${c.method} (no water_scaling.json; default for the map type)`,
+        c.recorded ? c.method : `${c.method} (not in water_scaling.json; default for the map type)`,
       ]);
       if (c.formula) rows.push(["Scaling formula", c.formula]);
     }

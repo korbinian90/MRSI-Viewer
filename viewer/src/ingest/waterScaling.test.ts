@@ -40,6 +40,12 @@ describe("concentrationUnit", () => {
       expect(concentrationUnit(name), name).toBeNull();
     }
     expect(concentrationUnit(null)).toBeNull();
+    // Only the token right after the metabolite, at the end of the name.
+    for (const name of ["csi_50_mM_B0map_Hz", "scale_mM_valid_map", "water_iu_factor_map", "NAA_mM_sd_walrus"]) {
+      expect(concentrationUnit(name), name).toBeNull();
+    }
+    expect(concentrationUnit("csi_50_mM_NAA_crlb_walrus")).toBeNull();
+    expect(concentrationUnit("NAA_mM_walrus_spreg (DICOM)")?.kind).toBe("mM");
   });
 });
 
@@ -48,6 +54,8 @@ describe("concentration labels", () => {
     expect(concentrationLabel("NAA_mM")).toBe("NAA (mmol/kg)");
     expect(concentrationLabel("NAA_iu")).toBe("NAA (i.u.)");
     expect(concentrationLabel("NAA_CRLB")).toBe("NAA_CRLB");
+    expect(concentrationLabel("NAA_mM_map")).toBe("NAA (mmol/kg)");
+    expect(concentrationLabel("scale_mM_valid_map")).toBe("scale_mM_valid_map");
     expect(stripConcentrationLabel("NAA (mmol/kg)")).toBe("NAA");
     expect(stripConcentrationLabel("NAA (i.u.)")).toBe("NAA");
   });
