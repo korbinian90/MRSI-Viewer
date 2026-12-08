@@ -36,14 +36,15 @@
     oncut: (cut: CutOverlay | null) => void;
   } = $props();
 
-  const LABELS: Record<QcCriterion, string> = { crlb: "CRLB ≤", snr: "SNR ≥", linewidth: "Linewidth ≤" };
-  const TITLES: Record<QcCriterion, string> = {
-    crlb: "Hide the voxels whose CRLB of this metabolite (its SD where the source has no CRLB) is above the limit, or undefined. In percent where the map is known to be; otherwise in the map's stored units, as the QC table shows them.",
+  const maps = $derived(criterionMaps(set, map.name));
+  // The uncertainty criterion is named after the map it reads: CRLB, or SD where the source has no CRLB.
+  const unc = $derived(maps.crlb?.quantity === "sd" ? "SD" : "CRLB");
+  const LABELS = $derived<Record<QcCriterion, string>>({ crlb: `${unc} ≤`, snr: "SNR ≥", linewidth: "Linewidth ≤" });
+  const TITLES = $derived<Record<QcCriterion, string>>({
+    crlb: `Hide the voxels whose ${unc} of this metabolite is above the limit, or undefined. In percent where the map is known to be; otherwise in the map's stored units, as the QC table shows them.`,
     snr: "Hide the voxels whose SNR is below the limit, or undefined",
     linewidth: "Hide the voxels whose linewidth is above the limit, or undefined",
-  };
-
-  const maps = $derived(criterionMaps(set, map.name));
+  });
   let criteria = $state.raw<Partial<Record<QcCriterion, QcCriterionRead>> | null>(null);
   let notes = $state<string[]>([]);
   let shown = $state.raw<QcCut | null>(null);
