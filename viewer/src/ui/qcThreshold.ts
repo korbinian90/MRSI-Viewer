@@ -173,6 +173,36 @@ export function cutStateAt(c: Pick<CutOverlay, "cut" | "dims" | "affine">, mm: V
   return at ? c.cut.state[(at[2] * c.dims[1] + at[1]) * c.dims[0] + at[0]] : NO_DATA;
 }
 
+/** The voxels of `members` (grid voxels, voxel -> world `gridAffine`) the cut
+ *  keeps, and how many hold a value, by the cut voxel nearest each centre. */
+export function cutMembers(
+  members: readonly Vec3[],
+  gridAffine: Float64Array,
+  c: Pick<CutOverlay, "cut" | "dims" | "affine">,
+): { kept: Vec3[]; withData: number } {
+  const kept: Vec3[] = [];
+  let withData = 0;
+  for (const v of members) {
+    const state = cutStateAt(c, applyAffine(gridAffine, v));
+    if (state !== NO_DATA) withData++;
+    if (state === KEPT) kept.push(v);
+  }
+  return { kept, withData };
+}
+
+/** "38 of 52 voxels pass QC". */
+export function fmtPass(c: { kept: Vec3[]; withData: number }): string {
+  return `${c.kept.length} of ${c.withData} voxels pass QC`;
+}
+
+/** Volume `field` of the map that was cut, NaN wherever the cut keeps no value,
+ *  named as such; null when it is not on the grid the cut was made on. */
+export function keptField(field: FieldMap, cut: QcCut): FieldMap | null {
+  if (field.hz.length !== cut.state.length) return null;
+  const hz = field.hz.map((v, i) => (cut.state[i] === KEPT ? v : NaN));
+  return { ...field, name: `${field.name} passing QC`, hz };
+}
+
 /** A key of the active limits, which names the cut overlay: "crlb<=20,snr>=3". */
 export function limitsKey(limits: { criterion: QcCriterion; limit: number }[]): string {
   return limits.map((l) => `${l.criterion}${l.criterion === "snr" ? ">=" : "<="}${l.limit}`).join(",");

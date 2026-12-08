@@ -117,9 +117,12 @@
   import {
     activeLimits,
     cutKeepsWindow,
+    cutMembers,
     cutStateAt,
     defaultQcThresholds,
     EXCLUDED,
+    fmtPass,
+    keptField,
     QC_CRITERIA,
     uncutName,
     type CutOverlay,
@@ -1781,7 +1784,7 @@
 
   /** The spectrum panel again: the ROI's mean when it is shown, else the crosshair voxel. */
   function refreshSpectrum(): void {
-    if (roiShown) void updateRoiSpectrum(roiRegion!);
+    if (roiShown) void updateRoiSpectrum(roiCut?.kept ?? roiRegion!.members, roiCut ? fmtPass(roiCut) : undefined);
     else if (lastPick) void updateSpectrumPanel(lastPick);
     else {
       // Nothing to show: end a region read under way and empty what it left.
@@ -1806,9 +1809,10 @@
     };
   }
 
-  /** Fill the panel with the ROI's mean spectrum. A pick, another study or a cancel
-   *  (each a new pickToken) ends the read. */
-  async function updateRoiSpectrum(region: RoiRegion): Promise<void> {
+  /** Fill the panel with the mean spectrum of ROI voxels `voxels`, `note` saying
+   *  how they were chosen. A pick, another study or a cancel (each a new
+   *  pickToken) ends the read. */
+  async function updateRoiSpectrum(voxels: Vec3[], note?: string): Promise<void> {
     const myToken = ++pickToken;
     const current = () => myToken === pickToken;
     cubeVoxel = null;
@@ -1816,7 +1820,7 @@
     try {
       // Past the voxel cache, which the region would flush.
       await readRoi(
-        region.members,
+        voxels,
         pickState(),
         { voxel: voxelSpectrum, windowScale: windowScaleOf, b0Decision: b0DecisionOf },
         {
@@ -1831,7 +1835,9 @@
           progress: (done, total) => (roiProgress = done < total ? [done, total] : null),
         },
         current,
+        note,
       );
+      if (current() && voxels.length === 0) voxelNotes = ["No voxel of the ROI passes the QC thresholds."];
     } finally {
       if (current()) roiProgress = null;
     }
@@ -1960,6 +1966,25 @@
   const qcCutShown = $derived(
     qcThresholdsOn && qcCutOverlay && activeMap && qcCutOverlay.of === activeMap.name ? qcCutOverlay : null,
   );
+  /** The cut of the map on screen; the ROI and the profile then take only the voxels it keeps. */
+  const screenCut = $derived(isSpectraSource(shownMapSource) ? null : qcCutShown);
+  const mapOnScreenKept = $derived(
+    mapOnScreenField && screenCut ? (keptField(mapOnScreenField, screenCut.cut) ?? mapOnScreenField) : mapOnScreenField,
+  );
+  /** The ROI voxels the cut keeps, the same set while the cut keeps the same voxels. */
+  let roiCutLast: { kept: Vec3[]; withData: number } | null = null;
+  const roiCut = $derived.by(() => {
+    const r = roiRegion;
+    const c = screenCut;
+    const g = mrsiGrid;
+    if (!r || !c || !g) return (roiCutLast = null);
+    const next = cutMembers(r.members, g.affine, c);
+    const same =
+      roiCutLast?.withData === next.withData &&
+      roiCutLast.kept.length === next.kept.length &&
+      roiCutLast.kept.every((v, i) => v === next.kept[i]);
+    return same ? roiCutLast : (roiCutLast = next);
+  });
   /** The ROI the QC table summarises in the ROI mode, and the limits that cut it. */
   const qcRoi = $derived.by(() => {
     const g = mrsiGrid;
@@ -2332,7 +2357,7 @@
           bind:this={roiControls}
           study={studyGroup}
           grid={spectraCubes.size > 0 ? mrsiGrid : null}
-          map={mapOnScreenField}
+          map={mapOnScreenKept}
           bind:average={roiAverage}
           progress={roiProgress}
           oncancel={cancelRoi}
@@ -2402,7 +2427,7 @@
             active={qcOpen}
             aria-pressed={qcOpen}
             onclick={() => (qcOpen = !qcOpen)}
-            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
           >
             QC
           </ToggleButton>
@@ -2673,11 +2698,11 @@
         />
       {/if}
       {#if profileAxis !== null && mrsiGrid}
-        {#if mapOnScreenField}
+        {#if mapOnScreenKept}
           <Profile
             axis={profileAxis}
             grid={mrsiGrid}
-            map={mapOnScreenField}
+            map={mapOnScreenKept}
             crosshairMm={lastPick?.mm ?? null}
             members={roiShown ? roiRegion!.members : null}
             theme={lightTheme ? "light" : "dark"}
@@ -2737,7 +2762,11 @@
           {ppm}
           traces={shownTraces}
           voxel={roiShown ? null : cubeVoxel}
-          region={roiShown ? `ROI mean of ${roiRegion!.members.length} voxels` : null}
+          region={roiShown
+            ? roiCut
+              ? `ROI mean, ${fmtPass(roiCut)}`
+              : `ROI mean of ${roiRegion!.members.length} voxels`
+            : null}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}
           onYSelect={(r) => (yZoom = r)}

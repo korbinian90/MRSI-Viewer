@@ -4,6 +4,7 @@ import type { FieldMap } from "../ingest/b0Display";
 import { AFFINE, testCube } from "../ingest/cubeFixture";
 import type { SpectraCube } from "../ingest/spectra";
 import type { VoxelTrace } from "./plotScale";
+import { cutMembers, EXCLUDED, fmtPass, KEPT } from "./qcThreshold";
 import { readRoi, type RoiSink } from "./roiSpectrum";
 import { readPick, type Complex, type PickReaders, type PickSink, type PickState } from "./spectrumPick";
 import { spectrumCatalog } from "./spectrumSeries";
@@ -158,6 +159,21 @@ describe("readRoi", () => {
     await read;
     expect(r.got.traces).toBeUndefined();
     expect(r.got.progress.length).toBeLessThan(4);
+  });
+
+  it("averages only the voxels a QC cut keeps, and says so", async () => {
+    const members: Vec3[] = [0, 1, 2].map((x) => [x, 0, 0]);
+    // The cut of a map on the spectra grid: voxel 1 fails.
+    const cut = cutMembers(members, AFFINE, {
+      cut: { state: Uint8Array.from([KEPT, EXCLUDED, KEPT]), kept: 2, withData: 3 },
+      dims: [3, 1, 1],
+      affine: AFFINE,
+    });
+    const r = roiSink();
+    await readRoi(cut.kept, state([cube()], ["Spectra"]), readers, r.sink, () => true, fmtPass(cut));
+    const t = r.got.traces![0];
+    expect(t.re[3]).toBeCloseTo((voxelValue(0).real[3] + voxelValue(2).real[3]) / 2, 6);
+    expect(t.labelSuffix).toBe(" (ROI mean, 2 of 3 voxels pass QC)");
   });
 
   it("clears the panel for an empty ROI", async () => {

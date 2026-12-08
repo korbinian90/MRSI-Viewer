@@ -46,9 +46,10 @@ function mean(sum: Float64Array, n: number): Float32Array {
 const signed = (x: number) => `${x >= 0 ? "+" : "-"}${Math.abs(x).toFixed(1)}`;
 
 /**
- * Fill the spectrum panel with the mean over `voxels` (reference cube indices).
- * `current` is asked after every batch; once it is false nothing more reaches
- * the sink, so a newer read, a cancel or another study ends this one.
+ * Fill the spectrum panel with the mean over `voxels` (reference cube indices),
+ * `note` saying how they were chosen in each trace's label. `current` is asked
+ * after every batch; once it is false nothing more reaches the sink, so a newer
+ * read, a cancel or another study ends this one.
  */
 export async function readRoi(
   voxels: Vec3[],
@@ -56,6 +57,7 @@ export async function readRoi(
   readers: PickReaders,
   sink: RoiSink,
   current: () => boolean,
+  note?: string,
 ): Promise<void> {
   const plan = planRead(s);
   if (!plan || voxels.length === 0) {
@@ -119,6 +121,7 @@ export async function readRoi(
     const total = voxels.length;
     const traces: VoxelTrace[] = [...sums.values()].map((sum) => {
       const parts = [sum.count === total ? "ROI mean" : `ROI mean of ${sum.count} voxels`];
+      if (note) parts.push(note);
       if (sum.shifted === sum.count) parts.push("B0-shifted per voxel");
       else if (sum.shifted > 0) parts.push(`B0-shifted in ${sum.shifted} of ${sum.count} voxels`);
       return {
