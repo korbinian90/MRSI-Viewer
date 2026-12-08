@@ -107,6 +107,8 @@
   import { onMount, untrack } from "svelte";
   import BrainView, { type PickedVoxel, type ViewMode } from "./ui/BrainView.svelte";
   import MapPicker from "./ui/MapPicker.svelte";
+  import VoxelQc from "./ui/VoxelQc.svelte";
+  import { cachedReader, hasQcMaps, lcmodelPickQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
@@ -238,6 +240,8 @@
       radiological = !radiological;
     } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn && devMode) {
       plotDrag = plotDrag === "band" ? "zoom" : "band";
+    } else if (e.key.toUpperCase() === "Q" && !e.repeat && !e.shiftKey && qcAvailable) {
+      qcOpen = !qcOpen;
     } else if (e.key.toUpperCase() === "S" && !e.repeat && !e.shiftKey && compareOptions.length > 0) {
       chooseCompare(compareSource ? null : (compareSourceOf(compareOptions, lastCompared) ?? compareOptions[0]).key);
     }
@@ -928,7 +932,7 @@
     // A map goes through the map loader, which masks undefined uncertainty values.
     const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
       ? loadAnatomical(shown, loadName, centre)
-      : loadMap(shown, name, centre)
+      : loadMap(shown, name, centre, undefined, files[0]?.mapFolder !== undefined)
           .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
           .catch(() => loadAnatomical(shown, loadName, centre)); // a header the masking cannot read
     loaded
@@ -974,6 +978,7 @@
       name,
       centre,
       shortLabel,
+      cls[0]?.mapFolder !== undefined,
     )
       .then((m) => {
         // Another study can hold a map of the same name.
@@ -1778,6 +1783,45 @@
   );
 
   const pickerNames = $derived(pickerEntries.map((e) => e.name));
+
+  /** The quality table of the picked voxel: the maps of the overlay's source, or
+   *  the voxel's LCModel table in a study of .coord files. */
+  let qcOpen = $state(false);
+  const qcSourceShown = $derived(qcSource(shownMapSource, mapSourceInfo.sources));
+  const qcMaps = $derived(
+    qcMapSet(
+      studyGroup && qcSourceShown
+        ? mapPickerEntries([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, qcSourceShown.key)
+        : [],
+    ),
+  );
+  const qcRead = $derived.by(() => {
+    const g = studyGroup;
+    const centre = studyCentre;
+    if (!g || centre === undefined) return null;
+    return cachedReader(async (name) => {
+      const files = g.maps.get(name);
+      if (!files) throw new Error("not in this study");
+      const m =
+        mapCache.get(name) ??
+        (await loadMap(
+          files.map((cf) => cf.file),
+          name,
+          centre,
+          undefined,
+          files[0]?.mapFolder !== undefined,
+        ));
+      return {
+        field: fieldMapFromNifti(await readNiftiBuffer(m.niftiFile), name),
+        source: m.source,
+        byFolder: files[0]?.mapFolder !== undefined,
+      };
+    });
+  });
+  const qcLcmodel = $derived(
+    lcmodelLoad ? (lastPick ? lcmodelPickQuality(lcmodelLoad, gridGeom, lastPick) : null) : undefined,
+  );
+  const qcAvailable = $derived(lcmodelLoad !== null || hasQcMaps(qcMaps));
   const pickerLabels = $derived(new Map(pickerEntries.map((e) => [e.name, e.label])));
 
   /** Last short label the user actively chose. Lets us preserve the picker
@@ -2164,6 +2208,16 @@
             <code>{fmtMapValue(selectedMapValue(mapValue, selectedMapName))}</code>
           </span>
         {/if}
+        {#if qcAvailable}
+          <ToggleButton
+            active={qcOpen}
+            aria-pressed={qcOpen}
+            onclick={() => (qcOpen = !qcOpen)}
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value."
+          >
+            QC
+          </ToggleButton>
+        {/if}
         {#if spectralOn && spectralOverlay && spectralDataRange}
           <RangeSlider
             label="Window"
@@ -2284,6 +2338,15 @@
               <span class="muted">The image shows the spectra as stored, without the B0 correction (display).</span>
             {/if}
           </div>
+        {/if}
+        {#if qcOpen && qcAvailable}
+          <VoxelQc
+            set={qcMaps}
+            sourceLabel={lcmodelLoad ? "LCModel" : (qcSourceShown?.label ?? null)}
+            read={qcRead}
+            mm={lastPick?.mm ?? null}
+            lcmodel={qcLcmodel}
+          />
         {/if}
       </div>
 

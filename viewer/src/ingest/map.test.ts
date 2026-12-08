@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { favouriteColormaps, inferVariant, loadMap, maskUndefined, resolveColormap, selectedMapValue } from "./map";
-import { parseNifti1Header } from "./nifti";
+import { float32NiftiFile, parseNifti1Header, readNiftiBuffer, scalarValues, voxelCount } from "./nifti";
 // A synthetic MINC 2 file (see fixtures/minc/README.md).
 import floatSlices from "./fixtures/minc/float_slices.mnc?inline";
 
@@ -124,6 +124,24 @@ describe("selectedMapValue", () => {
     expect(selectedMapValue({ map: null, value: 4.2 }, null)).toBeNull();
     expect(selectedMapValue({ map: null, value: null }, "NAA_walrus")).toBeNull();
     expect(selectedMapValue(null, "NAA_walrus")).toBeNull();
+  });
+});
+
+describe("loadMap (NIfTI uncertainty)", () => {
+  const IDENTITY = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const values = async (m: { niftiFile: File }) => {
+    const buf = await readNiftiBuffer(m.niftiFile);
+    const h = parseNifti1Header(buf);
+    return Array.from(scalarValues(buf, h, voxelCount(h))!);
+  };
+  const file = () => float32NiftiFile(Float32Array.from([4, 999, 12]), [3, 1, 1], IDENTITY, "NAA_sd_map");
+
+  it("masks LCModel's percent marker in a map stored in percent, as a Part1 run's", async () => {
+    expect(await values(await loadMap([file()], "NAA_sd_walrus", null, undefined, true))).toEqual([4, NaN, 12]);
+  });
+
+  it("keeps 999 in a NIfTI map of thousandths, whose marker is 9999", async () => {
+    expect(await values(await loadMap([file()], "NAA_sd_walrus"))).toEqual([4, 999, 12]);
   });
 });
 

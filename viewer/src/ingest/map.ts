@@ -66,12 +66,14 @@ export async function loadMap(
   name: string,
   spectraCentre: Vec3 | null = null,
   displayLabel?: string,
+  /** The map is in percent whatever its format, as a Part1 run's maps are. */
+  inPercent = false,
 ): Promise<MetaboliteMap> {
   const image = await imageToNifti(files, name, spectraCentre);
   let niftiFile = image.file;
   const variant = inferVariant(name);
   if (variant === "crlb" || variant === "sd") {
-    const masked = maskUndefined(await readNiftiBuffer(niftiFile), image.source !== "nifti");
+    const masked = maskUndefined(await readNiftiBuffer(niftiFile), inPercent || image.source !== "nifti");
     if (masked) niftiFile = new File([masked], `${name.replace(/[\/]/g, "_")}.nii`);
   }
   return {
