@@ -83,6 +83,16 @@
   import { nextWindow } from "./ui/overlayWindow";
   import { fmtBand, fmtBandValue, fmtMapValue, fmtRepetition, fmtSpectralValue, sizeLabel } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
+  import {
+    compareChoices,
+    comparedMap,
+    compareSourceOf,
+    compareWindowStep,
+    NO_SHARED_WINDOW,
+    type CompareWindowState,
+    type ComparedMap,
+    type WindowStats,
+  } from "./ui/mapCompare";
   import { readPick } from "./ui/spectrumPick";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
@@ -112,6 +122,8 @@
   import AppHeader from "./ui/AppHeader.svelte";
   import Manifest from "./ui/Manifest.svelte";
   import ShortcutsPanel from "./ui/ShortcutsPanel.svelte";
+  import CompareView from "./ui/CompareView.svelte";
+  import ViewCaption from "./ui/ViewCaption.svelte";
 
   let folderName = $state<string | null>(null);
   let studies = $state<StudyPackage[]>([]);
@@ -226,6 +238,8 @@
       radiological = !radiological;
     } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn && devMode) {
       plotDrag = plotDrag === "band" ? "zoom" : "band";
+    } else if (e.key.toUpperCase() === "S" && !e.repeat && !e.shiftKey && compareOptions.length > 0) {
+      chooseCompare(compareSource ? null : (compareSourceOf(compareOptions, lastCompared) ?? compareOptions[0]).key);
     }
   }
   /** The axes the slices are cut along. "mrsi" reslices the base image onto
@@ -1787,6 +1801,71 @@
     const match = entryForLabel(entries, lastChosenLabel);
     selectedMapName = match ? match.name : null;
   });
+
+  /** The source the second image view compares with, as chosen; null shows one view. */
+  let compareChosen = $state<string | null>(null);
+  let lastCompared: string | null = null;
+  function chooseCompare(key: string | null): void {
+    compareChosen = key;
+    if (key) lastCompared = key;
+  }
+  const compareOptions = $derived(compareChoices(mapSourceInfo.sources, shownMapSource));
+  const compareSource = $derived(compareSourceOf(compareOptions, compareChosen));
+  const comparePair = $derived.by((): ComparedMap | null => {
+    if (!compareSource || !studyGroup) return null;
+    if (studyCentre === undefined) return { name: null, reason: "Reading the study..." };
+    const label = selectedMapName ? (pickerLabels.get(selectedMapName) ?? null) : null;
+    return comparedMap([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, selectedMapName, label, compareSource);
+  });
+
+  function loadStudyMap(name: string, label: string): Promise<MetaboliteMap> {
+    const cached = mapCache.get(name);
+    const files = studyGroup?.maps.get(name);
+    if (cached) return Promise.resolve(cached);
+    if (!files || studyCentre === undefined) return Promise.reject(new Error("not in the study on screen"));
+    const study = studyGroup;
+    return loadMap(
+      files.map((cf) => cf.file),
+      name,
+      studyCentre,
+      label,
+    ).then((m) => {
+      if (studyGroup === study) {
+        mapCache.set(name, m);
+        noteGeometry(m.label, m.geometry);
+      }
+      return m;
+    });
+  }
+
+  /** The window statistics of the selected map and of the map compared with it. */
+  let mainStats = $state<(WindowStats & { name: string }) | null>(null);
+  let compareStats = $state<(WindowStats & { name: string }) | null>(null);
+  let compareWindow: CompareWindowState = NO_SHARED_WINDOW;
+  // Compared maps open with one window, so a colour means one value in both;
+  // the window set before comes back when the comparison ends.
+  $effect(() => {
+    const a = mainStats;
+    const b = compareStats && compareStats.name === comparePair?.name ? compareStats : null;
+    const study = studyGroup;
+    if (!a || a.name !== activeMap?.name) return;
+    untrack(() => {
+      const current = mapDataRange &&
+        mapAutoWindow && { range: mapDataRange, auto: mapAutoWindow, window: [mapWinLo, mapWinHi] as [number, number] };
+      const step = compareWindowStep(
+        compareWindow,
+        study,
+        a,
+        b,
+        current ?? { range: a.range, auto: a.auto, window: a.auto },
+      );
+      compareWindow = step.state;
+      if (!step.window) return;
+      mapDataRange = step.window.range;
+      mapAutoWindow = step.window.auto;
+      [mapWinLo, mapWinHi] = step.window.window;
+    });
+  });
 </script>
 
 <svelte:window onkeydown={onViewKey} />
@@ -1974,6 +2053,20 @@
             Source
             <select value={shownMapSource} onchange={(e) => chooseMapSource(e.currentTarget.value)}>
               {#each sourceChoices as src}
+                <option value={src.key}>{src.label}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        {#if compareOptions.length > 0}
+          <label
+            class="cmap-picker"
+            title="Show the selected map of a second source beside it (S toggles). Both views share the crosshair, the slice and one window, so a colour means one value in both; maps not on one grid are not compared."
+          >
+            Compare
+            <select value={compareSource?.key ?? ""} onchange={(e) => chooseCompare(e.currentTarget.value || null)}>
+              <option value="">off</option>
+              {#each compareOptions as src}
                 <option value={src.key}>{src.label}</option>
               {/each}
             </select>
@@ -2253,7 +2346,7 @@
     </div>
   {/if}
 
-  <section class="layout">
+  <section class="layout" class:comparing={compareSource !== null}>
     <div class="panel">
       <BrainView
         onLoadError={(message) => (displayError = message)}
@@ -2270,6 +2363,7 @@
         {radiological}
         {viewMode}
         display={displayTransform}
+        crosshairMm={compareSource ? (lastPick?.mm ?? null) : null}
         onVoxelPick={handleVoxelPick}
         onColormaps={(names) => {
           availableColormaps = [...names].sort();
@@ -2292,19 +2386,55 @@
           }
           // An overlay on its way out says nothing about the map's window.
           if (name === null || name !== activeMap?.name) return;
+          const auto = autoMapWindow(name, [robustLo, robustHi], median, studyFieldT, activeMap.source);
+          const range: [number, number] = [Math.min(lo, auto[0]), Math.max(hi, auto[1])];
+          mainStats = { name, range, auto, median };
           const keep = name === keepWindowOfMap;
           keepWindowOfMap = null;
           if (keep) return;
-          const auto = autoMapWindow(name, [robustLo, robustHi], median, studyFieldT, activeMap.source);
-          mapDataRange = [Math.min(lo, auto[0]), Math.max(hi, auto[1])];
+          mapDataRange = range;
           mapAutoWindow = auto;
           [mapWinLo, mapWinHi] = auto;
         }}
       />
+      {#if compareSource}
+        <ViewCaption
+          source={sourceChoices.find((s) => s.key === shownMapSource)?.label ?? ""}
+          label={selectedMapName ? (pickerLabels.get(selectedMapName) ?? null) : null}
+          value={selectedMapName && lastPick ? fmtMapValue(selectedMapValue(mapValue, selectedMapName)) : null}
+        />
+      {/if}
       {#if showShortcuts}
         <ShortcutsPanel onclose={() => (showShortcuts = false)} />
       {/if}
     </div>
+    {#if compareSource && comparePair}
+      <div class="panel">
+        {#key studyGroup}
+          <CompareView
+            volume={shownBase}
+            volumeFrame={repetition}
+            {overlayOpacity}
+            colormap={mapColormap}
+            {smooth}
+            {radiological}
+            {viewMode}
+            display={displayTransform}
+            calMin={mapDataRange ? mapWinLo : null}
+            calMax={mapDataRange ? mapWinHi : null}
+            crosshairMm={lastPick?.mm ?? null}
+            source={compareSource}
+            pair={comparePair}
+            reference={activeMap}
+            referenceMedian={mainStats?.name === activeMap?.name ? (mainStats?.median ?? null) : null}
+            fieldT={studyFieldT}
+            load={loadStudyMap}
+            onVoxelPick={handleVoxelPick}
+            onStats={(stats) => (compareStats = stats)}
+          />
+        {/key}
+      </div>
+    {/if}
     <div class="spectrum-column">
       {#if mapAgreement}
         <p class="warn voxel-note">⚠ {mapAgreement}</p>
@@ -2618,6 +2748,10 @@
     .layout {
       grid-template-columns: 1fr;
     }
+  }
+  /* Two image views side by side, the spectrum below both. */
+  .layout.comparing .spectrum-column {
+    grid-column: 1 / -1;
   }
   .spectrum-column {
     display: flex;
