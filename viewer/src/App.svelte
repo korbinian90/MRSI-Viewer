@@ -167,6 +167,8 @@
     studyGroup ? [...studyGroup.maps.keys()].filter((k) => !studyGroup.anatomicals.has(k)) : [],
   );
   let anatomical = $state<AnatomicalVolume | null>(null);
+  /** The image of `anatomical` when it was loaded from a map series, which carries a scale worth a colour bar. */
+  let baseMapFile = $state<File | null>(null);
   /** What the Part1 / LCModel ingest placed, so the manifest can report the
    *  voxels actually in the cubes against the files seen. Null for every other
    *  layout. */
@@ -951,6 +953,7 @@
     const shown = perRep ? filesOfRepetition(all, repKeys[repetition] ?? null) : all;
     const loadName = perRep ? `${name} #${repetitionFolder(shown[0])}` : name;
     // A map goes through the map loader, which masks undefined uncertainty values.
+    const isMap = !studyGroup.anatomicals.has(name);
     const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
       ? loadAnatomical(shown, loadName, centre)
       : loadMap(shown, name, centre, undefined, files[0]?.mapFolder !== undefined)
@@ -960,6 +963,7 @@
       .then((a) => {
         if (cancelled) return;
         anatomical = a;
+        baseMapFile = isMap ? a.niftiFile : null;
         noteGeometry(anatomicalLabel(name), a.geometry);
       })
       .catch((e: unknown) => {
@@ -1688,9 +1692,8 @@
     const f = framedBase;
     return f && f.of === frameKey(base, grid) && f.volume ? f.volume : base;
   });
-  /** A map as the base image carries a scale worth a colour bar; an anatomical image does not.
-   *  Checked against the image shown, which stays the old one when a chosen map fails to load. */
-  const baseColorbar = $derived(!!mapOnScreen && !!anatomical && mapOnScreen.niftiFile === anatomical.niftiFile);
+  /** A map as the base image carries a scale worth a colour bar; an anatomical image does not. */
+  const baseColorbar = $derived(!!anatomical && anatomical.niftiFile === baseMapFile);
 
   /** Spectra read voxel by voxel from their files (scanner DICOMs); slow over a network share. */
   const cubesOnDisk = $derived(
