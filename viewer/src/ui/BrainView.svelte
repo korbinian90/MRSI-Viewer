@@ -19,6 +19,7 @@
   import { applyAffine, invertAffine4 } from "../ingest/affine";
   import { transformNiftiFile } from "../ingest/nifti";
   import { clampFrame, volumeFrameStats } from "./overlayWindow";
+  import { span } from "../ingest/loadTrace";
 
   /** "multi": the three planes and the 3D render; "planes": the three planes alone. */
   export type ViewMode = "multi" | "planes" | "axial" | "coronal" | "sagittal" | "render";
@@ -348,7 +349,13 @@
       const handed = loadQueue.then(async () => {
         const urls = await files;
         if (request !== loadsStarted) return false;
-        await nv!.loadVolumes(layers.map((l, i) => ({ ...l, url: urls[i] })));
+        const bytes = urls.reduce((n, f) => n + f.size, 0);
+        await span(
+          "display volumes",
+          () => nv!.loadVolumes(layers.map((l, i) => ({ ...l, url: urls[i] }))),
+          () => request !== loadsStarted,
+          { files: urls.length, bytes },
+        );
         return true;
       });
       loadQueue = handed.catch(() => undefined);

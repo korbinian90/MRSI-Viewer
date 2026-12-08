@@ -8,6 +8,7 @@ import {
   notePickerClick,
   span,
   spanAll,
+  timedRead,
   traceCount,
   resetLoadTraces,
 } from "./loadTrace";
@@ -84,11 +85,30 @@ describe("loadTrace", () => {
     expect(report.split("Slowest reads:")[1].trim().split("\n")).toHaveLength(5);
   });
 
+  it("counts a failed read and rethrows its error unchanged", async () => {
+    beginLoad("drop", study);
+    const err = new Error("unreadable");
+    await expect(timedRead("nifti", 2048, () => Promise.reject(err))).rejects.toBe(err);
+    expect(await timedRead("nifti", 1024, async () => 1)).toBe(1);
+    const report = formatLoadReport("v1");
+    expect(report).toMatch(/nifti {8}2 x, 3\.0 kB, \d+ ms, 1 failed/);
+    expect(report).not.toContain("unreadable");
+  });
+
+  it("keeps per-kind totals and only the five slowest of many reads", () => {
+    beginLoad("drop", study);
+    for (let i = 0; i < 100000; i++) noteRead("dicom head", 1, i % 1000);
+    const report = formatLoadReport("v1");
+    expect(report).toContain("dicom head   100000 x, 97.7 kB, 49950000 ms");
+    const slowest = report.split("Slowest reads:")[1].trim().split("\n");
+    expect(slowest.map((l) => l.trim())).toEqual(Array(5).fill("dicom head 1 B: 999 ms"));
+  });
+
   it("times the folder dialog for a picker load", () => {
     notePickerClick();
     beginLoad("picker", study);
     expect(formatLoadReport("v1")).toMatch(
-      /Listing: \d+ ms \(folder dialog open to files delivered, includes time the user spent/,
+      /Listing: \d+ ms \(folder dialog open to files delivered, includes time in the dialog\)/,
     );
     beginLoad("picker", study);
     expect(formatLoadReport("v1").match(/Listing:/g)).toHaveLength(1);

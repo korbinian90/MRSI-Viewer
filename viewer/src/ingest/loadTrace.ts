@@ -1,29 +1,19 @@
 // Timing of study loads, for a plain-text report a tester can send when a
 // large study loads slowly. Holds no file names, paths or image data: only
-// counts, sizes and times. Spans and reads land in the latest load's trace.
+// counts, sizes and times. Steps and reads land in the latest load's trace.
 
 export type LoadSource = "picker" | "drop" | "add" | "debug";
 
-interface Span {
-  label: string;
-  start: number;
-  ms: number;
-  status: "ok" | "cancelled" | "failed";
-}
-interface Read {
-  kind: string;
-  bytes: number;
-  inflated: number;
-  ms: number;
-}
+type Totals = { bytes: number; inflated: number; ms: number };
+type Read = Totals & { kind: string };
+type Kind = Totals & { n: number; failed: number };
 interface Trace {
-  source: LoadSource;
+  head: string[];
   t0: number;
-  listing: { label: string; ms: number } | null;
-  inventory: string[];
-  spans: Span[];
+  steps: string[];
   marks: Map<string, number>;
-  reads: Read[];
+  kinds: Map<string, Kind>;
+  slowest: Read[];
 }
 
 const KEEP = 5;
@@ -31,6 +21,15 @@ const traces: Trace[] = [];
 let pickerClick: number | null = null;
 const now = () => performance.now();
 const current = (): Trace | undefined => traces[traces.length - 1];
+
+function size(b: number): string {
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} GB`;
+  if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} MB`;
+  return b >= 1024 ? `${(b / 1024).toFixed(1)} kB` : `${b} B`;
+}
+const ms = (x: number) => `${Math.round(x)} ms`;
+const sized = (bytes: number, inflated: number) =>
+  size(bytes) + (inflated !== bytes ? ` (${size(inflated)} inflated)` : "");
 
 /** The folder dialog opens: the change event that delivers its files ends the listing. */
 export function notePickerClick(): void {
@@ -41,21 +40,13 @@ export function notePickerClick(): void {
 export function beginLoad(source: LoadSource, files: File[], listing?: { label: string; ms: number }): void {
   const t0 = now();
   if (!listing && pickerClick !== null && (source === "picker" || source === "add")) {
-    listing = {
-      label: "folder dialog open to files delivered, includes time the user spent in the dialog",
-      ms: t0 - pickerClick,
-    };
+    listing = { label: "folder dialog open to files delivered, includes time in the dialog", ms: t0 - pickerClick };
   }
   pickerClick = null;
-  traces.push({
-    source,
-    t0,
-    listing: listing ?? null,
-    inventory: inventory(files),
-    spans: [],
-    marks: new Map(),
-    reads: [],
-  });
+  const head = [``, `Load (${source}), ${(t0 / 1000).toFixed(1)} s after page open`];
+  if (listing) head.push(`  Listing: ${ms(listing.ms)} (${listing.label})`);
+  head.push(...inventory(files));
+  traces.push({ head, t0, steps: [], marks: new Map(), kinds: new Map(), slowest: [] });
   if (traces.length > KEEP) traces.shift();
 }
 
@@ -64,16 +55,25 @@ export function traceCount(): number {
 }
 
 /** Run `fn` and record its wall time; `cancelled` marks a step whose study or pick was replaced. */
-export async function span<T>(label: string, fn: () => T | Promise<T>, cancelled?: () => boolean): Promise<T> {
+export async function span<T>(
+  label: string,
+  fn: () => T | Promise<T>,
+  cancelled?: () => boolean,
+  detail?: { files: number; bytes: number },
+): Promise<T> {
   const t = current();
   const start = now();
-  const record = (status: Span["status"]) => t?.spans.push({ label, start: start - t.t0, ms: now() - start, status });
+  const record = (ok: boolean) => {
+    const status = cancelled?.() ? "  cancelled" : ok ? "" : "  failed";
+    const of = detail ? `  (${detail.files} files, ${size(detail.bytes)})` : "";
+    t?.steps.push(`    ${label.padEnd(18)} +${ms(start - t.t0).padEnd(10)} ${ms(now() - start)}${of}${status}`);
+  };
   try {
     const out = await fn();
-    record(cancelled?.() ? "cancelled" : "ok");
+    record(true);
     return out;
   } catch (e) {
-    record(cancelled?.() ? "cancelled" : "failed");
+    record(false);
     throw e;
   }
 }
@@ -94,8 +94,19 @@ export function mark(label: string): void {
 }
 
 /** A whole-file read or conversion: `bytes` read, `inflated` after decompression. */
-export function noteRead(kind: string, bytes: number, ms: number, inflated = bytes): void {
-  current()?.reads.push({ kind, bytes, inflated, ms });
+export function noteRead(kind: string, bytes: number, time: number, inflated = bytes, failed = false): void {
+  const t = current();
+  if (!t) return;
+  const k = t.kinds.get(kind) ?? { n: 0, failed: 0, bytes: 0, inflated: 0, ms: 0 };
+  k.n++;
+  k.failed += failed ? 1 : 0;
+  k.bytes += bytes;
+  k.inflated += inflated;
+  k.ms += time;
+  t.kinds.set(kind, k);
+  if (t.slowest.length < 5 || time > t.slowest[4].ms) {
+    t.slowest = [...t.slowest, { kind, bytes, inflated, ms: time }].sort((a, b) => b.ms - a.ms).slice(0, 5);
+  }
 }
 
 /** Time `fn` as a read of `kind`; `inflatedOf` gives the decompressed size. */
@@ -106,9 +117,14 @@ export async function timedRead<T>(
   inflatedOf?: (r: T) => number,
 ): Promise<T> {
   const start = now();
-  const out = await fn();
-  noteRead(kind, bytes, now() - start, inflatedOf ? inflatedOf(out) : bytes);
-  return out;
+  try {
+    const out = await fn();
+    noteRead(kind, bytes, now() - start, inflatedOf ? inflatedOf(out) : bytes);
+    return out;
+  } catch (e) {
+    noteRead(kind, bytes, now() - start, bytes, true);
+    throw e;
+  }
 }
 
 function extOf(name: string): string {
@@ -120,15 +136,6 @@ function extOf(name: string): string {
   return ["nii", "ima", "mat", "json"].includes(e) ? `.${e}` : "other";
 }
 
-function size(b: number): string {
-  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} GB`;
-  if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} MB`;
-  return b >= 1024 ? `${(b / 1024).toFixed(1)} kB` : `${b} B`;
-}
-const ms = (x: number) => `${Math.round(x)} ms`;
-const sized = (bytes: number, inflated: number) =>
-  size(bytes) + (inflated !== bytes ? ` (${size(inflated)} inflated)` : "");
-
 /** File count, sizes by extension, the largest sizes and the folder depth; no names. */
 export function inventory(files: File[]): string[] {
   const by = new Map<string, { n: number; bytes: number }>();
@@ -137,22 +144,19 @@ export function inventory(files: File[]): string[] {
   for (const f of files) {
     const k = extOf(f.name);
     const e = by.get(k) ?? { n: 0, bytes: 0 };
+    by.set(k, e);
     e.n++;
     e.bytes += f.size;
-    by.set(k, e);
     total += f.size;
     depth = Math.max(depth, (f.webkitRelativePath || "").split("/").length - 1);
   }
-  const largest = files
-    .map((f) => f.size)
-    .sort((a, b) => b - a)
-    .slice(0, 5);
+  const largest = files.map((f) => f.size).sort((a, b) => b - a);
   return [
     `  Files: ${files.length}, ${size(total)}, max folder depth ${depth}`,
     ...[...by]
       .sort((a, b) => b[1].bytes - a[1].bytes)
       .map(([e, v]) => `    ${e.padEnd(10)} ${String(v.n).padStart(7)} files  ${size(v.bytes)}`),
-    `    largest: ${largest.map(size).join(", ")}`,
+    `    largest: ${largest.slice(0, 5).map(size).join(", ")}`,
   ];
 }
 
@@ -167,32 +171,16 @@ function environment(): string[] {
   ];
 }
 
-function formatTrace(t: Trace, i: number): string[] {
-  const out = [``, `Load ${i + 1} (${t.source}), ${(t.t0 / 1000).toFixed(1)} s after page open`];
-  if (t.listing) out.push(`  Listing: ${ms(t.listing.ms)} (${t.listing.label})`);
-  out.push(...t.inventory, `  Steps (start after files arrived, wall time):`);
-  for (const s of t.spans) {
-    out.push(
-      `    ${s.label.padEnd(18)} +${ms(s.start).padEnd(10)} ${ms(s.ms)}${s.status === "ok" ? "" : `  ${s.status}`}`,
-    );
-  }
+function formatTrace(t: Trace): string[] {
+  const out = [...t.head, `  Steps (start after files arrived, wall time):`, ...t.steps];
   for (const [label, at] of t.marks) out.push(`  ${label}: +${ms(at)}`);
-  const kinds = new Map<string, Read[]>();
-  for (const r of t.reads) kinds.set(r.kind, [...(kinds.get(r.kind) ?? []), r]);
-  out.push(`  Whole-file reads (summed; parallel reads overlap):${t.reads.length ? "" : " none"}`);
-  for (const [kind, rs] of kinds) {
-    const sum = (f: (r: Read) => number) => rs.reduce((n, r) => n + f(r), 0);
-    out.push(
-      `    ${kind.padEnd(12)} ${rs.length} x, ${sized(
-        sum((r) => r.bytes),
-        sum((r) => r.inflated),
-      )}, ${ms(sum((r) => r.ms))}`,
-    );
+  out.push(`  Whole-file reads (summed; parallel reads overlap):${t.kinds.size ? "" : " none"}`);
+  for (const [kind, k] of t.kinds) {
+    const failed = k.failed ? `, ${k.failed} failed` : "";
+    out.push(`    ${kind.padEnd(12)} ${k.n} x, ${sized(k.bytes, k.inflated)}, ${ms(k.ms)}${failed}`);
   }
-  const slow = [...t.reads].sort((a, b) => b.ms - a.ms).slice(0, 5);
-  if (slow.length)
-    out.push(`  Slowest reads:`, ...slow.map((r) => `    ${r.kind} ${sized(r.bytes, r.inflated)}: ${ms(r.ms)}`));
-  return out;
+  if (t.slowest.length) out.push(`  Slowest reads:`);
+  return out.concat(t.slowest.map((r) => `    ${r.kind} ${sized(r.bytes, r.inflated)}: ${ms(r.ms)}`));
 }
 
 /** The plain-text report of the kept loads, oldest first. */
