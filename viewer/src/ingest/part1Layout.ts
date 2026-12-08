@@ -8,6 +8,8 @@
 //        with <met>_tCr_amp_map, <met>_sd_map, <met>_crlb_map beside each amplitude
 //   <run>/maps/QualityAndOutlier_Clip/<met>_amp_map.nii  Part2's LCModel maps, quality and outlier
 //        clipped, with <met>_sd_clip_map
+//   <run>/maps/WaterReference/*_map.nii.gz         the water fit, tissue fractions, B1, read as
+//        plain maps; water_scaling.json beside them is waterScaling.ts's
 //   <run>/maps/SpecMap_<X>_{real,imag}.nii.gz       spectra, ppm = toffset + index * pixdim[4]
 //   <run>/maps/{csi_template,mask}*.nii.gz          grid templates, not maps
 //   <run>/maps/Orig/registered_<met>_*_map.*        Part2's copies on the anatomical grid, not read
@@ -20,7 +22,8 @@ import { invertAffine4 } from "./affine";
 import type { SpectraCube } from "./spectra";
 import { FITTER_ORDER, FITTERS, type Fitter } from "./variants";
 
-/** `iu` and `mM` are the water-referenced amplitudes, institutional units and millimolar. */
+/** `iu` and `mM` are the water-referenced amplitudes: institutional units, and despite
+ *  the name mmol/kg tissue water (see waterScaling.ts). */
 export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb" | "iu" | "mM";
 
 export type Part1Role =
