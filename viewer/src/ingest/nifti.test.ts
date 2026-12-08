@@ -4,7 +4,9 @@ import {
   drawnAffine,
   float32NiftiFile,
   NIFTI_HEADER_BYTES,
+  niftiGrid,
   parseNifti1Header,
+  readNiftiGrid,
   readNiftiHeadBuffer,
   shiftNifti,
   transformNifti,
@@ -110,6 +112,42 @@ describe("transformNifti", () => {
       0, -1, 0, -6, 1, 0, 0, 5, 0, 0, 1, 7,
     ]);
     expect([out.getInt32(344, true), out.getInt32(348, true)]).toEqual([0, 2]);
+  });
+});
+
+describe("niftiGrid", () => {
+  /** A NIfTI-2 header of a 5x6x7 grid with the sform `srow`, and four bytes of data. */
+  function nifti2(srow: number[]): ArrayBuffer {
+    const buf = new ArrayBuffer(548);
+    const dv = new DataView(buf);
+    dv.setInt32(0, 540, true);
+    [3, 5, 6, 7, 1, 1, 1, 1].forEach((d, i) => dv.setBigInt64(16 + i * 8, BigInt(d), true));
+    dv.setInt32(348, 1, true); // sform_code
+    srow.forEach((v, i) => dv.setFloat64(400 + i * 8, v, true));
+    return buf;
+  }
+  const SROW = [-2, 0, 0, 10, 0, 2, 0, -20, 0, 0, 3, 5];
+
+  it("reads the grid of a NIfTI-2 header", () => {
+    const g = niftiGrid(nifti2(SROW));
+    expect(g.dims).toEqual([5, 6, 7]);
+    expect(Array.from(g.affine)).toEqual([...SROW, 0, 0, 0, 1]);
+  });
+
+  it("reads the grid of a NIfTI-1 header as NiiVue draws it", async () => {
+    const buf = await float32NiftiFile(new Float32Array(24), [2, 3, 4], AFFINE, "v").arrayBuffer();
+    const g = niftiGrid(buf);
+    expect(g.dims).toEqual([2, 3, 4]);
+    expect(Array.from(g.affine)).toEqual(Array.from(drawnAffine(buf)));
+  });
+
+  it("reads the grid from the start of a plain or gzipped NIfTI-2 file", async () => {
+    const buf = nifti2(SROW);
+    for (const file of [new File([buf], "m.nii"), new File([await gzip(buf)], "m.nii.gz")]) {
+      const g = await readNiftiGrid(file);
+      expect(g.dims).toEqual([5, 6, 7]);
+      expect(Array.from(g.affine)).toEqual([...SROW, 0, 0, 0, 1]);
+    }
   });
 });
 
