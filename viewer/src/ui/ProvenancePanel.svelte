@@ -45,6 +45,15 @@
     if (sharedOrigin) rows.push(["Produced by", sharedOrigin]);
     if (f.sourceFile) rows.push(["Source file", f.sourceFile]);
     if (f.gitState) rows.push(["Git state", f.gitState]);
+    const c = record.concentration;
+    if (c) {
+      rows.push(["Map unit", c.unit]);
+      rows.push([
+        "Map scaling",
+        c.recorded ? c.method : `${c.method} (no water_scaling.json; default for the map type)`,
+      ]);
+      if (c.formula) rows.push(["Scaling formula", c.formula]);
+    }
     return rows;
   });
 </script>

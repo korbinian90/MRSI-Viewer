@@ -22,6 +22,7 @@ import {
   type ParsedHistory,
 } from "./processingHistory";
 import { FITTER_ORDER, FITTERS, type Variant } from "./variants";
+import type { ConcentrationProvenance } from "./waterScaling";
 
 export type ProvenanceSource = "nifti-mrs" | "meta.json" | "dicom" | "name";
 
@@ -52,6 +53,8 @@ export interface ProvenanceRecord {
   notRecorded: string[];
   /** Per-step records of the series on display, one entry per distinct record. */
   series: SeriesProvenance[];
+  /** The units and scaling of the concentration map on display. */
+  concentration?: ConcentrationProvenance;
 }
 
 /** A series on display and the step record its DICOM carries. */
@@ -399,7 +402,12 @@ function suppressionIs(value: string | undefined, variant: Variant): boolean {
 /** True when at least one source said something. */
 export function hasProvenance(rec: ProvenanceRecord | null | undefined): boolean {
   if (!rec) return false;
-  return rec.steps.length > 0 || rec.series.length > 0 || Object.values(rec.flags).some((v) => v !== undefined);
+  return (
+    rec.steps.length > 0 ||
+    rec.series.length > 0 ||
+    !!rec.concentration ||
+    Object.values(rec.flags).some((v) => v !== undefined)
+  );
 }
 
 export const PROVENANCE_SOURCE_LABELS: Record<ProvenanceSource, string> = {
