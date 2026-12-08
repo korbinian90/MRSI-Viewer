@@ -152,6 +152,8 @@
   }
   td {
     color: #eee;
+    /* Fits the widest value fmtMapValue gives, so columns keep their width between voxels. */
+    min-width: 10ch;
   }
   .muted {
     color: #777;
