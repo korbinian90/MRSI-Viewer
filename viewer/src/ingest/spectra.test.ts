@@ -246,7 +246,7 @@ function imageSliceFile(ipp: number[]): File {
  * FREQUENCY domain so voxelSpectrum returns the raw samples without an FFT.
  * Padded so (5600,0020) lands past the 4096-byte mark the scanner expects.
  */
-function spectroscopyFile(): File {
+function spectroscopyFile(opts: { nucleus?: string; reference?: number | null } = {}): File {
   const X = 2,
     Y = 2,
     Z = 1,
@@ -270,8 +270,9 @@ function spectroscopyFile(): File {
   const dataset = bytes(
     el(0x0008, 0x0016, "UI", ascii("1.2.840.10008.5.1.4.1.1.4.2\0")),
     el(0x0018, 0x9052, "FD", f64(2777.7778)), // SpectralWidth
-    el(0x0018, 0x9053, "FD", f64(4.7)), // ChemicalShiftReference
+    ...(opts.reference === null ? [] : [el(0x0018, 0x9053, "FD", f64(opts.reference ?? 4.7))]), // ChemicalShiftReference
     el(0x0018, 0x9098, "FD", f64(297.221777)), // TransmitterFrequency
+    ...(opts.nucleus ? [el(0x0018, 0x9100, "CS", ascii(opts.nucleus.padEnd(4, " ")))] : []), // ResonantNucleus
     el(0x0028, 0x0008, "IS", ascii(String(Z))), // NumberOfFrames
     el(0x0028, 0x0010, "US", u16(Y)), // Rows
     el(0x0028, 0x0011, "US", u16(X)), // Columns
@@ -380,6 +381,24 @@ describe("classic CSA spectroscopy geometry", () => {
   it("steps one slice thickness along the normal when the slices share one position", async () => {
     const cube = await loadSpectraCube([csaSliceFile(0, [-10, -20, 30]), csaSliceFile(1, [-10, -20, 30])], "Spectra");
     expect(cube.voxelToRasMm![10]).toBe(5);
+  });
+});
+
+describe("chemical-shift reference by nucleus", () => {
+  it("keeps a recorded reference of 0 for 31P: PCr on the carrier", async () => {
+    const cube = await loadSpectraCube(spectroscopyFile({ nucleus: "31P", reference: 0 }), "Spectra");
+    expect(cube).toMatchObject({ nucleus: "31P", referencePpm: 0, assumedReference: false });
+  });
+
+  it("puts a 31P series without a reference on PCr and says so", async () => {
+    const cube = await loadSpectraCube(spectroscopyFile({ nucleus: "31P", reference: null }), "Spectra");
+    expect(cube).toMatchObject({ nucleus: "31P", referencePpm: 0, assumedReference: true });
+  });
+
+  it("keeps 1H and 2H as they were", async () => {
+    expect(await loadSpectraCube(spectroscopyFile({ reference: null }), "S")).toMatchObject({ referencePpm: 4.7 });
+    const h2 = await loadSpectraCube(spectroscopyFile({ nucleus: "2H", reference: 0 }), "S");
+    expect(h2).toMatchObject({ nucleus: "2H", referencePpm: 4.7, assumedReference: true });
   });
 });
 

@@ -98,6 +98,28 @@ describe("spectrumCatalog", () => {
   });
 });
 
+describe("receive channels", () => {
+  const cat = spectrumCatalog(["Spectra_ch2", "Spectra", "Spectra_ch1", "NoiseSpectrum"], FITTERS);
+
+  it("lists the combined spectrum first and each channel under its own group, in its own slot", () => {
+    expect(cat.map((s) => [s.key, s.label, s.group])).toEqual([
+      ["Spectra", "Spectrum (channels combined)", "Spectra"],
+      ["NoiseSpectrum", "NoiseSpectrum", "Spectra"],
+      ["Spectra_ch1", "Channel 1", "Channels"],
+      ["Spectra_ch2", "Channel 2", "Channels"],
+    ]);
+    expect(cat[2].colour).not.toEqual(cat[3].colour);
+    expect(defaultSelection(cat)).toEqual(new Set(["Spectra"]));
+  });
+
+  it("names the series of each channel when two series have channels", () => {
+    const two = spectrumCatalog(["Spectra", "Spectra_ch1", "Spectra_walrus", "Spectra_ch1_walrus"], FITTERS);
+    const labels = two.map((s) => s.label);
+    expect(new Set(labels).size).toBe(4);
+    expect(labels).toContain("Channel 1 (Spectra_walrus)");
+  });
+});
+
 describe("selection", () => {
   const cat = spectrumCatalog(PART1, FITTERS);
 

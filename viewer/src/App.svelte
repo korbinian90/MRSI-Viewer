@@ -146,7 +146,8 @@
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
-  import { fieldStrengthT, studyNucleus } from "./ingest/nucleus";
+  import { channelOf, recordSeries } from "./ingest/channels";
+  import { CARRIER_REFERENCE, DISPLAY_PPM, fieldStrengthT, studyNucleus } from "./ingest/nucleus";
   import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
   import VersionBadge from "./ui/VersionBadge.svelte";
   import AddWarning from "./ui/AddWarning.svelte";
@@ -358,6 +359,8 @@
   const repCount = $derived(repKeys.length);
   const synthBaseImage = $derived(synthBases[repetition] ?? synthBases.find((b) => b) ?? null);
   const nucleus = $derived(studyNucleus(spectraCubes.values()));
+  /** The series that hold one receive channel each. */
+  const channelSeries = $derived([...spectraCubes.keys()].filter((n) => channelOf(n) !== null));
   /** Field strength in T from the spectra's Larmor frequency; null before they load. */
   const studyFieldT = $derived.by(() => {
     const cube = spectraCubes.values().next().value;
@@ -524,7 +527,12 @@
   /** Effective ppm window: the manual hi/lo numbers, else the FIT-WINDOW
    *  toggle, else the auto-cropped non-zero extent. */
   const effectivePpmRange = $derived(
-    shownPpmRange(ppmHiInput, ppmLoInput, fitWindowOn && nucleus === "1H" ? FIT_WINDOW_PPM : null, activePpmRange),
+    shownPpmRange(
+      ppmHiInput,
+      ppmLoInput,
+      fitWindowOn && nucleus === "1H" ? FIT_WINDOW_PPM : (DISPLAY_PPM[nucleus] ?? null),
+      activePpmRange,
+    ),
   );
 
   /** The series the study offers the plot, with their labels, colours and line styles. */
@@ -967,8 +975,8 @@
           repWarnings = s.warnings;
           synthBases = s.bases;
           spectraCubes = s.cubes;
-          // MATCH PEAKS is a 1H control; a 2H study does not offer it.
-          if (studyNucleus(s.cubes.values()) === "2H") matchPeaksOn = false;
+          // MATCH PEAKS is a 1H control; a study of another nucleus does not offer it.
+          if (studyNucleus(s.cubes.values()) !== "1H") matchPeaksOn = false;
           studyCentre = s.centre;
         },
         gridWarning: (warning, cubes) => {
@@ -1252,15 +1260,17 @@
 
   /** Whether a series is B0-corrected already, from what its files record. */
   async function b0DecisionOf(c: SpectraCube) {
-    const first = studyGroup?.spectra.get(c.name)?.[0];
+    // A receive channel was processed as the series it belongs to.
+    const name = recordSeries(c.name, studyGroup ? [studyGroup.spectra, studyGroup.niftiMrs] : []);
+    const first = studyGroup?.spectra.get(name)?.[0];
     // Part1 runs say so in Parameters.mat, which classify carried onto the files.
     if (first?.b0Corrected !== undefined) return { corrected: first.b0Corrected, basis: "record" as const };
-    const mrs = studyGroup?.niftiMrs.get(c.name)?.[0]?.file;
+    const mrs = studyGroup?.niftiMrs.get(name)?.[0]?.file;
     const [dicom, header] = await Promise.all([
       cachedDicomProvenance(first?.file),
       mrs ? readNiftiMrsHeader(mrs).catch(() => null) : null,
     ]);
-    return seriesB0(c.name, dicom?.processingHistory, header?.processingApplied);
+    return seriesB0(name, dicom?.processingHistory, header?.processingApplied);
   }
 
   /** The cube the plot's ppm axis and the pick are taken from: that of the
@@ -2310,7 +2320,9 @@
         {#if mapAgreement}<p class="warn" role="alert">⚠ {mapAgreement}</p>{/if}
         {#if assumedReference}
           <p class="info">
-            The 2H spectra record no chemical-shift reference: the ppm axis puts the carrier at 4.7 ppm (HDO).
+            The {nucleus} spectra record no chemical-shift reference: the ppm axis puts the carrier at {CARRIER_REFERENCE[
+              nucleus
+            ].ppm} ppm ({CARRIER_REFERENCE[nucleus].label}).
           </p>
         {/if}
         {#if pendingAdd}
@@ -2337,11 +2349,12 @@
     {#if studyGroup}
       <Manifest
         study={studyGroup}
-        cubes={spectraCubes.size}
+        cubes={spectraCubes.size - channelSeries.length}
         lcmodel={lcmodelLoad}
         unused={lcmodelUnused}
         {nucleus}
         {repCount}
+        channels={Math.max(0, ...channelSeries.map(channelOf).filter((k) => k !== null))}
       />
     {/if}
   </div>

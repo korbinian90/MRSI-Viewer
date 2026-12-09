@@ -268,8 +268,30 @@ describe("NIfTI-MRS from other tools", () => {
     }
   });
 
-  it("takes the first spectrum of a file with coils and warns", async () => {
-    const file = svs(256, 1 / 2000, 0, { SpectrometerFrequency: [123.2], dim_5: "DIM_COIL" }, [4]);
+  it("loads the receive channels of dim_5 DIM_COIL as series and shows them combined", async () => {
+    const file = svs(
+      256,
+      1 / 2000,
+      0,
+      { SpectrometerFrequency: [49.9], ResonantNucleus: ["31P"], dim_5: "DIM_COIL" },
+      [4],
+    );
+    const { reps, warnings } = await loadSeriesCubes(group(await classify([file])));
+    expect(warnings).toEqual([]);
+    expect([...reps.keys()]).toEqual(["svs", "svs_ch1", "svs_ch2", "svs_ch3", "svs_ch4"]);
+    const peak = async (name: string) => Math.max(...(await voxelSpectrum(reps.get(name)![0]!, 0, 0, 0)).real);
+    // Channel c has amplitude c: weighted by signal, the sum is sqrt(1 + 4 + 9 + 16) times channel 1.
+    expect((await peak("svs")) / (await peak("svs_ch1"))).toBeCloseTo(Math.sqrt(30), 4);
+    expect((await peak("svs_ch3")) / (await peak("svs_ch1"))).toBeCloseTo(3, 4);
+    const cube = reps.get("svs")![0]!;
+    expect(cube.nucleus).toBe("31P");
+    // No SpecFreqChemShift: the carrier is PCr.
+    expect(cube.assumedReference).toBe(true);
+    expect(ppmAxis(cube)[128]).toBeCloseTo(0, 6);
+  });
+
+  it("takes the first spectrum of a file with dynamics and warns", async () => {
+    const file = svs(256, 1 / 2000, 0, { SpectrometerFrequency: [123.2], dim_5: "DIM_DYN" }, [4]);
     const { reps, warnings } = await loadSeriesCubes(group(await classify([file])));
     expect(warnings[0]).toMatch(/4 spectra per voxel/);
     const { real } = await voxelSpectrum(reps.get("svs")![0]!, 0, 0, 0);
