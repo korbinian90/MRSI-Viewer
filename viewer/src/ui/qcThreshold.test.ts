@@ -118,7 +118,7 @@ describe("qcCut", () => {
     expect(Array.from(cut.state)).toEqual([NO_DATA, KEPT, EXCLUDED, EXCLUDED]);
     expect(cut.kept).toBe(1);
     expect(cut.withData).toBe(3);
-    expect(fmtCoverage(cut)).toBe("1 of 3 voxels (33 %)");
+    expect(fmtCoverage(cut)).toBe("1 of 3 voxels ( 33 %)");
   });
 
   it("counts a zero in a criterion map as no value, which fails", () => {

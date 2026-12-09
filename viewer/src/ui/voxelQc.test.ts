@@ -5,7 +5,9 @@ import { coordFile } from "../ingest/lcmodelFixture";
 import { applyAffine } from "../ingest/affine";
 import { mapLabels } from "./mapSources";
 import {
+  blankQcTable,
   cachedReader,
+  qcTableShape,
   columnUnit,
   hasQcMaps,
   lcmodelPickQuality,
@@ -209,6 +211,33 @@ describe("readQcTables", () => {
   });
 });
 
+describe("qcTableShape", () => {
+  it("has the rows and columns of the table read later, without values", async () => {
+    const set = {
+      metabolites: [
+        { met: "NAA", maps: { amp: "NAA", crlb: "NAA_CRLB" } },
+        { met: "Cr", maps: { amp: "Cr" } },
+      ],
+      snr: "SNR",
+      linewidth: null,
+    };
+    const f = read(field([1, 2, 3, 4]));
+    const t = await readQcTable(set, [0, 0, 0], async () => f);
+    const shape = qcTableShape(set);
+    expect(shape.rows.map((r) => r.met)).toEqual(t.rows.map((r) => r.met));
+    expect(shape.columns).toEqual(t.columns);
+    expect(shape.rows.every((r) => Object.values(r.values).every((v) => v === null))).toBe(true);
+    expect(shape.region).toBeUndefined();
+  });
+
+  it("has the n column and region counts of the ROI table", () => {
+    const set = { metabolites: [{ met: "NAA", maps: { amp: "NAA" } }], snr: null, linewidth: null };
+    const shape = qcTableShape(set, true);
+    expect(shape.region).toEqual({ kept: 0, withData: 0 });
+    expect(shape.rows).toEqual([{ met: "NAA", values: { amp: null, ratio: null, crlb: null, sd: null }, n: 0 }]);
+  });
+});
+
 describe("cachedReader", () => {
   it("reads a map once, and again after a failure", async () => {
     let calls = 0;
@@ -265,5 +294,24 @@ describe("lcmodel tables", () => {
     expect(t.rows[1].values).toEqual({ amp: { value: 0, unit: "" }, ratio: null, crlb: null, sd: null });
     expect(t.snr).toEqual({ value: 21, unit: "" });
     expect(t.linewidth).toEqual({ value: 0.056, unit: "ppm" });
+  });
+
+  it("blanks a table to its rows and columns, for a voxel LCModel did not fit", () => {
+    const t = lcmodelQcTable(quality);
+    const b = blankQcTable(t);
+    expect(b.rows.map((r) => r.met)).toEqual(["NAA", "GABA"]);
+    expect(b.columns).toEqual(t.columns);
+    expect(b.headings).toEqual(t.headings);
+    expect(b.rows.every((r) => Object.values(r.values).every((v) => v === null))).toBe(true);
+    expect(b.snr).toBeNull();
+    expect(b.linewidth).toBeNull();
+    expect(t.rows[0].values.amp).toEqual({ value: 9.5, unit: "" });
+  });
+
+  it("keeps a region table's n column and counts, at zero", () => {
+    const t = { ...lcmodelQcTable(quality), region: { kept: 3, withData: 4 } };
+    const b = blankQcTable({ ...t, rows: t.rows.map((r) => ({ ...r, n: 4 })) });
+    expect(b.region).toEqual({ kept: 0, withData: 0 });
+    expect(b.rows.map((r) => r.n)).toEqual([0, 0]);
   });
 });

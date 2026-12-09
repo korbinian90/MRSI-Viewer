@@ -6,6 +6,7 @@ import {
   fmtMapValue,
   fmtMm,
   fmtRepetition,
+  padCount,
   fmtSpectralValue,
   sizeLabel,
   summarise,
@@ -118,5 +119,24 @@ describe("fmtRepetition", () => {
   it("leaves the time out when unknown", () => {
     expect(fmtRepetition(0, 1, null)).toBe("Repetition 1/1");
     expect(fmtRepetition(0, 1, undefined)).toBe("Repetition 1/1");
+  });
+
+  it("pads the number and the minutes to the widest of the series", () => {
+    expect(fmtRepetition(2, 12, 300, 900)).toBe("Repetition  3/12 ·  5:00");
+    expect(fmtRepetition(11, 12, 900, 900)).toBe("Repetition 12/12 · 15:00");
+    expect(fmtRepetition(2, 12, 300, 900).length).toBe(fmtRepetition(11, 12, 900, 900).length);
+  });
+});
+
+describe("padCount", () => {
+  it("pads with figure spaces to the digits of the widest", () => {
+    expect(padCount(3, 40)).toBe(" 3");
+    expect(padCount(12, 40)).toBe("12");
+    expect(padCount(7, 100)).toBe("  7");
+    expect(padCount(5, 5)).toBe("5");
+  });
+
+  it("leaves a number wider than the widest as it is", () => {
+    expect(padCount(123, 9)).toBe("123");
   });
 });

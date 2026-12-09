@@ -17,7 +17,7 @@
     roiMembers,
     type RoiMask,
   } from "../ingest/roi";
-  import { fmtMapValue } from "./format";
+  import { fmtMapValue, padCount } from "./format";
   import ToggleButton from "./ToggleButton.svelte";
 
   export interface RoiRegion {
@@ -145,7 +145,8 @@
       <span class="count">{members.length} voxel{members.length === 1 ? "" : "s"} in</span>
       {#if map && stats}
         <span class="count" title="Mean and sample SD of {map.name} over the ROI voxels with a value">
-          {map.name}: <code>{fmtMapValue(stats.mean)} ± {fmtMapValue(stats.sd)}</code>
+          {map.name}: <code class="value">{fmtMapValue(stats.mean)}</code> ±
+          <code class="value">{fmtMapValue(stats.sd)}</code>
           {#if stats.n < members.length}(n = {stats.n}){/if}
         </span>
       {/if}
@@ -158,12 +159,21 @@
       >
         ROI SPECTRUM
       </ToggleButton>
-      {#if progress}
-        <span class="info">Reading the ROI: {progress[0]} / {progress[1]} voxels</span>
-        <ToggleButton onclick={oncancel} title="Stop reading and show the crosshair voxel again">CANCEL</ToggleButton>
-      {/if}
     {/if}
     <ToggleButton onclick={clear} title="Remove the ROI">✕</ToggleButton>
+    {#if grid}
+      <!-- Keeps its room while idle, so reading the ROI does not rewrap the row. -->
+      <span class="reading" class:idle={!progress} aria-hidden={!progress}>
+        <span class="info">
+          Reading the ROI:
+          {padCount(progress?.[0] ?? 0, members.length)}
+          / {progress?.[1] ?? members.length} voxels
+        </span>
+        <ToggleButton onclick={oncancel} disabled={!progress} title="Stop reading and show the crosshair voxel again">
+          CANCEL
+        </ToggleButton>
+      </span>
+    {/if}
   {/if}
   {#if error}<span class="err">{error}</span>{/if}
 </div>
@@ -208,8 +218,25 @@
   .pct {
     width: 3.5rem;
   }
+  .count {
+    font-variant-numeric: tabular-nums;
+  }
   .count code {
     color: #eee;
+  }
+  /* Fits the widest value fmtMapValue gives, so the row keeps its wrap between maps and ROIs. */
+  .value {
+    display: inline-block;
+    min-width: 10ch;
+  }
+  .reading {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .reading.idle {
+    visibility: hidden;
   }
   .info {
     color: #6bd;
