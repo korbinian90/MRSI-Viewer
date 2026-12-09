@@ -2914,20 +2914,6 @@
       </div>
     {/if}
     <div class="spectrum-column">
-      {#if mapAgreement}
-        <p class="warn voxel-note">⚠ {mapAgreement}</p>
-      {/if}
-      {#each voxelNotes as note}
-        <p class="warn voxel-note" role="alert">⚠ {note}</p>
-      {/each}
-      {#if fieldMapError}
-        <p class="warn voxel-note" role="alert">⚠ B0 correction (display) is off: {fieldMapError}</p>
-      {/if}
-      {#if b0DisplayOn && !fieldMap}
-        <p class="voxel-note b0-status">B0 correction (display): reading {b0Source}...</p>
-      {:else if b0DisplayOn && b0Status}
-        <p class="voxel-note b0-status">{b0Status}</p>
-      {/if}
       <div class="panel">
         <Spectrum
           study={studyGroup}
@@ -2971,6 +2957,21 @@
           />
         {/if}
       </div>
+      <!-- Notes of the pick sit under the plot, where they come and go without moving it. -->
+      {#if mapAgreement}
+        <p class="warn voxel-note">⚠ {mapAgreement}</p>
+      {/if}
+      {#each voxelNotes as note}
+        <p class="warn voxel-note" role="alert">⚠ {note}</p>
+      {/each}
+      {#if fieldMapError}
+        <p class="warn voxel-note" role="alert">⚠ B0 correction (display) is off: {fieldMapError}</p>
+      {/if}
+      {#if b0DisplayOn && !fieldMap}
+        <p class="voxel-note b0-status">B0 correction (display): reading {b0Source}...</p>
+      {:else if b0DisplayOn && b0Status}
+        <p class="voxel-note b0-status">{b0Status}</p>
+      {/if}
     </div>
   </section>
 </main>
