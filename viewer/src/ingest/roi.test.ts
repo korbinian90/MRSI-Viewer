@@ -20,6 +20,7 @@ import {
   roiMaskFromNifti,
   roiMembers,
   shownMapField,
+  shownMapVolume,
   type RoiMask,
 } from "./roi";
 
@@ -283,5 +284,21 @@ describe("shownMapField", () => {
     expect(Array.from(shownMapField(buf, "NAA", 1).hz)).toEqual([3, 4]);
     expect(Array.from(shownMapField(buf, "NAA", 7).hz)).toEqual([5, 6]);
     expect(Array.from(shownMapField(buf, "NAA").hz)).toEqual([1, 2]);
+  });
+});
+
+describe("shownMapVolume", () => {
+  it("reads a map file once across frame changes", async () => {
+    const out = new ArrayBuffer(NIFTI_HEADER_BYTES + 4 * 4);
+    writeNiftiHeader(new DataView(out), [2, 1, 1, 2], GRID.affine, NIFTI_FLOAT32);
+    new Float32Array(out, NIFTI_HEADER_BYTES).set([1, 2, 3, 4]);
+    const file = new File([out], "map.nii");
+    let reads = 0;
+    const read = async (f: File) => (reads++, f.arrayBuffer());
+    const [a, b] = await Promise.all([0, 1].map((frame) => shownMapVolume(file, "NAA", frame, read)));
+    expect(Array.from(a.hz)).toEqual([1, 2]);
+    expect(Array.from(b.hz)).toEqual([3, 4]);
+    expect(Array.from((await shownMapVolume(file, "NAA", 0, read)).hz)).toEqual([1, 2]);
+    expect(reads).toBe(1);
   });
 });

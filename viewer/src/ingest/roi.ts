@@ -10,6 +10,7 @@ import {
   firstScalarVolume,
   NIFTI_HEADER_BYTES,
   parseNifti1Header,
+  readNiftiBuffer,
   scalarValues,
   spatialDims,
   voxelCount,
@@ -203,22 +204,26 @@ export interface RoiStats {
   n: number;
 }
 
+/** The map's value at the voxel nearest the centre of grid voxel `v`; NaN
+ *  outside the map or where it holds no finite value. */
+export function mapValueAt(map: FieldMap, gridAffine: Float64Array, v: readonly number[]): number {
+  const inv = map.rasMmToVoxel;
+  const at = inv ? nearestVoxel(applyAffine(inv, applyAffine(gridAffine, v)), map.dims) : null;
+  if (!at) return NaN;
+  const value = map.hz[(at[2] * map.dims[1] + at[1]) * map.dims[0] + at[0]];
+  return Number.isFinite(value) ? value : NaN;
+}
+
 /**
- * Mean and SD of `map` over the grid voxels `members`, each taking the map's
- * value at the voxel nearest its centre. Voxels outside the map or without a
- * finite value there are left out. Null when none has one.
+ * Mean and SD of `map` over the grid voxels `members` (see mapValueAt);
+ * voxels without a value are left out. Null when none has one.
  */
 export function roiMapStats(map: FieldMap, gridAffine: Float64Array, members: Vec3[]): RoiStats | null {
-  const inv = map.rasMmToVoxel;
-  if (!inv) return null;
-  const [mx, my] = map.dims;
-  const values: number[] = [];
-  for (const v of members) {
-    const at = nearestVoxel(applyAffine(inv, applyAffine(gridAffine, v)), map.dims);
-    if (!at) continue;
-    const value = map.hz[(at[2] * my + at[1]) * mx + at[0]];
-    if (Number.isFinite(value)) values.push(value);
-  }
+  return meanSd(members.map((v) => mapValueAt(map, gridAffine, v)).filter(Number.isFinite));
+}
+
+/** Mean and sample SD of `values`; null when there are none. */
+export function meanSd(values: readonly number[]): RoiStats | null {
   const n = values.length;
   if (n === 0) return null;
   const mean = values.reduce((a, b) => a + b, 0) / n;
@@ -238,6 +243,25 @@ export function shownMapField(buf: ArrayBuffer, name: string, frame = 0): FieldM
   const all = scalarValues(buf, h, n * (f + 1));
   const hz = all ? all.subarray(n * f) : firstScalarVolume(buf, name).data;
   return { name, dims, hz, rasMmToVoxel: invertAffine4(h.affine) };
+}
+
+const mapBuffers = new WeakMap<File, Promise<ArrayBuffer>>();
+
+/** Volume `frame` of map `file` (see shownMapField); each file is read once,
+ *  a failed read again next time. */
+export async function shownMapVolume(
+  file: File,
+  label: string,
+  frame: number,
+  read: (file: File) => Promise<ArrayBuffer> = readNiftiBuffer,
+): Promise<FieldMap> {
+  let buf = mapBuffers.get(file);
+  if (!buf) {
+    buf = read(file);
+    mapBuffers.set(file, buf);
+    buf.catch(() => mapBuffers.delete(file));
+  }
+  return shownMapField(await buf, label, frame);
 }
 
 /** The region as a uint8 0/1 NIfTI on the mask's own grid, for display. */

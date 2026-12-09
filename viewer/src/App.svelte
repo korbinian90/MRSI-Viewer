@@ -20,7 +20,7 @@
     type DropSide,
   } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
-  import type { Vec3 } from "./ingest/affine";
+  import { applyAffine, type Vec3 } from "./ingest/affine";
   import type { ImageGeometry } from "./ingest/halfVoxel";
   import { anatomicalLabel } from "./ingest/anatomicalNames";
   import {
@@ -97,6 +97,9 @@
   import { readPick } from "./ui/spectrumPick";
   import { readRoi } from "./ui/roiSpectrum";
   import RoiControls, { type RoiRegion } from "./ui/RoiControls.svelte";
+  import Profile from "./ui/Profile.svelte";
+  import { axisName, type Axis } from "./ingest/profile";
+  import { shownMapVolume } from "./ingest/roi";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
   import { downloadBlob } from "./ui/download";
   import { spectralExportName, spectralNifti } from "./ui/spectralExport";
@@ -115,15 +118,20 @@
   import VoxelQc from "./ui/VoxelQc.svelte";
   import QcThresholds from "./ui/QcThresholds.svelte";
   import {
+    activeLimits,
     cutKeepsWindow,
+    cutMembers,
     cutStateAt,
     defaultQcThresholds,
     EXCLUDED,
+    fmtPass,
+    keptField,
+    criterionMaps,
     QC_CRITERIA,
     uncutName,
     type CutOverlay,
   } from "./ui/qcThreshold";
-  import { cachedReader, hasQcMaps, lcmodelPickQuality, qcMapSet, qcSource } from "./ui/voxelQc";
+  import { cachedReader, hasQcMaps, lcmodelPickQuality, lcmodelVoxelQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
@@ -266,6 +274,9 @@
     } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid && devMode) {
       const modes = FRAME_MODES.map(([m]) => m).filter((m) => m !== "unrotated" || unrotated);
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
+    } else if ("XYZ".includes(e.key.toUpperCase()) && !e.repeat && !e.shiftKey && mrsiGrid) {
+      const axis = "XYZ".indexOf(e.key.toUpperCase()) as Axis;
+      profileAxis = profileAxis === axis ? null : axis;
     } else if (e.key.toUpperCase() === "O" && !e.repeat && !e.shiftKey && roiRegion) {
       roiAverage = !roiAverage;
     } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
@@ -397,6 +408,8 @@
   let roiProgress = $state<[number, number] | null>(null);
   let roiControls: RoiControls | undefined = $state();
   const roiShown = $derived(roiAverage && roiRegion !== null && roiRegion.members.length > 0);
+  /** The spectra grid axis the map's profile runs along; null hides the profile. */
+  let profileAxis = $state<Axis | null>(null);
 
   /** The fit mask of the masked spectral image, for one mask map, cube and cube geometry. */
   let spectralMask = $state.raw<{ of: string; affine: Float64Array; mask: Uint8Array; inside: number } | null>(null);
@@ -1828,7 +1841,7 @@
 
   /** The spectrum panel again: the ROI's mean when it is shown, else the crosshair voxel. */
   function refreshSpectrum(): void {
-    if (roiShown) void updateRoiSpectrum(roiRegion!);
+    if (roiShown) void updateRoiSpectrum(roiCut?.kept ?? roiRegion!.members, roiCut ? fmtPass(roiCut) : undefined);
     else if (lastPick) void updateSpectrumPanel(lastPick);
     else {
       // Nothing to show: end a region read under way and empty what it left.
@@ -1853,9 +1866,10 @@
     };
   }
 
-  /** Fill the panel with the ROI's mean spectrum. A pick, another study or a cancel
-   *  (each a new pickToken) ends the read. */
-  async function updateRoiSpectrum(region: RoiRegion): Promise<void> {
+  /** Fill the panel with the mean spectrum of ROI voxels `voxels`, `note` saying
+   *  how they were chosen. A pick, another study or a cancel (each a new
+   *  pickToken) ends the read. */
+  async function updateRoiSpectrum(voxels: Vec3[], note?: string): Promise<void> {
     const myToken = ++pickToken;
     const current = () => myToken === pickToken;
     cubeVoxel = null;
@@ -1863,7 +1877,7 @@
     try {
       // Past the voxel cache, which the region would flush.
       await readRoi(
-        region.members,
+        voxels,
         pickState(),
         { voxel: voxelSpectrum, windowScale: windowScaleOf, b0Decision: b0DecisionOf },
         {
@@ -1878,7 +1892,9 @@
           progress: (done, total) => (roiProgress = done < total ? [done, total] : null),
         },
         current,
+        note,
       );
+      if (current() && voxels.length === 0) voxelNotes = ["No voxel of the ROI passes the QC thresholds."];
     } finally {
       if (current()) roiProgress = null;
     }
@@ -1934,6 +1950,25 @@
   /** The volume of the map on screen that is shown: a 4D base image shows the repetition. */
   const mapOnScreenFrame = $derived(!isSpectraSource(shownMapSource) && activeMap ? 0 : repetition);
 
+  /** That volume as values, while the ROI statistics or the profile need it. */
+  let mapOnScreenField = $state.raw<FieldMap | null>(null);
+  const mapFieldWanted = $derived(roiRegion !== null || profileAxis !== null);
+  $effect(() => {
+    const m = mapOnScreen;
+    const frame = mapOnScreenFrame;
+    mapOnScreenField = null;
+    if (!m || !mapFieldWanted) return;
+    let cancelled = false;
+    shownMapVolume(m.niftiFile, m.label, frame)
+      .then((field) => {
+        if (!cancelled) mapOnScreenField = field;
+      })
+      .catch((e: unknown) => console.warn(`[map] ${m.label} not read for the ROI or profile:`, e));
+    return () => {
+      cancelled = true;
+    };
+  });
+
   /** Maps of the shown source and the measured maps, with short labels. */
   const pickerEntries = $derived(
     studyGroup ? mapPickerEntries([...studyGroup.maps.keys()], mapSourceInfo.sourceOf, shownMapSource) : [],
@@ -1988,6 +2023,42 @@
   const qcCutShown = $derived(
     qcThresholdsOn && qcCutOverlay && activeMap && qcCutOverlay.of === activeMap.name ? qcCutOverlay : null,
   );
+  /** The cut of the map on screen; the ROI and the profile then take only the voxels it keeps. */
+  const screenCut = $derived(isSpectraSource(shownMapSource) ? null : qcCutShown);
+  const mapOnScreenKept = $derived(
+    mapOnScreenField && screenCut ? (keptField(mapOnScreenField, screenCut.cut) ?? mapOnScreenField) : mapOnScreenField,
+  );
+  /** The ROI voxels the cut keeps, the same set while the cut keeps the same voxels. */
+  let roiCutLast: { kept: Vec3[]; withData: number } | null = null;
+  const roiCut = $derived.by(() => {
+    const r = roiRegion;
+    const c = screenCut;
+    const g = mrsiGrid;
+    if (!r || !c || !g) return (roiCutLast = null);
+    const next = cutMembers(r.members, g.affine, c);
+    const same =
+      roiCutLast?.withData === next.withData &&
+      roiCutLast.kept.length === next.kept.length &&
+      roiCutLast.kept.every((v, i) => v === next.kept[i]);
+    return same ? roiCutLast : (roiCutLast = next);
+  });
+  /** The ROI the QC table summarises in the ROI mode, and the limits that cut it. */
+  const qcRoi = $derived.by(() => {
+    const g = mrsiGrid;
+    if (!roiShown || !g) return null;
+    const members = roiRegion!.members;
+    const load = lcmodelLoad;
+    return {
+      mm: members.map((v) => applyAffine(g.affine, v)),
+      lcmodel: load ? members.map((v) => lcmodelVoxelQuality(load, v)) : undefined,
+    };
+  });
+  // Only the limits whose controls are on screen, as for the overlay.
+  const qcLimits = $derived.by(() => {
+    if (isSpectraSource(shownMapSource) || !activeMap || !qcRead) return [];
+    const shown = criterionMaps(qcMaps, activeMap.name);
+    return activeLimits(qcThresholds).filter((l) => shown[l.criterion] !== undefined);
+  });
   /** The map overlay: the selected map, cut where the thresholds hide voxels. */
   const mapOverlay = $derived(
     activeMap && qcCutShown ? { ...activeMap, name: qcCutShown.name, niftiFile: qcCutShown.niftiFile } : activeMap,
@@ -2339,11 +2410,25 @@
         >
           RADIOLOGICAL
         </ToggleButton>
+        {#if mrsiGrid}
+          <label
+            class="cmap-picker"
+            title="The map on screen along one axis of the spectra grid, through the crosshair or, with the ROI spectrum shown, as the ROI's mean per slice (keys X, Y, Z; the same key again hides it)"
+          >
+            Profile
+            <select bind:value={profileAxis}>
+              <option value={null}>off</option>
+              {#each [0, 1, 2] as const as a}
+                <option value={a}>{axisName(mrsiGrid.affine, a)} ({"XYZ"[a]})</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
         <RoiControls
           bind:this={roiControls}
           study={studyGroup}
           grid={spectraCubes.size > 0 ? mrsiGrid : null}
-          map={mapOnScreen ? { ...mapOnScreen, frame: mapOnScreenFrame } : null}
+          map={mapOnScreenKept}
           bind:average={roiAverage}
           progress={roiProgress}
           oncancel={cancelRoi}
@@ -2421,7 +2506,7 @@
             active={qcOpen}
             aria-pressed={qcOpen}
             onclick={() => (qcOpen = !qcOpen)}
-            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
           >
             QC
           </ToggleButton>
@@ -2571,6 +2656,8 @@
             read={qcRead}
             mm={lastPick?.mm ?? null}
             lcmodel={qcLcmodel}
+            roi={qcRoi}
+            limits={qcLimits}
           />
         {/if}
       </div>
@@ -2700,6 +2787,20 @@
           value={selectedMapName && lastPick ? fmtMapValue(selectedMapValue(mapValue, selectedMapName)) : null}
         />
       {/if}
+      {#if profileAxis !== null && mrsiGrid}
+        {#if mapOnScreenKept}
+          <Profile
+            axis={profileAxis}
+            grid={mrsiGrid}
+            map={mapOnScreenKept}
+            crosshairMm={lastPick?.mm ?? null}
+            members={roiShown ? roiRegion!.members : null}
+            theme={lightTheme ? "light" : "dark"}
+          />
+        {:else if !mapOnScreen}
+          <p class="info">Profile: choose a map to show along the axis.</p>
+        {/if}
+      {/if}
       {#if showShortcuts}
         <ShortcutsPanel onclose={() => (showShortcuts = false)} />
       {/if}
@@ -2753,7 +2854,11 @@
           {ppm}
           traces={shownTraces}
           voxel={roiShown ? null : cubeVoxel}
-          region={roiShown ? `ROI mean of ${roiRegion!.members.length} voxels` : null}
+          region={roiShown
+            ? roiCut
+              ? `ROI mean, ${fmtPass(roiCut)}`
+              : `ROI mean of ${roiRegion!.members.length} voxels`
+            : null}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}
           onYSelect={(r) => (yZoom = r)}

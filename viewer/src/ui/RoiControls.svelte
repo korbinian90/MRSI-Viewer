@@ -5,6 +5,7 @@
   // member voxels and the outline to draw; the parent reads the mean spectrum.
   import { untrack } from "svelte";
   import type { Vec3 } from "../ingest/affine";
+  import type { FieldMap } from "../ingest/b0Display";
   import type { Grid } from "../ingest/mrsiFrame";
   import { readNiftiBuffer } from "../ingest/nifti";
   import {
@@ -14,7 +15,6 @@
     roiMapStats,
     roiMaskFromNifti,
     roiMembers,
-    shownMapField,
     type RoiMask,
   } from "../ingest/roi";
   import { fmtMapValue } from "./format";
@@ -39,8 +39,8 @@
     study: unknown;
     /** The spectra grid picks are mapped through; null without one. */
     grid: Grid | null;
-    /** The map on screen, whose values the ROI summarises, and its volume shown. */
-    map: { label: string; niftiFile: File; frame: number } | null;
+    /** The volume of the map on screen, whose values the ROI summarises. */
+    map: FieldMap | null;
     /** Show the ROI's mean spectrum rather than the crosshair voxel's. */
     average: boolean;
     /** Voxels read of the mean spectrum, while it is read. */
@@ -100,30 +100,7 @@
     onregion(display ? { members, display } : null);
   });
 
-  /** The file of the map on screen, read for the statistics. */
-  let mapBuf = $state.raw<{ of: File; buf: ArrayBuffer } | null>(null);
-  $effect(() => {
-    const m = map;
-    if (!m || !mask || mapBuf?.of === m.niftiFile) return;
-    let cancelled = false;
-    readNiftiBuffer(m.niftiFile)
-      .then((buf) => {
-        if (!cancelled) mapBuf = { of: m.niftiFile, buf };
-      })
-      .catch((e: unknown) => console.warn(`[roi] ${m.label} not read for the ROI statistics:`, e));
-    return () => {
-      cancelled = true;
-    };
-  });
-  const stats = $derived.by(() => {
-    if (!map || !grid || mapBuf?.of !== map.niftiFile || members.length === 0) return null;
-    try {
-      return roiMapStats(shownMapField(mapBuf.buf, map.label, map.frame), grid.affine, members);
-    } catch (e: unknown) {
-      console.warn(`[roi] ${map.label} not read for the ROI statistics:`, e);
-      return null;
-    }
-  });
+  const stats = $derived(map && grid && members.length > 0 ? roiMapStats(map, grid.affine, members) : null);
 
   function onPick(e: Event): void {
     const el = e.currentTarget as HTMLInputElement;
@@ -167,8 +144,8 @@
     {:else}
       <span class="count">{members.length} voxel{members.length === 1 ? "" : "s"} in</span>
       {#if map && stats}
-        <span class="count" title="Mean and sample SD of {map.label} over the ROI voxels with a value">
-          {map.label}: <code>{fmtMapValue(stats.mean)} ± {fmtMapValue(stats.sd)}</code>
+        <span class="count" title="Mean and sample SD of {map.name} over the ROI voxels with a value">
+          {map.name}: <code>{fmtMapValue(stats.mean)} ± {fmtMapValue(stats.sd)}</code>
           {#if stats.n < members.length}(n = {stats.n}){/if}
         </span>
       {/if}

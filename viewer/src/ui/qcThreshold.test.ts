@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { FieldMap } from "../ingest/b0Display";
 import { float32NiftiFile, parseNifti1Header, readNiftiBuffer, scalarValues, voxelCount } from "../ingest/nifti";
+import type { Vec3 } from "../ingest/affine";
+import { lineProfile, roiProfile } from "../ingest/profile";
+import { roiMapStats } from "../ingest/roi";
 import {
+  activeLimits,
   criterionMaps,
+  cutMembers,
   cutNifti,
   cutOverlayName,
   cutKeepsWindow,
@@ -10,7 +15,9 @@ import {
   defaultQcThresholds,
   EXCLUDED,
   fmtCoverage,
+  fmtPass,
   KEPT,
+  keptField,
   limitsKey,
   mapGrid,
   NO_DATA,
@@ -177,5 +184,75 @@ describe("overlay names", () => {
     expect(uncutName(cutOverlayName("NAA/tCr_walinet", key))).toBe("NAA/tCr_walinet");
     expect(uncutName("NAA")).toBe("NAA");
     expect(uncutName(null)).toBeNull();
+  });
+});
+
+describe("activeLimits", () => {
+  it("lists the limits that are on and hold a number", () => {
+    const t = defaultQcThresholds();
+    expect(activeLimits(t)).toEqual([]);
+    t.crlb = { on: true, value: 15 };
+    t.snr = { on: true, value: NaN };
+    expect(activeLimits(t)).toEqual([{ criterion: "crlb", limit: 15 }]);
+  });
+});
+
+describe("the cut in the ROI and the profile", () => {
+  // The map on screen and its cut: voxel 0 has no data, 2 is excluded.
+  const map = field([0, 5, 6, 7], "NAA");
+  const c = {
+    cut: { state: Uint8Array.from([NO_DATA, KEPT, EXCLUDED, KEPT]), kept: 2, withData: 3 },
+    dims: [4, 1, 1] as Vec3,
+    affine: IDENTITY,
+  };
+  const grid = { affine: IDENTITY, dims: [4, 1, 1] as Vec3 };
+  const members: Vec3[] = [0, 1, 2, 3].map((x) => [x, 0, 0]);
+
+  it("keeps the ROI voxels the cut keeps, counting those with data", () => {
+    const got = cutMembers(members, grid.affine, c);
+    expect(got.kept).toEqual([members[1], members[3]]);
+    expect(got.withData).toBe(3);
+    expect(fmtPass(got)).toBe("2 of 3 voxels pass QC");
+  });
+
+  it("places ROI voxels of another grid on the cut by position", () => {
+    // A coarse grid of 2 mm voxels: voxel 0 sits at x = 1, voxel 1 at x = 3.
+    const coarse = new Float64Array([2, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    expect(
+      cutMembers(
+        [
+          [0, 0, 0],
+          [1, 0, 0],
+        ],
+        coarse,
+        c,
+      ).kept,
+    ).toEqual([
+      [0, 0, 0],
+      [1, 0, 0],
+    ]);
+    expect(cutMembers([[2, 0, 0]], coarse, c)).toEqual({ kept: [], withData: 0 });
+  });
+
+  it("takes ROI statistics over the kept voxels only, and over all without a cut", () => {
+    const kept = keptField(map, c.cut)!;
+    expect(kept.name).toBe("NAA passing QC");
+    const stats = roiMapStats(kept, grid.affine, members)!;
+    expect(stats.mean).toBe(6);
+    expect(stats.n).toBe(2);
+    expect(roiMapStats(map, grid.affine, members)!.n).toBe(4);
+    // The map itself is left as it was.
+    expect(Array.from(map.hz)).toEqual([0, 5, 6, 7]);
+  });
+
+  it("draws the profiles through the kept voxels only", () => {
+    const kept = keptField(map, c.cut)!;
+    expect(lineProfile(kept, grid, [0, 0, 0], 0).values).toEqual([NaN, 5, NaN, 7]);
+    expect(lineProfile(map, grid, [0, 0, 0], 0).values).toEqual([0, 5, 6, 7]);
+    expect(roiProfile(kept, grid, members, 0).values).toEqual([NaN, 5, NaN, 7]);
+  });
+
+  it("does not apply a cut made on another grid", () => {
+    expect(keptField(field([1, 2]), c.cut)).toBeNull();
   });
 });

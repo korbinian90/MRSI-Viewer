@@ -89,6 +89,15 @@ DICOM image series are converted to NIfTI in the browser with a WebAssembly buil
 [dcm2niix](https://github.com/rordenlab/dcm2niix). The parsing of spectroscopy DICOM headers
 follows [spec2nii](https://github.com/wtclarke/spec2nii).
 
+## ROI and quality control
+
+A NIfTI mask dropped on the image defines a region of interest; key O switches the spectrum panel
+and the QC table (key Q) between the crosshair voxel and the ROI, where the table lists per
+metabolite the mean ± SD over the ROI voxels. Quality thresholds (CRLB or SD, SNR, linewidth) hide
+the voxels that fail them from the map overlay. While a threshold is on, the ROI statistics, the
+profiles and the ROI mean spectrum use only the voxels the map on screen keeps, and each row of the
+ROI table leaves out the voxels that fail its own uncertainty or the shared SNR and linewidth limits.
+
 ## Citation
 
 If you use this software, please cite it; see [CITATION.cff](CITATION.cff).
