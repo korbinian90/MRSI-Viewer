@@ -42,8 +42,9 @@ npm run typecheck    # TypeScript only
 
 ## What it loads
 
-- **Spectra, fits and baselines** from MR spectroscopy DICOM (enhanced and classic). Only the header is
-  parsed up front; each voxel's spectrum is read on demand.
+- **Spectra, fits and baselines** from MR spectroscopy DICOM (enhanced and classic) or
+  [NIfTI-MRS](https://doi.org/10.1002/mrm.29418) (`.mrs.nii.gz`, NIfTI-1 or NIfTI-2), whose header
+  carries the spectral axis. Only the header is parsed up front; each voxel's spectrum is read on demand.
 - **Metabolite maps** as DICOM (enhanced or classic MR images), NIfTI (`.nii`, `.nii.gz`) or, in the MINC
   build, MINC (`.mnc`): amplitude maps,
   ratio maps such as `NAA/tCr`, and uncertainty maps (standard deviation, CRLB). Maps are placed
@@ -58,6 +59,17 @@ npm run typecheck    # TypeScript only
   layouts with LCModel `.coord` files per voxel.
 - **Deuterium metabolic imaging (2H MRSI)** as a complex NIfTI cube with a JSON sidecar holding
   the spectral metadata, as written by [MRSI.jl](https://github.com/korbinian90/MRSI.jl).
+
+**How files are recognised.** The viewer reads the outputs of the pipelines above; it is not a
+general reader for any vendor's or pipeline's MRSI data.
+
+- **DICOM: Siemens only.** The SOP class decides between spectra and images, and the series name
+  (metabolite, map kind, fitter, water suppression) decides between map and anatomical image.
+  Spectra are read from Siemens enhanced (XA) and classic (VE, CSA header) spectroscopy DICOM.
+- **NIfTI: by file and folder names**, vendor-independent but tied to the pipelines' naming
+  (`maps/Orig_<Fitter>/<metabolite>_amp_map.nii.gz`): the fitter from the folder, the map kind from
+  suffixes such as `_crlb`, `_sd`, `_tCr`, and anatomical images from names such as `T1`, `MPRAGE`
+  or `PrescanImage`.
 
 ### Loading parts of a study
 
@@ -91,6 +103,12 @@ the maps, a run's `Parameters.mat`, the sidecars of NIfTI spectra.
 DICOM image series are converted to NIfTI in the browser with a WebAssembly build of
 [dcm2niix](https://github.com/rordenlab/dcm2niix). The parsing of spectroscopy DICOM headers
 follows [spec2nii](https://github.com/wtclarke/spec2nii).
+
+If a study loads slowly, hover over the version badge and click **Copy load report** (on a page
+opened from a file, it is saved as `load-report.txt` instead). The report times the last five loads:
+listing the folder, each loading step, and the whole-file reads and conversions by kind, with file
+counts and sizes by extension and the browser's version and memory. It holds no file or folder
+names and no image or spectral data.
 
 ## ROI and quality control
 

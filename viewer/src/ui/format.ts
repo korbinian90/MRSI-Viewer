@@ -1,5 +1,5 @@
 // Text for numbers and lists the page shows: manifest lines, crosshair
-// readouts, legend gains, sizes and the repetition slider.
+// readouts, legend gains, sizes, counts and the repetition slider.
 
 import type { PpmBand } from "../ingest/bandMap";
 import { concentrationUnit } from "../ingest/waterScaling";
@@ -60,10 +60,29 @@ export function sizeLabel(bytes: number): string {
     : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
 }
 
+/** A figure space: as wide as a digit where digits are tabular. */
+export const FIGURE_SPACE = " ";
+
+/** `n` padded with figure spaces to as many digits as `widest` has, so a count
+ *  in tabular digits keeps its width as it runs (" 3/40", "12/40"). */
+export function padCount(n: number, widest: number): string {
+  return String(n).padStart(String(Math.round(Math.abs(widest))).length, FIGURE_SPACE);
+}
+
 /** "Repetition 3/8 · 13:54" for the slider: the 0-based `index` of `count`,
- *  with the time since the first repetition in seconds when it is known. */
-export function fmtRepetition(index: number, count: number, seconds: number | null | undefined): string {
+ *  with the time since the first repetition in seconds when it is known.
+ *  The number and the minutes are padded to the widest of the series
+ *  (`lastSeconds`: the latest time), so the label keeps its width. */
+export function fmtRepetition(
+  index: number,
+  count: number,
+  seconds: number | null | undefined,
+  lastSeconds: number | null = null,
+): string {
+  const minutes = (t: number) => Math.floor(t / 60);
   const at =
-    seconds == null ? "" : ` · ${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
-  return `Repetition ${index + 1}/${count}${at}`;
+    seconds == null
+      ? ""
+      : ` · ${padCount(minutes(seconds), Math.max(minutes(seconds), lastSeconds === null ? 0 : minutes(lastSeconds)))}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+  return `Repetition ${padCount(index + 1, count)}/${count}${at}`;
 }

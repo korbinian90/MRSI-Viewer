@@ -214,6 +214,13 @@ export function cachedReader(read: (name: string) => Promise<QcMapRead>): (name:
   };
 }
 
+/** How many maps readQcTable reads for a set. */
+export function qcMapCount(set: QcMapSet): number {
+  return (
+    set.metabolites.reduce((n, m) => n + Object.keys(m.maps).length, 0) + (set.snr ? 1 : 0) + (set.linewidth ? 1 : 0)
+  );
+}
+
 /**
  * The table of `set` at world `mm`. Maps are read one after another, so a
  * converter that runs one job at a time is not flooded; `progress` hears of each.
@@ -239,8 +246,7 @@ export async function readQcTables(
   alive: () => boolean = () => true,
 ): Promise<QcTable[]> {
   const errors: string[] = [];
-  const total =
-    set.metabolites.reduce((n, m) => n + Object.keys(m.maps).length, 0) + (set.snr ? 1 : 0) + (set.linewidth ? 1 : 0);
+  const total = qcMapCount(set);
   let done = 0;
   const none = (): (QcValue | null)[] => at.map(() => null);
   const valuesOf = async (quantity: QcQuantity | "snr" | "linewidth", name: string): Promise<(QcValue | null)[]> => {
@@ -327,6 +333,34 @@ export function lcmodelQcTable(q: LcmodelVoxelQuality): QcTable {
     linewidth: q.fwhmPpm === null ? null : { value: q.fwhmPpm, unit: "ppm" },
     headings: { amp: "Conc.", ratio: "/Cr" },
     errors: [],
+  };
+}
+
+/** The rows and columns readQcTable gives for a set (with region, those of
+ *  the ROI table), without values: the table's room before its first read. */
+export function qcTableShape(set: QcMapSet, region = false): QcTable {
+  return blankQcTable({
+    rows: set.metabolites.map((m) => ({ met: m.met, values: emptyValues() })),
+    columns: QC_QUANTITIES.filter((q) => set.metabolites.some((m) => m.maps[q])),
+    snr: null,
+    linewidth: null,
+    headings: {},
+    errors: [],
+    ...(region ? { region: { kept: 0, withData: 0 } } : {}),
+  });
+}
+
+/** The table with every value taken out: its rows, columns and headings stay,
+ *  so a voxel without values shows in the same room as one with them. */
+export function blankQcTable(t: QcTable): QcTable {
+  return {
+    rows: t.rows.map((r) => ({ met: r.met, values: emptyValues(), ...(t.region ? { n: 0 } : {}) })),
+    columns: [...t.columns],
+    snr: null,
+    linewidth: null,
+    headings: { ...t.headings },
+    errors: [],
+    ...(t.region ? { region: { kept: 0, withData: 0 } } : {}),
   };
 }
 

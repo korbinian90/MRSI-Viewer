@@ -4,7 +4,7 @@
 // on display the run's water_scaling.json.
 
 import { firstDicomFile, type ClassifiedStudy } from "./classify";
-import { readNiftiMrsHeader } from "./dmi";
+import { readNiftiMrsHeader } from "./niftiMrs";
 import { buildProvenance, type ProvenanceRecord, type SeriesHistoryInput } from "./provenance";
 import { cachedDicomProvenance } from "./provenanceDicom";
 import { readJson } from "./spectralMeta";

@@ -26,14 +26,14 @@ function twiddles(n: number): [Float64Array, Float64Array] {
 
 /**
  * Unnormalised DFT in place, kernel exp(sign i 2π k m / n): sign -1 is numpy's
- * fft, +1 its ifft without the 1/n. Radix-2 for a power-of-two length, the
- * direct sum otherwise.
+ * fft, +1 its ifft without the 1/n. Radix-2 for a power-of-two length,
+ * Bluestein's chirp-z transform otherwise.
  */
 export function fftInPlace(re: Floats, im: Floats, sign: 1 | -1 = -1): void {
   const n = re.length;
   if (n < 2) return;
   if ((n & (n - 1)) !== 0) {
-    directDft(re, im, sign);
+    bluestein(re, im, sign);
     return;
   }
   for (let i = 1, j = 0; i < n; i++) {
@@ -70,23 +70,86 @@ export function fftInPlace(re: Floats, im: Floats, sign: 1 | -1 = -1): void {
   }
 }
 
-function directDft(re: Floats, im: Floats, sign: 1 | -1): void {
-  const n = re.length;
-  const r0 = Float64Array.from(re);
-  const i0 = Float64Array.from(im);
-  for (let k = 0; k < n; k++) {
-    let sr = 0;
-    let si = 0;
-    for (let m = 0; m < n; m++) {
-      const a = (sign * 2 * Math.PI * k * m) / n;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      sr += r0[m] * c - i0[m] * s;
-      si += r0[m] * s + i0[m] * c;
+interface Chirp {
+  /** exp(sign i pi k^2 / n) for k < n. */
+  wr: Float64Array;
+  wi: Float64Array;
+  /** The radix-2 transform of the conjugate chirp, wrapped to length m. */
+  br: Float64Array;
+  bi: Float64Array;
+  /** Scratch of length m. */
+  ar: Float64Array;
+  ai: Float64Array;
+}
+
+const chirpCache = new Map<string, Chirp>();
+
+function chirp(n: number, m: number, sign: 1 | -1): Chirp {
+  const key = `${n}|${sign}`;
+  let c = chirpCache.get(key);
+  if (!c) {
+    const wr = new Float64Array(n);
+    const wi = new Float64Array(n);
+    const br = new Float64Array(m);
+    const bi = new Float64Array(m);
+    for (let k = 0; k < n; k++) {
+      // k^2 mod 2n keeps the angle exact for long transforms.
+      const a = (sign * Math.PI * ((k * k) % (2 * n))) / n;
+      wr[k] = Math.cos(a);
+      wi[k] = Math.sin(a);
+      br[k] = wr[k];
+      bi[k] = -wi[k];
+      if (k > 0) {
+        br[m - k] = wr[k];
+        bi[m - k] = -wi[k];
+      }
     }
-    re[k] = sr;
-    im[k] = si;
+    fftInPlace(br, bi, -1);
+    c = { wr, wi, br, bi, ar: new Float64Array(m), ai: new Float64Array(m) };
+    chirpCache.set(key, c);
   }
+  return c;
+}
+
+/** Any-length DFT as a circular convolution of power-of-two length:
+ *  X[k] = w[k] * sum_j (x[j] w[j]) conj(w[k - j]), w[k] = exp(sign i pi k^2 / n). */
+function bluestein(re: Floats, im: Floats, sign: 1 | -1): void {
+  const n = re.length;
+  let m = 1;
+  while (m < 2 * n - 1) m <<= 1;
+  const { wr, wi, br, bi, ar, ai } = chirp(n, m, sign);
+  ar.fill(0);
+  ai.fill(0);
+  for (let k = 0; k < n; k++) {
+    ar[k] = re[k] * wr[k] - im[k] * wi[k];
+    ai[k] = re[k] * wi[k] + im[k] * wr[k];
+  }
+  fftInPlace(ar, ai, -1);
+  for (let k = 0; k < m; k++) {
+    const r = ar[k] * br[k] - ai[k] * bi[k];
+    ai[k] = ar[k] * bi[k] + ai[k] * br[k];
+    ar[k] = r;
+  }
+  fftInPlace(ar, ai, 1);
+  for (let k = 0; k < n; k++) {
+    const r = ar[k] / m;
+    const i = ai[k] / m;
+    re[k] = r * wr[k] - i * wi[k];
+    im[k] = r * wi[k] + i * wr[k];
+  }
+}
+
+/** numpy's fftshift of any length: the DC bin from index 0 to floor(n / 2). */
+export function fftshift(a: Floats): void {
+  const n = a.length;
+  const h = n >> 1;
+  if (n % 2 === 0) {
+    fftshiftInPlace(a);
+    return;
+  }
+  const head = a.slice(0, n - h);
+  a.copyWithin(0, n - h);
+  a.set(head, h);
 }
 
 /** Swap the halves of an even-length array: the DC bin from index 0 to n/2. */

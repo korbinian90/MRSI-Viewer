@@ -20,6 +20,7 @@ import { chooseSpectralSource, type LcmodelStudyLoad } from "./lcmodelStudy";
 import { atRepetition } from "./repetitions";
 import { checkSpectralGrids, loadGridGeometry, type GridGeometry, type SpectraCube } from "./spectra";
 import { loadLcmodelCubes, loadSeriesCubes } from "./studyCubes";
+import { spanAll } from "./loadTrace";
 
 /** What the load reads a study with. */
 export interface StudyLoaders {
@@ -85,6 +86,7 @@ export async function loadStudy(
   cancelled: () => boolean,
   loaders: StudyLoaders = STUDY_LOADERS,
 ): Promise<void> {
+  loaders = spanAll(loaders, cancelled);
   try {
     // Load all spectroscopy series first: they are the point of the viewer
     // and do not depend on the base image.

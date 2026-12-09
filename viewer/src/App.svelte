@@ -33,7 +33,7 @@
   } from "./ingest/b0Display";
   import { fieldMapFromB0Reference } from "./ingest/b0Reference";
   import type { PpmBand } from "./ingest/bandMap";
-  import { readNiftiMrsHeader } from "./ingest/dmi";
+  import { readNiftiMrsHeader } from "./ingest/niftiMrs";
   import {
     drawnAffine,
     firstScalarVolume,
@@ -67,6 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
+  import { beginLoad, mark, notePickerClick, span } from "./ingest/loadTrace";
   import { addToStudy, missingParts, refusal, replaceStudyFiles, selectionLabel, serially } from "./ingest/studyParts";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
@@ -82,7 +83,15 @@
     studyMapSources,
   } from "./ui/mapSources";
   import { nextWindow } from "./ui/overlayWindow";
-  import { fmtBand, fmtBandValue, fmtMapReading, fmtRepetition, fmtSpectralValue, sizeLabel } from "./ui/format";
+  import {
+    fmtBand,
+    fmtBandValue,
+    fmtMapReading,
+    fmtRepetition,
+    fmtSpectralValue,
+    padCount,
+    sizeLabel,
+  } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import {
     compareChoices,
@@ -357,7 +366,8 @@
   /** True when the spectra record no chemical-shift reference (2H of the scanner reconstruction). */
   const assumedReference = $derived([...spectraCubes.values()].some((c) => c.assumedReference));
   /** "Repetition 3/8 · 13:54" for the slider. */
-  const repLabel = $derived(fmtRepetition(repetition, repCount, repTimes[repetition]));
+  const lastRepTime = $derived(repTimes.reduce<number | null>((m, t) => (t == null ? m : Math.max(m ?? t, t)), null));
+  const repLabel = $derived(fmtRepetition(repetition, repCount, repTimes[repetition], lastRepTime));
   /** The 2H peak integrals of the picked voxel in every repetition. */
   let timeCourse = $state.raw<{ label: string; values: number[][] } | null>(null);
   // Native voxel->RAS geometry of the PatrefImage companion, which shares the
@@ -646,7 +656,7 @@
     loading = true;
 
     try {
-      const classified = await classify(files);
+      const classified = await span("classify", () => classify(files));
 
       // Diagnostic: if we ignored most of the selection, the DICOM magic check
       // (byte 128 == "DICM") is failing. Sample a few to show WHAT the browser
@@ -675,7 +685,7 @@
         );
       }
 
-      const pkgs = groupFilesByStudy(classified);
+      const pkgs = await span("group", () => groupFilesByStudy(classified));
       if (pkgs.length === 0) {
         throw new Error("No studies found in the selected folder.");
       }
@@ -721,6 +731,7 @@
         files.push(f);
       }
       console.info(`[debug_load] ${files.length} file(s) from ${dir}${asAdd ? " (added)" : ""}`);
+      beginLoad("debug", files);
       await (asAdd ? addFiles(files) : loadFiles(files));
     } catch (e: unknown) {
       error = "debug_load failed: " + (e instanceof Error ? e.message : String(e));
@@ -733,6 +744,7 @@
     const files = input.files ? Array.from(input.files) : [];
     // Reset so picking the same folder twice re-fires onchange.
     input.value = "";
+    if (files.length > 0) beginLoad("picker", files);
     await loadFiles(files);
   }
 
@@ -763,7 +775,7 @@
     loading = true;
     try {
       const before = study.files;
-      const addition = await addToStudy(before, files);
+      const addition = await span("classify", () => addToStudy(before, files));
       if (generation !== loadGeneration) return;
       const refused = refusal(addition);
       if (refused) throw new Error(refused);
@@ -808,6 +820,7 @@
     const input = event.target as HTMLInputElement;
     const files = input.files ? Array.from(input.files) : [];
     input.value = "";
+    if (files.length > 0) beginLoad("add", files);
     await addFiles(files);
   }
 
@@ -851,6 +864,7 @@
     const itemCount = dt.items ? dt.items.length : -1;
     const typesStr = dt.types ? Array.from(dt.types).join(",") : "(none)";
     let files: File[] = [];
+    const walkStart = performance.now();
     try {
       files = await filesFromDataTransfer(dt);
     } catch (err) {
@@ -863,6 +877,7 @@
       error = emptyDropError(side, onFileProto, itemCount, typesStr);
       return;
     }
+    beginLoad(side === "add" ? "add" : "drop", files, { label: "drop folder walk", ms: performance.now() - walkStart });
     if (side === "add") await addFiles(files);
     else await loadFiles(files);
   }
@@ -892,6 +907,7 @@
     voxelTraces = [];
     cubeVoxel = null;
     voxelNotes = [];
+    preloaded = false;
     b0DisplayOn = false;
     fieldMap = null;
     fieldMapError = null;
@@ -1013,12 +1029,17 @@
     const shown = perRep ? filesOfRepetition(all, repKeys[repetition] ?? null) : all;
     const loadName = perRep ? `${name} #${repetitionFolder(shown[0])}` : name;
     // A map goes through the map loader, which masks undefined uncertainty values.
-    const isMap = !studyGroup.anatomicals.has(name);
-    const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
-      ? loadAnatomical(shown, loadName, centre)
-      : loadMap(shown, name, centre, undefined, files[0]?.mapFolder !== undefined)
-          .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
-          .catch(() => loadAnatomical(shown, loadName, centre)); // a header the masking cannot read
+    const isMap = !studyGroup!.anatomicals.has(name);
+    const loaded: Promise<AnatomicalVolume> = span(
+      "base image",
+      () =>
+        studyGroup!.anatomicals.has(name)
+          ? loadAnatomical(shown, loadName, centre)
+          : loadMap(shown, name, centre, undefined, files[0]?.mapFolder !== undefined)
+              .then((m) => ({ name: loadName, niftiFile: m.niftiFile, geometry: m.geometry }))
+              .catch(() => loadAnatomical(shown, loadName, centre)), // a header the masking cannot read
+      () => cancelled,
+    );
     loaded
       .then((a) => {
         if (cancelled) return;
@@ -1058,12 +1079,17 @@
     const centre = studyCentre;
     if (centre === undefined) return;
     let cancelled = false;
-    loadMap(
-      cls.map((cf) => cf.file),
-      name,
-      centre,
-      shortLabel,
-      cls[0]?.mapFolder !== undefined,
+    span(
+      "map overlay",
+      () =>
+        loadMap(
+          cls.map((cf) => cf.file),
+          name,
+          centre,
+          shortLabel,
+          cls[0]?.mapFolder !== undefined,
+        ),
+      () => cancelled,
     )
       .then((m) => {
         // Another study can hold a map of the same name.
@@ -1084,6 +1110,7 @@
   });
 
   function handleVoxelPick(picked: PickedVoxel) {
+    mark("first pick");
     lastPick = picked;
     if (!roiShown) updateSpectrumPanel(picked);
   }
@@ -1665,8 +1692,11 @@
     const m = mapOnScreen;
     const grid = spectraCubes.size > 0 ? mrsiGrid : null;
     const spectraName = (referenceCube ?? spectraCubes.get(catalog[0]?.cube ?? ""))?.name ?? "the spectra";
-    mapAgreement = null;
-    if (!m || !grid) return;
+    // The last warning stays until the new check answers, so it does not blink off and on.
+    if (!m || !grid) {
+      mapAgreement = null;
+      return;
+    }
     let cancelled = false;
     (async () => {
       const head = await readNiftiHeadBuffer(m.niftiFile);
@@ -1680,7 +1710,10 @@
       .then((w) => {
         if (!cancelled) mapAgreement = w;
       })
-      .catch((e: unknown) => console.warn(`[geometry] ${m.label} not checked against the spectra:`, e));
+      .catch((e: unknown) => {
+        if (!cancelled) mapAgreement = null;
+        console.warn(`[geometry] ${m.label} not checked against the spectra:`, e);
+      });
     return () => {
       cancelled = true;
     };
@@ -1785,6 +1818,8 @@
     cubesOnDisk.reduce((n, c) => n + (c.files ? c.files.reduce((m, f) => m + f.size, 0) : c.file.size), 0),
   );
   let preloading = $state(false);
+  /** The study's spectra were read into memory; the button then stays, done. */
+  let preloaded = $state(false);
 
   /** Read the spectra files into memory, so voxel picks no longer go back to disk. */
   async function preloadSpectra(): Promise<void> {
@@ -1810,6 +1845,7 @@
       seriesReps = next;
       spectraCubes = atRepetition(next, repetition);
       voxelCache.clear();
+      preloaded = true;
     } catch (e: unknown) {
       error = `Loading the spectra into memory failed: ${e instanceof Error ? e.message : String(e)}`;
     } finally {
@@ -1934,6 +1970,7 @@
         traces: (axis, traces) => {
           ppm = axis;
           voxelTraces = traces;
+          mark("first spectrum shown");
         },
         timeCourse: (course) => (timeCourse = course),
         activeRange: (range) => (activePpmRange = range),
@@ -2162,6 +2199,17 @@
       [mapWinLo, mapWinHi] = step.window.window;
     });
   });
+
+  /** What the intake is busy with or just did: a line that comes and goes. */
+  const intakeStatus = $derived(
+    loading
+      ? "Loading…"
+      : mrsiFrameOn && framing
+        ? `Aligning ${anatomical?.name ?? "the base image"} with the MRSI grid...`
+        : addNote
+          ? `✓ ${addNote}`
+          : null,
+  );
 </script>
 
 <svelte:window onkeydown={onViewKey} />
@@ -2184,7 +2232,7 @@
       >
         <div class="dropzone-main">
           <label class="file-btn">
-            <input type="file" webkitdirectory multiple onchange={onPick} />
+            <input type="file" webkitdirectory multiple onclick={notePickerClick} onchange={onPick} />
             <span>Choose a study folder…</span>
           </label>
           <label class="file-btn add" title="Choose single files instead of a folder (several at once).">
@@ -2206,6 +2254,7 @@
               type="file"
               webkitdirectory
               multiple
+              onclick={notePickerClick}
               onchange={onAddPick}
             />
             <label class="file-btn add" title="Add single files to the loaded study (several at once).">
@@ -2213,6 +2262,8 @@
               <span>+ Files…</span>
             </label>
           {/if}
+          <!-- Passing states share the buttons' line, so they move nothing below. -->
+          <span class="status" title={intakeStatus ?? undefined}>{intakeStatus ?? ""}</span>
         </div>
         {#if DRAG_DROP_ENABLED}
           <p class="hint">
@@ -2227,27 +2278,32 @@
         {#if folderName}
           <p class="folder">📁 <code>{folderName}</code></p>
         {/if}
-        {#if loading}<p class="info">Loading…</p>{/if}
-        {#if addNote}<p class="info">✓ {addNote}</p>{/if}
-        {#if !loading}{#each missing as line}<p class="info">{line}</p>{/each}{/if}
+        {#each missing as line}<p class="info">{line}</p>{/each}
         {#if error}<p class="err">⚠ {error}</p>{/if}
         {#if baseLoadError}<p class="err">⚠ {baseLoadError}</p>{/if}
         {#if mapLoadError}<p class="err">⚠ {mapLoadError}</p>{/if}
         {#if displayError}<p class="err">⚠ {displayError}</p>{/if}
         {#if frameError}<p class="warn">⚠ {frameError}</p>{/if}
-        {#if mrsiFrameOn && framing}<p class="info">
-            Aligning {anatomical?.name ?? "the base image"} with the MRSI grid...
-          </p>{/if}
         {#if gridWarning}<p class="warn" role="alert">⚠ {gridWarning}</p>{/if}
+        <!-- One line each, so the series list grows as maps load without moving the panels. -->
         {#if imageGeometry.corrected.length > 0}
-          <p class="warn">
-            ⚠ Image geometry corrected by half a voxel (older reconstruction): {imageGeometry.corrected.join(", ")}
+          <p
+            class="warn series-list"
+            title="Image geometry corrected by half a voxel (older reconstruction): {imageGeometry.corrected.join(
+              ', ',
+            )}"
+          >
+            ⚠ Half-voxel correction (older reconstruction): {imageGeometry.corrected.join(", ")}
           </p>
         {/if}
         {#if imageGeometry.unconfirmed.length > 0}
-          <p class="warn">
-            ⚠ Image position unconfirmed: no spectroscopy grid in this study to check
-            {imageGeometry.unconfirmed.join(", ")} against. Images from older reconstruction builds can sit half a voxel off.
+          <p
+            class="warn series-list"
+            title="Image position unconfirmed: no spectroscopy grid in this study to check {imageGeometry.unconfirmed.join(
+              ', ',
+            )} against. Images from older reconstruction builds can sit half a voxel off."
+          >
+            ⚠ Position unconfirmed (no spectroscopy grid): {imageGeometry.unconfirmed.join(", ")}
           </p>
         {/if}
         {#each repWarnings as w}<p class="warn">⚠ {w}</p>{/each}
@@ -2462,103 +2518,125 @@
             {/if}
           </select>
         </label>
-        {#if spectralOn}
-          {#if spectralOverlay && bandShown && lastPick}
-            <span class="map-value" title="Area of the band at the crosshair, in signal x ppm">
-              {fmtBand(bandShown.band)} at crosshair:
-              <code>
-                {fmtBandValue(
-                  selectedMapValue(mapValue, spectralOverlay.name),
-                  bandShown.log,
-                  shownMapSource === SPECTRA_MASKED_SOURCE,
+        {#if isSpectraSource(shownMapSource) || pickerNames.length > 0 || qcAvailable}
+          <!-- The reading and the window keep their room whatever the value, so
+               nothing after them moves when the crosshair or the map changes. -->
+          <div class="value-row">
+            {#if spectralOn && spectralOverlay && bandShown}
+              <span class="map-value" title="Area of the band at the crosshair, in signal x ppm">
+                {fmtBand(bandShown.band)} at crosshair:
+                <code class="reading">
+                  {lastPick
+                    ? fmtBandValue(
+                        selectedMapValue(mapValue, spectralOverlay.name),
+                        bandShown.log,
+                        shownMapSource === SPECTRA_MASKED_SOURCE,
+                      )
+                    : "-"}
+                </code>
+              </span>
+            {:else if spectralOn && spectralOverlay && spectralShownPpm !== null}
+              <span class="map-value" title="Value of the spectral-point image at the crosshair">
+                <input
+                  class="ppm-input"
+                  type="text"
+                  inputmode="decimal"
+                  value={spectralShownPpm.toFixed(3)}
+                  onchange={(e) => commitPpmInput(e.currentTarget)}
+                  onkeydown={stepPpmInput}
+                  aria-label="ppm of the image"
+                  title="Type a ppm and press Enter, or step one point with the arrow keys"
+                />
+                ppm at crosshair:
+                <code class="reading">
+                  {lastPick
+                    ? fmtSpectralValue(
+                        selectedMapValue(mapValue, spectralOverlay.name),
+                        shownMapSource === SPECTRA_MASKED_SOURCE,
+                      )
+                    : "-"}
+                </code>
+              </span>
+            {:else if !spectralOn && !isSpectraSource(shownMapSource) && selectedMapName !== null}
+              <span class="map-value" title="Value of the selected map at the crosshair">
+                {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
+                <code class="reading">
+                  {!lastPick
+                    ? "-"
+                    : qcCutShown && cutStateAt(qcCutShown, lastPick.mm) === EXCLUDED
+                      ? "hidden by QC"
+                      : fmtMapReading(selectedMapValue(mapValue, selectedMapName), selectedMapName)}
+                </code>
+              </span>
+            {:else}
+              <span class="map-value" aria-hidden="true">&nbsp;</span>
+            {/if}
+            {#if qcAvailable}
+              <ToggleButton
+                active={qcOpen}
+                aria-pressed={qcOpen}
+                onclick={() => (qcOpen = !qcOpen)}
+                title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, water-referenced concentrations, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
+              >
+                QC
+              </ToggleButton>
+            {/if}
+            {#if spectralOn}
+              <!-- Shown, disabled, while the image is read, so the window after it stays put. -->
+              <ToggleButton
+                disabled={!(
+                  spectralOverlay &&
+                  spectralDisplayed === spectralOverlay.name &&
+                  (bandShown || spectralFrame !== null)
                 )}
-              </code>
-            </span>
-          {:else if spectralOverlay && spectralShownPpm !== null && lastPick}
-            <span class="map-value" title="Value of the spectral-point image at the crosshair">
-              <input
-                class="ppm-input"
-                type="text"
-                inputmode="decimal"
-                value={spectralShownPpm.toFixed(3)}
-                onchange={(e) => commitPpmInput(e.currentTarget)}
-                onkeydown={stepPpmInput}
-                aria-label="ppm of the image"
-                title="Type a ppm and press Enter, or step one point with the arrow keys"
+                onclick={saveSpectralNifti}
+                title="Save the image on screen as NIfTI on the spectral grid: the point shown, or the band area; masked voxels stay NaN"
+              >
+                NIfTI ↓
+              </ToggleButton>
+            {/if}
+            {#if spectralOn && spectralOverlay && spectralDataRange}
+              <RangeSlider
+                label="Window"
+                min={spectralDataRange[0]}
+                max={spectralDataRange[1]}
+                step={(spectralDataRange[1] - spectralDataRange[0]) / 200}
+                bind:lo={spectralWinLo}
+                bind:hi={spectralWinHi}
+                resetTitle="Reset to the automatic window of this point (robust 2-98 % range); each point starts from its own"
+                onreset={() => {
+                  [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
+                }}
               />
-              ppm at crosshair:
-              <code>
-                {fmtSpectralValue(
-                  selectedMapValue(mapValue, spectralOverlay.name),
-                  shownMapSource === SPECTRA_MASKED_SOURCE,
-                )}
-              </code>
-            </span>
-          {/if}
-        {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && lastPick}
-          <span class="map-value" title="Value of the selected map at the crosshair">
-            {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
-            <code>
-              {qcCutShown && lastPick && cutStateAt(qcCutShown, lastPick.mm) === EXCLUDED
-                ? "hidden by QC"
-                : fmtMapReading(selectedMapValue(mapValue, selectedMapName), selectedMapName)}
-            </code>
-          </span>
-        {/if}
-        {#if qcAvailable}
-          <ToggleButton
-            active={qcOpen}
-            aria-pressed={qcOpen}
-            onclick={() => (qcOpen = !qcOpen)}
-            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, water-referenced concentrations, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
-          >
-            QC
-          </ToggleButton>
-        {/if}
-        {#if spectralOn && spectralOverlay && spectralDisplayed === spectralOverlay.name && (bandShown || spectralFrame !== null)}
-          <ToggleButton
-            onclick={saveSpectralNifti}
-            title="Save the image on screen as NIfTI on the spectral grid: the point shown, or the band area; masked voxels stay NaN"
-          >
-            NIfTI ↓
-          </ToggleButton>
-        {/if}
-        {#if spectralOn && spectralOverlay && spectralDataRange}
-          <RangeSlider
-            label="Window"
-            min={spectralDataRange[0]}
-            max={spectralDataRange[1]}
-            step={(spectralDataRange[1] - spectralDataRange[0]) / 200}
-            bind:lo={spectralWinLo}
-            bind:hi={spectralWinHi}
-            resetTitle="Reset to the automatic window of this point (robust 2-98 % range); each point starts from its own"
-            onreset={() => {
-              [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
-            }}
-          />
-          {#if devMode}
-            <ToggleButton
-              active={spectralAutoScale}
-              aria-pressed={spectralAutoScale}
-              onclick={() => (spectralAutoScale = !spectralAutoScale)}
-              title="On: each new ppm point or band starts from its own window (robust 2-98 % range). Off: the window stays as set, to compare points and bands on one scale."
-            >
-              AUTO
-            </ToggleButton>
-          {/if}
-        {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
-          <RangeSlider
-            label="Window"
-            min={mapDataRange[0]}
-            max={mapDataRange[1]}
-            step={(mapDataRange[1] - mapDataRange[0]) / 200}
-            bind:lo={mapWinLo}
-            bind:hi={mapWinHi}
-            resetTitle="Reset to the automatic window: the pipeline's fixed window for ratio and B0 maps, 0 to three medians at most for uncertainty maps, else the robust 2-98 % range"
-            onreset={() => {
-              [mapWinLo, mapWinHi] = mapAutoWindow ?? mapDataRange!;
-            }}
-          />
+              {#if devMode}
+                <ToggleButton
+                  active={spectralAutoScale}
+                  aria-pressed={spectralAutoScale}
+                  onclick={() => (spectralAutoScale = !spectralAutoScale)}
+                  title="On: each new ppm point or band starts from its own window (robust 2-98 % range). Off: the window stays as set, to compare points and bands on one scale."
+                >
+                  AUTO
+                </ToggleButton>
+              {/if}
+            {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
+              <RangeSlider
+                label="Window"
+                min={mapDataRange[0]}
+                max={mapDataRange[1]}
+                step={(mapDataRange[1] - mapDataRange[0]) / 200}
+                bind:lo={mapWinLo}
+                bind:hi={mapWinHi}
+                resetTitle="Reset to the automatic window: the pipeline's fixed window for ratio and B0 maps, 0 to three medians at most for uncertainty maps, else the robust 2-98 % range"
+                onreset={() => {
+                  [mapWinLo, mapWinHi] = mapAutoWindow ?? mapDataRange!;
+                }}
+              />
+            {:else}
+              <div class="reserved" aria-hidden="true" inert>
+                <RangeSlider label="Window" disabled onreset={() => {}} />
+              </div>
+            {/if}
+          </div>
         {/if}
         {#if spectralOn}
           <div class="spectral-row">
@@ -2622,10 +2700,10 @@
               </ToggleButton>
             {/if}
           </div>
-          <div class="spectral-row">
+          <div class="spectral-row status-row">
             {#if spectralProgress !== null}
               <span class="info">
-                Reading {spectralCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %
+                Reading {spectralCube?.name ?? "the spectra"}: {padCount(Math.round(spectralProgress * 100), 100)} %
               </span>
             {:else if !spectralVolume && !bandShown && !spectralError}
               <span class="info">Reading the spectra...</span>
@@ -2713,6 +2791,7 @@
           }}
           onDiskBytes={cubesOnDisk.length > 0 ? onDiskBytes : null}
           {preloading}
+          {preloaded}
           onpreload={preloadSpectra}
           bind:title={plotTitle}
           bind:lineWidth
@@ -2841,22 +2920,9 @@
       </div>
     {/if}
     <div class="spectrum-column">
-      {#if mapAgreement}
-        <p class="warn voxel-note">⚠ {mapAgreement}</p>
-      {/if}
-      {#each voxelNotes as note}
-        <p class="warn voxel-note" role="alert">⚠ {note}</p>
-      {/each}
-      {#if fieldMapError}
-        <p class="warn voxel-note" role="alert">⚠ B0 correction (display) is off: {fieldMapError}</p>
-      {/if}
-      {#if b0DisplayOn && !fieldMap}
-        <p class="voxel-note b0-status">B0 correction (display): reading {b0Source}...</p>
-      {:else if b0DisplayOn && b0Status}
-        <p class="voxel-note b0-status">{b0Status}</p>
-      {/if}
       <div class="panel">
         <Spectrum
+          study={studyGroup}
           {ppm}
           traces={shownTraces}
           voxel={roiShown ? null : cubeVoxel}
@@ -2897,6 +2963,21 @@
           />
         {/if}
       </div>
+      <!-- Notes of the pick sit under the plot, where they come and go without moving it. -->
+      {#if mapAgreement}
+        <p class="warn voxel-note">⚠ {mapAgreement}</p>
+      {/if}
+      {#each voxelNotes as note}
+        <p class="warn voxel-note" role="alert">⚠ {note}</p>
+      {/each}
+      {#if fieldMapError}
+        <p class="warn voxel-note" role="alert">⚠ B0 correction (display) is off: {fieldMapError}</p>
+      {/if}
+      {#if b0DisplayOn && !fieldMap}
+        <p class="voxel-note b0-status">B0 correction (display): reading {b0Source}...</p>
+      {:else if b0DisplayOn && b0Status}
+        <p class="voxel-note b0-status">{b0Status}</p>
+      {/if}
     </div>
   </section>
 </main>
@@ -2933,6 +3014,12 @@
       flex-basis: 100%;
     }
   }
+  .warn.series-list {
+    max-width: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .dropzone {
     position: relative;
     border: 1px dashed #444;
@@ -2947,6 +3034,14 @@
     flex-wrap: wrap;
     gap: 0.6rem;
     align-items: center;
+  }
+  .dropzone-main .status {
+    flex: 1 1 0;
+    min-width: 0;
+    color: #6bd;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   /* The actual <input type=file> stays hidden so it can never intercept a
      drop; the label / button is the visible affordance. */
@@ -3074,6 +3169,27 @@
   .map-value code {
     color: #eee;
   }
+  /* The crosshair reading, QC and the window: a row of their own whose items
+     keep their width, so where it wraps depends on the page width alone. */
+  .value-row {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    align-items: center;
+  }
+  .value-row .map-value {
+    min-width: 22rem;
+  }
+  .reading {
+    display: inline-block;
+    /* Fits the widest value fmtMapReading gives ("-1.235e+5 mmol/kg"), "hidden by QC" and "outside the mask". */
+    min-width: 18ch;
+    font-variant-numeric: tabular-nums;
+  }
+  .reserved {
+    visibility: hidden;
+  }
   .ppm-input {
     width: 4.5rem;
     font: inherit;
@@ -3123,6 +3239,14 @@
   .spectral-row .err {
     margin: 0;
   }
+  .spectral-row .info {
+    font-variant-numeric: tabular-nums;
+  }
+  /* Holds a line while empty, so progress and notes come and go in place. */
+  .status-row {
+    line-height: 1.35;
+    min-height: 1.35em;
+  }
   .spectral-row .muted {
     color: #777;
     font-size: 0.78rem;
@@ -3134,6 +3258,9 @@
     font-size: 0.8rem;
     color: #bbb;
     margin-bottom: 0.4rem;
+  }
+  .rep-slider span {
+    font-variant-numeric: tabular-nums;
   }
   .rep-slider input {
     flex: 1;
