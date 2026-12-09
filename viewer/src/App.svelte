@@ -98,6 +98,8 @@
   import { readRoi } from "./ui/roiSpectrum";
   import RoiControls, { type RoiRegion } from "./ui/RoiControls.svelte";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
+  import { downloadBlob } from "./ui/download";
+  import { spectralExportName, spectralNifti } from "./ui/spectralExport";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     plotTraces,
@@ -422,6 +424,8 @@
   let spectralError = $state<string | null>(null);
   /** Intensity window of the spectral overlay, kept apart from the map's. */
   let spectralDataRange = $state<[number, number] | null>(null);
+  /** The spectral overlay the image view has loaded, by name; it trails spectralOverlay while one loads. */
+  let spectralDisplayed = $state<string | null>(null);
   let spectralAutoWindow: [number, number] | null = null;
   let spectralWinLo = $state(0);
   let spectralWinHi = $state(1);
@@ -1342,6 +1346,22 @@
   const spectralShownPpm = $derived(
     spectralVolume && spectralFrame !== null ? frameToPpm(spectralVolume.cube, spectralFrame) : null,
   );
+
+  /** The spectral-point or band image on screen, saved as a NIfTI file on the spectral grid. */
+  async function saveSpectralNifti(): Promise<void> {
+    const o = spectralOverlay;
+    const v = spectralVolume;
+    if (!o) return;
+    const frame = v && spectralFrame !== null ? spectralFrame - v.frames[0] : null;
+    if (frame === null && !bandShown) return;
+    const label = frame === null ? o.label : `${o.label} ${spectralShownPpm!.toFixed(3)} ppm`;
+    try {
+      const buf = await spectralNifti(o.niftiFile, frame, `VoxelSpectrum ${__APP_VERSION__}: ${label}`);
+      downloadBlob(new Blob([buf], { type: "application/octet-stream" }), spectralExportName(label));
+    } catch (e: unknown) {
+      spectralError = `Saving the image failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
 
   /** The image on top of the base image: the spectral frames while the source is the spectra. */
   const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : mapOverlay));
@@ -2406,6 +2426,14 @@
             QC
           </ToggleButton>
         {/if}
+        {#if spectralOn && spectralOverlay && spectralDisplayed === spectralOverlay.name && (bandShown || spectralFrame !== null)}
+          <ToggleButton
+            onclick={saveSpectralNifti}
+            title="Save the image on screen as NIfTI on the spectral grid: the point shown, or the band area; masked voxels stay NaN"
+          >
+            NIfTI ↓
+          </ToggleButton>
+        {/if}
         {#if spectralOn && spectralOverlay && spectralDataRange}
           <RangeSlider
             label="Window"
@@ -2638,6 +2666,7 @@
         onOverlayValue={(value, map) => (mapValue = { map: uncutName(map), value })}
         onOverlayRange={(lo, hi, robustLo, robustHi, name, median) => {
           if (name !== null && name === spectralOverlay?.name) {
+            spectralDisplayed = name;
             // Each spectral point starts from its own window (their ranges differ by orders
             // of magnitude), unless automatic scaling is off.
             const kept: [number, number] | null =
