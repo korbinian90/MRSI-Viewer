@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./dmi";
+import { loadDmi, type DmiSidecar } from "./dmi";
 import { parseNifti1Header } from "./nifti";
 import { makeComplexNifti } from "./niftiFixture";
 import { mmToCube } from "./spectra";
@@ -215,74 +215,6 @@ describe("geometry of a NIfTI without an sform", () => {
     rows(h.affine)
       .flat()
       .forEach((v, i) => expect(v).toBeCloseTo(srow.flat()[i], 3));
-  });
-});
-
-describe("readNiftiMrsHeader", () => {
-  async function gzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
-    const stream = new Blob([buf]).stream().pipeThrough(new CompressionStream("gzip"));
-    return await new Response(stream).arrayBuffer();
-  }
-
-  /** A NIfTI-MRS file: an ecode-44 extension before `dataBytes` of payload. */
-  function niftiMrs(dataBytes: number): ArrayBuffer {
-    const json = JSON.stringify({
-      SpectrometerFrequency: [297.22],
-      ResonantNucleus: ["1H"],
-      ConversionMethod: "deepMRSI",
-      ProcessingApplied: [{ Program: "deepMRSI", Version: "0.1", Method: "Coil combination", Details: "MUSICAL" }],
-    });
-    const payload = new TextEncoder().encode(json);
-    const esize = Math.ceil((8 + payload.length) / 16) * 16;
-    const voxOffset = 352 + esize;
-    const buf = new ArrayBuffer(voxOffset + dataBytes);
-    const dv = new DataView(buf);
-    dv.setInt32(0, 348, true);
-    dv.setInt16(40, 4, true);
-    dv.setInt16(42, 2, true);
-    dv.setInt16(44, 2, true);
-    dv.setInt16(46, 1, true);
-    dv.setInt16(48, 4, true);
-    dv.setInt16(70, 32, true);
-    dv.setInt16(72, 64, true);
-    dv.setFloat32(92, 360e-6, true); // pixdim[4] = dwell time
-    dv.setFloat32(108, voxOffset, true);
-    dv.setUint8(348, 1); // extension present
-    dv.setInt32(352, esize, true);
-    dv.setInt32(356, 44, true);
-    new Uint8Array(buf, 360, payload.length).set(payload);
-    return buf;
-  }
-
-  it("reads the ecode-44 provenance from a gzipped file", async () => {
-    const gz = new File([await gzip(niftiMrs(1024))], "Spectra.mrs.nii.gz");
-    const h = await readNiftiMrsHeader(gz);
-    expect(h?.spectrometerFrequencyMhz).toBe(297.22);
-    expect(h?.dwelltimeNs).toBeCloseTo(360000, 0);
-    expect(h?.conversionMethod).toBe("deepMRSI");
-    expect(h?.processingApplied?.[0]).toMatchObject({ Method: "Coil combination", Version: "0.1" });
-  });
-
-  it("does not inflate the cube to read the header", async () => {
-    // A full-grid companion is hundreds of MB; a second full inflate while the
-    // cube holds the memory fails, and provenance then silently falls back.
-    const big = new File([await gzip(niftiMrs(8 * 1024 * 1024))], "Spectra.mrs.nii.gz");
-    let maxEnd = 0;
-    const watched = new Proxy(big, {
-      get(target, prop, receiver) {
-        if (prop === "slice") {
-          return (start: number, end: number) => {
-            maxEnd = Math.max(maxEnd, end);
-            return target.slice(start, end);
-          };
-        }
-        const v = Reflect.get(target, prop, receiver);
-        return typeof v === "function" ? v.bind(target) : v;
-      },
-    });
-    const h = await readNiftiMrsHeader(watched);
-    expect(h?.processingApplied).toHaveLength(1);
-    expect(maxEnd).toBeLessThanOrEqual(256 * 1024);
   });
 });
 

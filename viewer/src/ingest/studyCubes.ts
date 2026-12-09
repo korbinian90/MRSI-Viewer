@@ -5,8 +5,9 @@
 import type { AnatomicalVolume } from "./anatomical";
 import { B0_REFERENCE } from "./b0Reference";
 import type { ClassifiedStudy } from "./classify";
-import { loadDmi, readNiftiMrsHeader, type DmiSidecar } from "./dmi";
+import { loadDmi, type DmiSidecar } from "./dmi";
 import { loadLcmodelStudy, type LcmodelStudyLoad } from "./lcmodelStudy";
+import { loadNiftiMrs, parentGrid, readNiftiMrsHeader } from "./niftiMrs";
 import { loadSpecMap } from "./part1Layout";
 import { onRepetitions, repetitionFolder, splitRepetitions, studyRepetitions } from "./repetitions";
 import { loadSpectraCube, type SpectraCube } from "./spectra";
@@ -49,6 +50,7 @@ export async function loadSeriesCubes(g: ClassifiedStudy): Promise<{
           const split = await splitRepetitions(files.map((cf) => cf.file));
           const loads = await Promise.all(split.groups.map((group) => loadRepetition(g, name, group)));
           if (split.warning) warnings.push(`${name}: ${split.warning}`);
+          for (const w of new Set(loads.map((l) => l.warning))) if (w) warnings.push(w);
           const cubes = loads.map((l) => l.cube);
           // The time course reads every repetition at one voxel index.
           if (cubes.some((c) => grid(c) !== grid(cubes[0]))) {
@@ -85,38 +87,31 @@ export async function loadSeriesCubes(g: ClassifiedStudy): Promise<{
   };
 }
 
-/** One repetition of a spectra series: a NIfTI cube through loadDmi, which
- *  also yields a collapsed 3D base image, or DICOM through loadSpectraCube. */
+/** One repetition of a spectra series: its NIfTI-MRS file when the study has
+ *  one, else a NIfTI cube through loadDmi, else DICOM through loadSpectraCube.
+ *  Both NIfTI routes also yield a collapsed 3D base image. */
 export async function loadRepetition(
   g: ClassifiedStudy,
   sname: string,
   files: File[],
-): Promise<{ cube: SpectraCube; base?: AnatomicalVolume }> {
+): Promise<{ cube: SpectraCube; base?: AnatomicalVolume; warning?: string }> {
   const first = files[0];
   if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
-    // Prefer the NIfTI-MRS companion when the study ships one. It
-    // carries the FID plus its own spectral axis, so the standard
-    // transform gives the standard descending ppm axis and nothing
-    // has to know how the producer oriented its spectrum. The sidecars
-    // then only add what the companion lacks, and may be missing.
+    // NIfTI-MRS describes its own axis, so it wins over a frequency-domain
+    // <Series>.nii.gz and its .grid.json: both describe the same samples.
     const folder = repetitionFolder(first);
-    const mrs = g.niftiMrs.get(sname)?.find((cf) => repetitionFolder(cf.file) === folder)?.file;
+    const inFolder = (cf: { file: File }) => repetitionFolder(cf.file) === folder;
+    const mrs = g.niftiMrs.get(sname)?.find(inFolder)?.file;
     const h = mrs ? await readNiftiMrsHeader(mrs) : null;
-    let meta = await spectralMetaForSeries(g, sname, !h);
-    let source = first;
     if (mrs && h) {
-      source = mrs;
-      meta = {
-        ...meta,
-        spectralWidthHz: 1e9 / h.dwelltimeNs,
-        spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
-        isTimeDomain: true,
-        ppmIncreasesWithIndex: false,
-        nucleus: h.nucleus ?? meta.nucleus,
-      };
-      console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
+      const siblings = [...g.niftiMrs.values()].flat().filter(inFolder);
+      const grid = parentGrid(h, await Promise.all(siblings.map((cf) => readNiftiMrsHeader(cf.file))));
+      const { cube, baseImage, baseName, warning } = await loadNiftiMrs(mrs, grid, sname);
+      return { cube, base: { name: baseName, niftiFile: baseImage }, warning };
     }
-    const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
+    if (first === mrs) throw new Error(`${sname}: ${first.name} has no NIfTI-MRS spectral axis`);
+    const meta = await spectralMetaForSeries(g, sname);
+    const { cube, baseImage, baseName } = await loadDmi(first, meta, sname);
     return { cube, base: { name: baseName, niftiFile: baseImage } };
   }
   return { cube: await loadSpectraCube(files, sname) };

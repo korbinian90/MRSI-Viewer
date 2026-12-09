@@ -33,7 +33,7 @@
   } from "./ingest/b0Display";
   import { fieldMapFromB0Reference } from "./ingest/b0Reference";
   import type { PpmBand } from "./ingest/bandMap";
-  import { readNiftiMrsHeader } from "./ingest/dmi";
+  import { readNiftiMrsHeader } from "./ingest/niftiMrs";
   import {
     drawnAffine,
     firstScalarVolume,
