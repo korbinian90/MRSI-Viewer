@@ -934,6 +934,9 @@ describe("FIRE DICOMs are classified by their tags", () => {
       expect(unitMapName("CRLB", "tCho_crlb_walrus | tag", "1")).toBe("tCho_crlb_walrus");
       expect(unitMapName("SD", "NAA_sd | tag", "1")).toBe("NAA_sd");
       expect(unitMapName("Ratios", "tCho/tCr | tag", "1")).toBe("tCho/tCr");
+      expect(unitMapName("CRLB", "tCho_CRLB_walrus | tag", "1")).toBe("tCho_crlb_walrus");
+      expect(unitMapName("CRLB", "m-Ins | tag", "1")).toBe("m-Ins_crlb");
+      expect(unitMapName("CRLB", "Deep-CRT-MRSI-dev", "1")).toBe("CRLB 1");
     });
   });
 

@@ -9,6 +9,7 @@
 // reconstruction turns the slash of a ratio map ("NAA/tCr") into a directory.
 
 import { isB0ReferenceName } from "./b0Reference";
+import { versionFromImageComments } from "./provenance";
 import { repetitionFolder } from "./repetitions";
 import { COMPLEX_DATATYPES, parseNifti1Header, readNiftiHeadBuffer } from "./nifti";
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
@@ -136,18 +137,18 @@ const PIPELINE_MAP_NAME = new RegExp(
 type UnitSeries = "Amplitudes" | "Ratios" | "SD" | "CRLB";
 const UNIT_SERIES = /^(Amplitudes|Ratios|SD|CRLB)$/;
 
-/** A map name as the unit series' ImageComments give it: "tCho", "tCho/tCr", "GABA+_crlb". */
-const UNIT_MAP_FIELD = /^[A-Za-z0-9+]+(?:[/_][A-Za-z0-9+]+)*$/;
-
 /** The map an object of a unit series holds: the first field of its ImageComments
- *  ("tCho/tCr | ..."), with the kind's token where the field lacks it. Without a
- *  map name there (only the pipeline's tag or version) the object is named by its
- *  own id: objects with their own scaling are never stacked into one volume. */
+ *  ("tCho/tCr | <tag> | <version>"), its kind token in lower case and added where the
+ *  field lacks it. Without a map name there (a field with spaces is the pipeline's tag,
+ *  a lone field its version) the object is named by its own id: objects with their own
+ *  scaling are never stacked into one volume. */
 export function unitMapName(unit: UnitSeries, comments: string | undefined, objectId: string): string {
-  const name = (comments ?? "").split("|")[0].trim();
-  if (!UNIT_MAP_FIELD.test(name)) return `${unit} ${objectId}`;
-  if (unit === "CRLB" && !/_crlb(?:_|$)/i.test(name)) return `${name}_crlb`;
-  if (unit === "SD" && !/_sd(?:_|$)/i.test(name)) return `${name}_sd`;
+  const fields = (comments ?? "").split("|").map((f) => f.trim());
+  const field = fields[0];
+  if (fields.length < 2 || !field || /\s/.test(field) || versionFromImageComments(field)) return `${unit} ${objectId}`;
+  const name = field.replace(/_(crlb|sd)(?=_|$)/gi, (m) => m.toLowerCase());
+  if (unit === "CRLB" && !/_crlb(?:_|$)/.test(name)) return `${name}_crlb`;
+  if (unit === "SD" && !/_sd(?:_|$)/.test(name)) return `${name}_sd`;
   return name;
 }
 
