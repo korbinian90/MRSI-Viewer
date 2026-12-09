@@ -145,17 +145,16 @@ describe("readRoi", () => {
     let live = true;
     const r = roiSink();
     const voxels: Vec3[] = Array.from({ length: 20 }, (_, i) => [i % 3, 0, 0]);
-    const slow: PickReaders = {
+    // A new pick arrives while the first batch is read.
+    const superseding: PickReaders = {
       ...readers,
       voxel: async (_c, x) => {
+        live = false;
         await new Promise((res) => setTimeout(res, 0));
         return voxelValue(x);
       },
     };
-    const read = readRoi(voxels, state([cube()], ["Spectra"]), slow, r.sink, () => live);
-    await new Promise((res) => setTimeout(res, 5));
-    live = false;
-    await read;
+    await readRoi(voxels, state([cube()], ["Spectra"]), superseding, r.sink, () => live);
     expect(r.got.traces).toBeUndefined();
     expect(r.got.progress.length).toBeLessThan(4);
   });
