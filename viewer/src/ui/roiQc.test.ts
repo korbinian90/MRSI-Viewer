@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LcmodelVoxelQuality } from "../ingest/lcmodelStudy";
 import { LCMODEL_CRITERIA, mapCriterionSource, roiQcTable, type QcCriterionSource } from "./roiQc";
-import { lcmodelQcTable, qcMapSet, type QcQuantity, type QcTable, type QcValue } from "./voxelQc";
+import { lcmodelQcTable, QC_QUANTITIES, qcMapSet, type QcQuantity, type QcTable, type QcValue } from "./voxelQc";
 
 const v = (value: number, unit = ""): QcValue => ({ value, unit });
 
@@ -13,12 +13,11 @@ function voxel(
 ): QcTable {
   return {
     rows: Object.entries(rows).map(([met, [amp, u]]) => {
-      const values: Record<QcQuantity, QcValue | null> = {
-        amp: amp === null ? null : v(amp),
-        ratio: null,
-        crlb: null,
-        sd: null,
-      };
+      const values = Object.fromEntries(QC_QUANTITIES.map((q) => [q, null])) as unknown as Record<
+        QcQuantity,
+        QcValue | null
+      >;
+      values.amp = amp === null ? null : v(amp);
       values[unc] = u === null ? null : v(u, "%");
       return { met, values };
     }),

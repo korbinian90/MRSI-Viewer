@@ -73,7 +73,11 @@ export function roiQcTable(
   const cells = new Map<string, { values: Record<QcQuantity, QcValue[]>; n: number }>();
   for (const t of [first, ...kept])
     for (const row of t.rows)
-      if (!cells.has(row.met)) cells.set(row.met, { values: { amp: [], ratio: [], crlb: [], sd: [] }, n: 0 });
+      if (!cells.has(row.met))
+        cells.set(row.met, {
+          values: Object.fromEntries(QC_QUANTITIES.map((q) => [q, []])) as unknown as Record<QcQuantity, QcValue[]>,
+          n: 0,
+        });
   for (const t of kept)
     for (const row of t.rows) {
       if (!hasValue(row) || !passes(t, row, source, limits)) continue;
@@ -85,12 +89,10 @@ export function roiQcTable(
   return {
     rows: [...cells].map(([met, c]) => ({
       met,
-      values: {
-        amp: stat(c.values.amp),
-        ratio: stat(c.values.ratio),
-        crlb: stat(c.values.crlb),
-        sd: stat(c.values.sd),
-      },
+      values: Object.fromEntries(QC_QUANTITIES.map((q) => [q, stat(c.values[q])])) as Record<
+        QcQuantity,
+        QcValue | null
+      >,
       n: c.n,
     })),
     columns: first.columns,
