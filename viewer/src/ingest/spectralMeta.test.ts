@@ -24,6 +24,11 @@ describe("spectralMetaFrom", () => {
     expect(d.fovMm).toBeUndefined();
   });
 
+  it("puts a 31P study without a reference on PCr", () => {
+    const d = spectralMetaFrom(GRID_7T, { larmor_frequency_hz: 49888344, nucleus: "31P" }, "Spectra");
+    expect(d).toMatchObject({ nucleus: "31P", referencePpm: 0, assumedReference: true });
+  });
+
   it("lets a 2H study override every axis field", () => {
     const d = spectralMetaFrom(
       null,

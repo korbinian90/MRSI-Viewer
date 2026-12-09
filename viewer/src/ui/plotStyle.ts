@@ -1,7 +1,7 @@
 // The look of the spectrum plot, shared by the canvas (Spectrum.svelte) and
 // the SVG export (spectrumSvg.ts).
 
-import { DEUTERIUM_PEAKS, type Nucleus } from "../ingest/nucleus";
+import { DEUTERIUM_PEAKS, PHOSPHORUS_PEAKS, type Nucleus } from "../ingest/nucleus";
 import type { PlotTrace } from "./plotData";
 
 export type Theme = "dark" | "light";
@@ -27,7 +27,7 @@ export const METABOLITE_REFS: readonly PeakMarker[] = [
 
 /** The reference lines REFS draws for a study of `nucleus`. */
 export function peakMarkers(nucleus: Nucleus): readonly PeakMarker[] {
-  return nucleus === "2H" ? DEUTERIUM_PEAKS : METABOLITE_REFS;
+  return nucleus === "2H" ? DEUTERIUM_PEAKS : nucleus === "31P" ? PHOSPHORUS_PEAKS : METABOLITE_REFS;
 }
 
 export const PLOT_COLOURS: Record<

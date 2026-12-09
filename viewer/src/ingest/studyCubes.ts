@@ -4,6 +4,7 @@
 
 import type { AnatomicalVolume } from "./anatomical";
 import { B0_REFERENCE } from "./b0Reference";
+import { channelSeriesName, combineChannels } from "./channels";
 import type { ClassifiedStudy } from "./classify";
 import { loadDmi, type DmiSidecar } from "./dmi";
 import { loadLcmodelStudy, type LcmodelStudyLoad } from "./lcmodelStudy";
@@ -35,9 +36,17 @@ export async function loadSeriesCubes(g: ClassifiedStudy): Promise<{
   const grid = (c: SpectraCube) => `${c.shape}|${Array.from(c.voxelToRasMm ?? [], (v) => v.toFixed(3))}`;
   // Part1's spectral maps inflate to hundreds of MB each, so they load one at a time.
   let specMapTurn: Promise<unknown> = Promise.resolve();
+  /** A series and one series per receive channel, each on the same repetitions. */
+  const withChannels = (series: Series, channels: SpectraCube[][] | undefined): Series[] => {
+    if (!channels) return [series];
+    return channels.map((cubes, i) => {
+      const name = channelSeriesName(series.name, i + 1);
+      return { ...series, name, cubes: cubes.map((c) => ({ ...c, name })), bases: [] };
+    });
+  };
   const results = await Promise.all(
     [...g.spectra.entries(), ...(g.b0Reference.length > 0 ? [[B0_REFERENCE, g.b0Reference] as const] : [])].map(
-      async ([name, files]): Promise<Series | null> => {
+      async ([name, files]): Promise<Series[]> => {
         try {
           // Part1's spectral maps: a real and an imaginary file with the ppm axis in the header.
           const real = files.find((cf) => cf.specmapPart === "real");
@@ -45,9 +54,25 @@ export async function loadSeriesCubes(g: ClassifiedStudy): Promise<{
             const imag = files.find((cf) => cf.specmapPart === "imag")?.file ?? null;
             const turn = specMapTurn.then(() => loadSpecMap(real.file, imag, name, real.larmorHz ?? null));
             specMapTurn = turn.catch(() => undefined);
-            return { name, cubes: [await turn], keys: [null], times: [null], bases: [] };
+            return [{ name, cubes: [await turn], keys: [null], times: [null], bases: [] }];
           }
           const split = await splitRepetitions(files.map((cf) => cf.file));
+          if (split.channels) {
+            const channels = await Promise.all(split.channels.map((group) => loadSpectraCube(group, name)));
+            const series = { name, cubes: [channels[0]], keys: split.keys, times: split.times, bases: [] };
+            try {
+              series.cubes = [(await combineChannels(channels, name)).cube];
+            } catch (e: unknown) {
+              warnings.push(`${name}: ${e instanceof Error ? e.message : e}; the series shows channel 1.`);
+            }
+            return [
+              series,
+              ...withChannels(
+                series,
+                channels.map((c) => [c]),
+              ),
+            ];
+          }
           const loads = await Promise.all(split.groups.map((group) => loadRepetition(g, name, group)));
           if (split.warning) warnings.push(`${name}: ${split.warning}`);
           for (const w of new Set(loads.map((l) => l.warning))) if (w) warnings.push(w);
@@ -55,26 +80,39 @@ export async function loadSeriesCubes(g: ClassifiedStudy): Promise<{
           // The time course reads every repetition at one voxel index.
           if (cubes.some((c) => grid(c) !== grid(cubes[0]))) {
             warnings.push(`${name}: the repetitions differ in grid; only the first is shown.`);
-            return {
+            const first = {
               name,
               cubes: [cubes[0]],
               keys: [split.keys[0]],
               times: [split.times[0]],
               bases: [loads[0].base],
             };
+            return [
+              first,
+              ...withChannels(
+                first,
+                loads[0].channels?.map((c) => [c]),
+              ),
+            ];
           }
           const bases = loads.map(({ base }, i) =>
             base && loads.length > 1 ? { ...base, name: `${base.name} #${split.keys[i]}` } : base,
           );
-          return { name, cubes, keys: split.keys, times: split.times, bases };
+          const series = { name, cubes, keys: split.keys, times: split.times, bases };
+          const n = loads[0].channels?.length ?? 0;
+          const channels =
+            n > 0 && loads.every((l) => l.channels?.length === n)
+              ? Array.from({ length: n }, (_, k) => loads.map((l) => l.channels![k]))
+              : undefined;
+          return [series, ...withChannels(series, channels)];
         } catch (e: unknown) {
           console.warn(`spectra load failed for ${name}:`, e);
-          return null;
+          return [];
         }
       },
     ),
   );
-  const series = results.filter((r) => r !== null);
+  const series = results.flat();
   const keys = studyRepetitions(series.map((s) => s.keys));
   const longest = series.reduce<Series | null>((a, s) => (!a || s.cubes.length > a.cubes.length ? s : a), null);
   const withBase = series.find((s) => s.bases.some((b) => b));
@@ -94,7 +132,7 @@ export async function loadRepetition(
   g: ClassifiedStudy,
   sname: string,
   files: File[],
-): Promise<{ cube: SpectraCube; base?: AnatomicalVolume; warning?: string }> {
+): Promise<{ cube: SpectraCube; base?: AnatomicalVolume; warning?: string; channels?: SpectraCube[] }> {
   const first = files[0];
   if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
     // NIfTI-MRS describes its own axis, so it wins over a frequency-domain
@@ -106,8 +144,8 @@ export async function loadRepetition(
     if (mrs && h) {
       const siblings = [...g.niftiMrs.values()].flat().filter(inFolder);
       const grid = parentGrid(h, await Promise.all(siblings.map((cf) => readNiftiMrsHeader(cf.file))));
-      const { cube, baseImage, baseName, warning } = await loadNiftiMrs(mrs, grid, sname);
-      return { cube, base: { name: baseName, niftiFile: baseImage }, warning };
+      const { cube, baseImage, baseName, warning, channels } = await loadNiftiMrs(mrs, grid, sname);
+      return { cube, base: { name: baseName, niftiFile: baseImage }, warning, channels };
     }
     if (first === mrs) throw new Error(`${sname}: ${first.name} has no NIfTI-MRS spectral axis`);
     const meta = await spectralMetaForSeries(g, sname);

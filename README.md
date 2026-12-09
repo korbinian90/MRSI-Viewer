@@ -59,6 +59,10 @@ npm run typecheck    # TypeScript only
   layouts with LCModel `.coord` files per voxel.
 - **Deuterium metabolic imaging (2H MRSI)** as a complex NIfTI cube with a JSON sidecar holding
   the spectral metadata, as written by [MRSI.jl](https://github.com/korbinian90/MRSI.jl).
+- **Phosphorus MRSI (31P)** as Siemens enhanced spectroscopy DICOM or NIfTI-MRS: the ppm axis puts
+  PCr at 0 ppm, the plot opens on +10 to -20 ppm with the 31P peaks marked. Spectra written per
+  receive channel (one DICOM object per coil element, or NIfTI-MRS `dim_5` `DIM_COIL`) show
+  combined, with each channel selectable in the series menu.
 
 **How files are recognised.** The viewer reads the outputs of the pipelines above; it is not a
 general reader for any vendor's or pipeline's MRSI data.

@@ -8,6 +8,7 @@
 // is the second channel: dashed baselines, long-dashed fitted windows, dotted
 // residuals.
 
+import { channelOf } from "../ingest/channels";
 import { rotatedProjection } from "../ingest/spectralMath";
 import {
   DENOISED_SPECTRA,
@@ -126,26 +127,35 @@ export function spectrumCatalog(names: Iterable<string>, fitterLabels: Record<Fi
     .sort((a, b) => spectrumRank(a) - spectrumRank(b) || a.localeCompare(b));
   const fullOf = (v: Variant) => spectra.find((n) => isPlainSpectra(n) && variantOf(n) === v && !fitterOf(n));
 
+  const combined = new Set(spectra.filter((n) => channelOf(n) !== null).map((n) => n.replace(/_ch\d+/, "")));
+  let slot = 0;
   const items: SeriesItem[] = spectra.map((name, i) => {
     const variant = variantOf(name);
+    const channel = channelOf(name);
     let label = name;
     let short = name;
+    let group = "Spectra";
     if (name === DENOISED_SPECTRA) [label, short] = ["Spectrum (denoised)", "denoised"];
+    else if (channel !== null) [label, short, group] = [`Channel ${channel}`, `ch ${channel}`, "Channels"];
+    else if (combined.has(name)) [label, short] = ["Spectrum (channels combined)", "combined"];
     else if (isPlainSpectra(name)) {
       // The unsuppressed spectrum is the raw one: no lipid removal, no B0 correction.
       short = variant === "raw" ? "raw" : VARIANT_LABELS[variant];
       label = spectra.length > 1 ? `Spectrum (${short})` : "Spectrum";
     }
+    // Channels take the categorical slots in channel order; the other spectra the spectrum slots.
+    const colour =
+      channel !== null ? SLOT[(channel - 1) % SLOT.length] : i === 0 ? INK : (SPECTRUM_SLOTS[slot++] ?? NEUTRAL);
     return {
       key: name,
       kind: "spectrum",
       variant,
       fitter: fitterOf(name),
       label,
-      group: "Spectra",
+      group,
       short,
       cube: name,
-      colour: i === 0 ? INK : (SPECTRUM_SLOTS[i - 1] ?? NEUTRAL),
+      colour,
       dash: DASH.spectrum,
       width: WIDTH.spectrum,
     };

@@ -1,5 +1,5 @@
 import type { DmiSidecar } from "./dmi";
-import { HDO_PPM, parseNucleus } from "./nucleus";
+import { defaultReferencePpm, parseNucleus } from "./nucleus";
 
 type Json = Record<string, unknown>;
 
@@ -94,8 +94,8 @@ export function spectralMetaFields(grid: unknown, meta: unknown): DmiSidecar {
   if (fov !== undefined) d.fovMm = fov;
   const nucleus = parseNucleus(m.nucleus ?? m.ResonantNucleus);
   if (nucleus) d.nucleus = nucleus;
-  if (nucleus === "2H" && peakPpm === undefined && refPpm === undefined) {
-    d.referencePpm = HDO_PPM;
+  if (nucleus && nucleus !== "1H" && peakPpm === undefined && refPpm === undefined) {
+    d.referencePpm = defaultReferencePpm(nucleus);
     d.assumedReference = true;
   }
   return d;

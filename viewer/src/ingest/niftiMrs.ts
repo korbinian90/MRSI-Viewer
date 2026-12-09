@@ -15,6 +15,7 @@
 // `.grid.json` would.
 
 import { invertAffine4 } from "./affine";
+import { combineChannels } from "./channels";
 import {
   COMPLEX_DATATYPES,
   float32At,
@@ -25,7 +26,7 @@ import {
   readNiftiHeadBuffer,
   type NiftiHeader,
 } from "./nifti";
-import { HDO_PPM, parseNucleus, type Nucleus } from "./nucleus";
+import { defaultReferencePpm, parseNucleus, type Nucleus } from "./nucleus";
 import type { NiftiMrsProvenance } from "./provenance";
 import type { SpectraCube } from "./spectra";
 
@@ -42,11 +43,8 @@ export interface NiftiMrsHeader extends NiftiMrsProvenance {
   assumedCarrier: boolean;
   /** RxOffset in ppm: where the centre bin sits relative to the carrier. */
   rxOffsetPpm: number;
-}
-
-/** The carrier ppm a file without SpecFreqChemShift is put on. */
-function defaultCarrierPpm(nucleus: Nucleus | undefined): number {
-  return nucleus === "2H" ? HDO_PPM : 4.7;
+  /** True when dimension 5 holds the receive channels (dim_5 DIM_COIL). */
+  coils?: boolean;
 }
 
 const NIFTI_MRS_ECODE = 44;
@@ -95,9 +93,10 @@ function headerFrom(buf: ArrayBuffer): NiftiMrsHeader | null {
     dwelltimeNs: dwell * 1e9,
     points,
     nucleus,
-    carrierPpm: carrier ?? defaultCarrierPpm(nucleus),
+    carrierPpm: carrier ?? defaultReferencePpm(nucleus),
     assumedCarrier: carrier === undefined,
     rxOffsetPpm: num(j.RxOffset) ?? 0,
+    coils: j.dim_5 === "DIM_COIL" || undefined,
     processingApplied: Array.isArray(j.ProcessingApplied) ? j.ProcessingApplied : undefined,
     conversionMethod: typeof j.ConversionMethod === "string" ? j.ConversionMethod : undefined,
     softwareVersions: typeof j.SoftwareVersions === "string" ? j.SoftwareVersions : undefined,
@@ -183,6 +182,8 @@ export interface NiftiMrsLoad {
   /** Set when the file holds more than one spectrum per voxel (coils,
    *  averages, dynamics) and only the first was read. */
   warning?: string;
+  /** The receive channels when dimension 5 holds them; `cube` then combines them. */
+  channels?: SpectraCube[];
 }
 
 /** The first `n` complex samples of the data as interleaved float32, from
@@ -209,28 +210,29 @@ export async function loadNiftiMrs(file: File, grid: ParentGrid, name: string): 
   if (!COMPLEX_DATATYPES.has(h.datatype)) {
     throw new Error(`${name}: NIfTI-MRS data must be complex, got datatype ${h.datatype}`);
   }
-  const [, X, Y, Z, T] = h.dims.map((d) => Math.max(1, d));
+  const [, X, Y, Z, T, C] = h.dims.map((d) => Math.max(1, d));
   const higher = h.dims.slice(5, 1 + h.dims[0]).reduce((p, d) => p * Math.max(1, d), 1);
+  // Receive channels in dimension 5, and nothing beyond it, load as channels.
+  const coils = mrs.coils && h.dims[0] >= 5 && C > 1 && higher === C ? C : 1;
   const V = X * Y * Z;
-  const src = complexSamples(buf, h, V * T);
+  const src = complexSamples(buf, h, V * T * coils);
 
-  // Voxel-contiguous FIDs, which voxelSpectrum transforms one voxel at a time,
-  // and the total signal per voxel for the base image.
-  const out = new Float32Array(V * T * 2);
-  const total = new Float32Array(V);
-  for (let t = 0; t < T; t++) {
-    for (let v = 0; v < V; v++) {
-      const re = src[(t * V + v) * 2];
-      const im = src[(t * V + v) * 2 + 1];
-      out[(v * T + t) * 2] = re;
-      out[(v * T + t) * 2 + 1] = im;
-      total[v] += Math.sqrt(re * re + im * im);
+  // Voxel-contiguous FIDs per channel, which voxelSpectrum transforms one voxel at a time.
+  const fids = Array.from({ length: coils }, (_, c) => {
+    const out = new Float32Array(V * T * 2);
+    const at = c * V * T;
+    for (let t = 0; t < T; t++) {
+      for (let v = 0; v < V; v++) {
+        out[(v * T + t) * 2] = src[(at + t * V + v) * 2];
+        out[(v * T + t) * 2 + 1] = src[(at + t * V + v) * 2 + 1];
+      }
     }
-  }
+    return out;
+  });
 
   const aff = h.affine;
-  const cube: SpectraCube = {
-    name,
+  const cubeOf = (samples: Float32Array, cname: string): SpectraCube => ({
+    name: cname,
     shape: [X, Y, Z, T],
     grid: {
       signal_length: grid.signalLength,
@@ -240,7 +242,7 @@ export async function loadNiftiMrs(file: File, grid: ParentGrid, name: string): 
     },
     spectrometerFrequencyMhz: mrs.spectrometerFrequencyMhz,
     referencePpm: grid.centrePpm,
-    assumedReference: mrs.assumedCarrier && mrs.nucleus === "2H" ? true : undefined,
+    assumedReference: mrs.assumedCarrier && mrs.nucleus !== undefined && mrs.nucleus !== "1H" ? true : undefined,
     nucleus: mrs.nucleus,
     spectralWidthHz: 1e9 / grid.dwelltimeNs,
     isTimeDomain: true,
@@ -249,11 +251,25 @@ export async function loadNiftiMrs(file: File, grid: ParentGrid, name: string): 
     imagSign: -1,
     voxelToRasMm: aff,
     rasMmToVoxel: invertAffine4(aff),
-    file: new File([out.buffer], `${name}.f32`),
+    file: new File([samples.buffer as ArrayBuffer], `${cname}.f32`),
     dataOffset: 0,
-  };
+  });
+  const channels = coils > 1 ? fids.map((f, c) => cubeOf(f, `${name} channel ${c + 1}`)) : undefined;
+  const { cube, samples } = channels
+    ? await combineChannels(channels, name)
+    : { cube: cubeOf(fids[0], name), samples: fids[0] };
+
+  // The total signal per voxel for the base image.
+  const total = new Float32Array(V);
+  for (let v = 0; v < V; v++) {
+    let sum = 0;
+    for (let t = 0; t < T; t++) sum += Math.hypot(samples[(v * T + t) * 2], samples[(v * T + t) * 2 + 1]);
+    total[v] = sum;
+  }
   const baseImage = float32NiftiFile(total, [X, Y, Z], aff, `${name}_signal`);
   const warning =
-    higher > 1 ? `${name}: ${higher} spectra per voxel (coils, averages or dynamics); showing the first.` : undefined;
-  return { cube, baseImage, baseName: `${name}_signal`, warning };
+    higher > coils
+      ? `${name}: ${higher} spectra per voxel (coils, averages or dynamics); showing the first.`
+      : undefined;
+  return { cube, baseImage, baseName: `${name}_signal`, warning, channels };
 }

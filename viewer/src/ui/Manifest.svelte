@@ -12,6 +12,7 @@
     unused,
     nucleus,
     repCount,
+    channels,
   }: {
     study: ClassifiedStudy;
     /** Spectra cubes loaded. */
@@ -22,6 +23,8 @@
     unused: number;
     nucleus: Nucleus;
     repCount: number;
+    /** Receive channels the spectra load as series of their own; 0 for none. */
+    channels: number;
   } = $props();
 </script>
 
@@ -60,8 +63,12 @@
         <li class="alert">{summarise(lcmodel.notes)}</li>
       {/if}
     {/if}
-    {#if nucleus === "2H" || repCount > 1}
-      <li>{nucleus}{repCount > 1 ? `, ${repCount} repetitions` : ""}</li>
+    {#if nucleus !== "1H" || repCount > 1 || channels > 0}
+      <li>
+        {nucleus}{repCount > 1 ? `, ${repCount} repetitions` : ""}{channels > 0
+          ? `, ${channels} receive channels (combined, and each under Channels)`
+          : ""}
+      </li>
     {/if}
     {#if unused > 0}
       <li class="alert">

@@ -3,6 +3,7 @@
 // repetition is one Enhanced MR Spectroscopy object; offline, one `rep_<n>`
 // folder of the run.
 
+import type { DataSet } from "dicom-parser";
 import { parseDicomHead } from "./dicomHead";
 
 export interface Repetitions {
@@ -15,6 +16,10 @@ export interface Repetitions {
   times: (number | null)[];
   /** Why the order is a guess, when it is. */
   warning?: string;
+  /** Set when the objects are the receive channels of one acquisition, not
+   *  repetitions: their files, in channel order. `groups` then holds one
+   *  repetition with every file. */
+  channels?: File[][];
 }
 
 const ENHANCED_MRS = "1.2.840.10008.5.1.4.1.1.4.2";
@@ -63,6 +68,12 @@ export function dicomSeconds(dt?: string, da?: string, tm?: string): number {
   return Date.UTC(+y, +mo - 1, +d, +h, +mi) / 1000 + parseFloat(sec);
 }
 
+/** The elements a multi-element receive coil lists in the shared functional groups; 0 for none. */
+function coilElements(ds: DataSet): number {
+  const coil = ds.elements["x52009229"]?.items?.[0]?.dataSet?.elements["x00189042"]?.items?.[0]?.dataSet;
+  return coil?.elements["x00189045"]?.items?.length ?? 0;
+}
+
 const distinct = (v: number[]) => v.every(Number.isFinite) && new Set(v).size === v.length;
 
 /**
@@ -92,6 +103,18 @@ export async function splitRepetitions(files: File[]): Promise<Repetitions> {
     dicomSeconds(ds!.string("x0008002a"), ds!.string("x00080022"), ds!.string("x00080032")),
   );
   const content = heads.map((ds) => dicomSeconds(undefined, ds!.string("x00080023"), ds!.string("x00080033")));
+  // One object per element of the receive coil, all of one acquisition and time: channels.
+  const same = (v: number[]) => new Set(v.map(String)).size === 1;
+  if (same(acq) && same(acquired) && same(content) && heads.every((ds) => coilElements(ds!) === files.length)) {
+    const instance = heads.map((ds) => parseInt(ds!.string("x00200013") ?? "", 10));
+    const order = files.map((_, i) => i);
+    order.sort((a, b) =>
+      distinct(instance)
+        ? instance[a] - instance[b]
+        : files[a].name.localeCompare(files[b].name, undefined, { numeric: true }),
+    );
+    return { ...one, channels: order.map((i) => [files[i]]) };
+  }
   // The scanner reconstruction writes one AcquisitionDateTime for all repetitions of the
   // spectra; only their ContentTime differs.
   const time = distinct(acquired) ? acquired : distinct(content) ? content : null;

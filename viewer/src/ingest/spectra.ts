@@ -17,7 +17,7 @@ import { fftInPlace, fftshift } from "./fft";
 import { gridAffine, multiFrameAffine, sliceGeometry, sortAlongNormal } from "./dicomGeometry";
 import { firstFrameSdiXml, parseDicomBytes, parseDicomHead, parseIsmrmrdMeta } from "./dicomHead";
 import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN, seriesNameOf } from "./variants";
-import { HDO_PPM, parseNucleus, type Nucleus } from "./nucleus";
+import { defaultReferencePpm, parseNucleus, type Nucleus } from "./nucleus";
 
 /** Spectral-axis metadata of a `*.grid.json` sidecar. */
 export interface SpectralGrid {
@@ -229,8 +229,9 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
     const dwelltime_ns = parseInt(csa.get("RealDwellTime")?.items[0] || "360000", 10);
     const spectralWidthHz = 1e9 / dwelltime_ns;
     const spectrometerFrequencyMhz = parseFloat(csa.get("ImagingFrequency")?.items[0] || "297.143617");
-    const referencePpm = 4.7;
     const nucleus = parseNucleus(csa.get("ImagedNucleus")?.items[0]);
+    const referencePpm = defaultReferencePpm(nucleus);
+    const assumedReference = nucleus !== undefined && nucleus !== "1H" ? true : undefined;
     const signalDomain = (csa.get("SignalDomainColumns")?.items[0] || "").trim().toUpperCase();
     const isTimeDomain = signalDomain === "TIME";
 
@@ -322,6 +323,7 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
       grid,
       spectrometerFrequencyMhz,
       referencePpm,
+      assumedReference,
       nucleus,
       spectralWidthHz,
       isTimeDomain,
@@ -357,9 +359,10 @@ export async function loadSpectraCube(filesOrFile: File | File[], name?: string)
     const spectrometerFrequencyMhz = ds.double("x00189098") ?? NaN;
     const nucleus = parseNucleus(ds.string("x00189100"));
     // 2H series of the scanner reconstruction record a reference of 0: HDO sits on the carrier.
+    // A 31P series records 0 for PCr on the carrier, which is the reference it means.
     const recorded = ds.double("x00189053");
-    const assumedReference = nucleus === "2H" && !recorded;
-    const referencePpm = assumedReference ? HDO_PPM : (recorded ?? 4.7);
+    const assumedReference = (nucleus === "2H" && !recorded) || (nucleus === "31P" && recorded === undefined);
+    const referencePpm = assumedReference ? defaultReferencePpm(nucleus) : (recorded ?? 4.7);
     const signalDomain = (ds.string("x00289003") ?? "").trim().toUpperCase();
     const isTimeDomain = signalDomain === "TIME";
 
