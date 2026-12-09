@@ -185,6 +185,17 @@ describe("a pipeline folder in NIfTI-MRS", () => {
     expectSame(ppmAxis(cubes.get("Fits")!), ppmAxis((await cubesOf(legacyFolder("l2"))).get("Fits")!), 1e-5);
   });
 
+  it("loads a repetition written only as NIfTI-MRS beside one in the legacy format", async () => {
+    const { reps, keys } = await loadSeriesCubes(
+      group(await classify([...legacyFolder("run/rep_1"), ...mrsFolder("run/rep_2")])),
+    );
+    expect(keys).toEqual([1, 2]);
+    const [legacy, mrs] = reps.get("Fits")!;
+    expectSame(ppmAxis(mrs!), ppmAxis(legacy!), 1e-5);
+    const [a, b] = [await voxelSpectrum(mrs!, 1, 0, 0), await voxelSpectrum(legacy!, 1, 0, 0)];
+    expectSame(a.real, b.real, 1e-4);
+  });
+
   it("ignores the copy of the viewer page in the run folder", async () => {
     const files = await classify(mrsFolder("run"));
     expect(files.find((cf) => cf.file.name.endsWith(".html"))?.category).toBe("ignored");
@@ -201,6 +212,7 @@ describe("NIfTI-MRS from other tools", () => {
     offsetHz: number,
     header: Record<string, unknown>,
     extraDims: number[] = [],
+    form: { version?: 1 | 2; littleEndian?: boolean } = {},
   ) {
     const copies = extraDims.reduce((p, d) => p * d, 1);
     const data = new Float32Array(points * copies * 2);
@@ -214,7 +226,8 @@ describe("NIfTI-MRS from other tools", () => {
       }
     }
     return niftiMrsFile({
-      version: 2,
+      version: form.version ?? 2,
+      littleEndian: form.littleEndian,
       dims: [1, 1, 1, points, ...extraDims],
       dwellS,
       header,
@@ -238,6 +251,21 @@ describe("NIfTI-MRS from other tools", () => {
     real.forEach((r, k) => (r > real[top] ? (top = k) : 0));
     expect(Math.abs(axis[top] - (4.65 - 2.7))).toBeLessThan(4000 / 1024 / sf);
     expect(axis[512]).toBeCloseTo(4.65, 6);
+  });
+
+  it("reads big-endian NIfTI-1 and NIfTI-2", async () => {
+    const header = { SpectrometerFrequency: [123.2], SpecFreqChemShift: 4.7 };
+    const spectrumOf = async (file: File) => {
+      const cube = (await cubesOf([file])).get("svs")!;
+      return { axis: ppmAxis(cube), ...(await voxelSpectrum(cube, 0, 0, 0)) };
+    };
+    const little = await spectrumOf(svs(300, 1 / 2000, 150, header));
+    for (const version of [1, 2] as const) {
+      const big = await spectrumOf(svs(300, 1 / 2000, 150, header, [], { version, littleEndian: false }));
+      expectSame(big.axis, little.axis, 1e-5);
+      expectSame(big.real, little.real, 1e-4);
+      expectSame(big.imag, little.imag, 1e-4);
+    }
   });
 
   it("takes the first spectrum of a file with coils and warns", async () => {

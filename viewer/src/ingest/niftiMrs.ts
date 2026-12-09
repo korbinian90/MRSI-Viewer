@@ -57,14 +57,19 @@ const num = (v: unknown): number | undefined => {
 };
 
 /** The JSON of the first code-44 extension, or null. */
-function extensionJson(buf: ArrayBuffer, extensionOffset: number, voxOffset: number): Record<string, unknown> | null {
+function extensionJson(
+  buf: ArrayBuffer,
+  extensionOffset: number,
+  voxOffset: number,
+  little: boolean,
+): Record<string, unknown> | null {
   const dv = new DataView(buf);
   if (buf.byteLength < extensionOffset + 4 || dv.getUint8(extensionOffset) === 0) return null;
   const end = Math.min(voxOffset || buf.byteLength, buf.byteLength);
   let off = extensionOffset + 4;
   while (off + 8 <= end) {
-    const esize = dv.getInt32(off, true);
-    const ecode = dv.getInt32(off + 4, true);
+    const esize = dv.getInt32(off, little);
+    const ecode = dv.getInt32(off + 4, little);
     if (esize < 8) break;
     if (ecode === NIFTI_MRS_ECODE) {
       const bytes = new Uint8Array(buf, off + 8, Math.min(esize - 8, buf.byteLength - off - 8));
@@ -77,7 +82,7 @@ function extensionJson(buf: ArrayBuffer, extensionOffset: number, voxOffset: num
 
 function headerFrom(buf: ArrayBuffer): NiftiMrsHeader | null {
   const h = parseNiftiHeader(buf);
-  const j = extensionJson(buf, h.extensionOffset, h.voxOffset);
+  const j = extensionJson(buf, h.extensionOffset, h.voxOffset, h.little);
   if (!j) return null;
   const f = num(j.SpectrometerFrequency);
   const dwell = h.pixdim[4];

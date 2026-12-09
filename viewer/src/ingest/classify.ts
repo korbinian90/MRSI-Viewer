@@ -538,8 +538,13 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         break;
     }
   }
-  // A series written only as NIfTI-MRS loads from that file.
-  for (const [name, files] of study.niftiMrs) if (!study.spectra.has(name)) study.spectra.set(name, files);
+  // A series, or a repetition of one, written only as NIfTI-MRS loads from that file.
+  for (const [name, files] of study.niftiMrs) {
+    const have = study.spectra.get(name) ?? [];
+    const folders = new Set(have.map((cf) => repetitionFolder(cf.file)));
+    const only = files.filter((cf) => !folders.has(repetitionFolder(cf.file)));
+    if (only.length > 0) study.spectra.set(name, [...have, ...only]);
+  }
   nameImplicitVariant(study);
   study.anatomicals = splitFormats(study.anatomicals);
   study.maps = splitFormats(study.maps);
