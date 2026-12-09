@@ -396,6 +396,8 @@
   let spectralError = $state<string | null>(null);
   /** Intensity window of the spectral overlay, kept apart from the map's. */
   let spectralDataRange = $state<[number, number] | null>(null);
+  /** The spectral overlay the image view has loaded, by name; it trails spectralOverlay while one loads. */
+  let spectralDisplayed = $state<string | null>(null);
   let spectralAutoWindow: [number, number] | null = null;
   let spectralWinLo = $state(0);
   let spectralWinHi = $state(1);
@@ -2278,7 +2280,7 @@
             QC
           </ToggleButton>
         {/if}
-        {#if spectralOn && spectralOverlay && (bandShown || spectralFrame !== null)}
+        {#if spectralOn && spectralOverlay && spectralDisplayed === spectralOverlay.name && (bandShown || spectralFrame !== null)}
           <ToggleButton
             onclick={saveSpectralNifti}
             title="Save the image on screen as NIfTI on the spectral grid: the point shown, or the band area; masked voxels stay NaN"
@@ -2514,6 +2516,7 @@
         onOverlayValue={(value, map) => (mapValue = { map: uncutName(map), value })}
         onOverlayRange={(lo, hi, robustLo, robustHi, name, median) => {
           if (name !== null && name === spectralOverlay?.name) {
+            spectralDisplayed = name;
             // Each spectral point starts from its own window (their ranges differ by orders
             // of magnitude), unless automatic scaling is off.
             const kept: [number, number] | null =
