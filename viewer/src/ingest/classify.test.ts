@@ -285,6 +285,42 @@ describe("classify (Part1 / LCModel layout)", () => {
   });
 });
 
+describe("water-referenced concentration maps of a Part1 run", () => {
+  const run = (json: boolean) =>
+    [
+      "r/maps/Orig_SpatialRegu/NAA_amp_map.nii.gz",
+      "r/maps/Orig_SpatialRegu/NAA_iu_map.nii.gz",
+      "r/maps/Orig_SpatialRegu/NAA_mM_map.nii.gz",
+      "r/maps/WaterReference/Water_amp_map.nii.gz",
+      "r/maps/WaterReference/molal_valid_map.nii.gz",
+      ...(json ? ["r/maps/WaterReference/water_scaling.json"] : []),
+    ].map((p) => makeFile(p.split("/").pop()!, p));
+
+  it("reads both map kinds, the water reference's maps and water_scaling.json into the run", async () => {
+    const classified = await classify(run(true));
+    expect(classified.map((c) => c.category)).toEqual([
+      "map-nifti",
+      "map-nifti",
+      "map-nifti",
+      "map-nifti",
+      "map-nifti",
+      "water-scaling",
+    ]);
+    const g = group(classified);
+    expect([...g.maps.keys()].sort()).toEqual(["NAA", "NAA_iu", "NAA_mM", "Water_amp_map", "molal_valid_map"]);
+    expect(g.waterScaling?.file.name).toBe("water_scaling.json");
+    // Not the study meta.json, which the study does not have.
+    expect(g.metaJson).toBeNull();
+    expect(groupFilesByStudy(classified).map((p) => p.name)).toEqual(["r"]);
+  });
+
+  it("reads a run without water_scaling.json as before", async () => {
+    const g = group(await classify(run(false)));
+    expect(g.waterScaling).toBeNull();
+    expect(g.maps.size).toBe(5);
+  });
+});
+
 describe("stripProtocol", () => {
   const P = "csi_fid_SampleCrt_Prev1_02Test15_WatSupp";
 

@@ -3,6 +3,7 @@ import {
   fmtBand,
   fmtBandValue,
   fmtGain,
+  fmtMapReading,
   fmtMapValue,
   fmtMm,
   fmtRepetition,
@@ -138,5 +139,22 @@ describe("padCount", () => {
 
   it("leaves a number wider than the widest as it is", () => {
     expect(padCount(123, 9)).toBe("123");
+  });
+});
+
+describe("fmtMapReading", () => {
+  it("adds the unit of a concentration map and reads its zero as undefined", () => {
+    expect(fmtMapReading(8.25, "NAA_mM_walrus_spreg")).toBe("8.25 mmol/kg");
+    expect(fmtMapReading(12.5, "NAA_iu_walrus")).toBe("12.5 i.u.");
+    expect(fmtMapReading(0, "NAA_mM_walrus")).toBe("undefined");
+    expect(fmtMapReading(0, "NAA_iu_walrus")).toBe("undefined");
+    expect(fmtMapReading(NaN, "NAA_mM_walrus")).toBe("undefined");
+    expect(fmtMapReading(null, "NAA_mM_walrus")).toBe("-");
+  });
+
+  it("leaves other maps, and their zeros, as they were", () => {
+    expect(fmtMapReading(0, "NAA_walrus")).toBe("0");
+    expect(fmtMapReading(0, "Water_amp_map")).toBe("0");
+    expect(fmtMapReading(3, null)).toBe("3");
   });
 });

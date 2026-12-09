@@ -24,6 +24,7 @@ import {
   type Part1Settings,
 } from "./part1Layout";
 import { MAP_FUNCTION_PATTERN, stripProtocol, stripSeriesNumber } from "./variants";
+import { isWaterScalingPath } from "./waterScaling";
 
 export { stripProtocol };
 import {
@@ -51,6 +52,7 @@ export type FileCategory =
   | "nifti-mrs" // *.mrs.nii.gz — NIfTI-MRS companion of a spectra series
   | "grid-sidecar" // *.grid.json
   | "meta-json" // meta.json at the study root
+  | "water-scaling" // a Part1 run's maps/WaterReference/water_scaling.json
   | "lcmodel-coord" // LCModel <voxel>.coord: ppm axis, data, fit, baseline
   | "lcmodel-table" // LCModel <voxel>.table: the .coord's tables, no curves
   | "lcmodel-params" // Parameters.mat: the Part1 study's matrix and FOV
@@ -291,6 +293,7 @@ async function classifyByContent(file: File): Promise<ClassifiedFile> {
       arrayName: canonicalSpectraName(file.name.slice(0, -".grid.json".length)),
     };
   }
+  if (isWaterScalingPath(file.webkitRelativePath || file.name)) return { file, category: "water-scaling" };
   // meta.json (study meta) and any other loose .json (e.g. a DMI spectral
   // sidecar) are kept as meta-json so the loader can read them.
   if (file.name.endsWith(".json")) return { file, category: "meta-json" };
@@ -493,6 +496,8 @@ export interface ClassifiedStudy {
   /** Part1's Parameters.mat, the study's only readable geometry. */
   lcmodelParams: ClassifiedFile | null;
   metaJson: ClassifiedFile | null;
+  /** How a Part1 run scaled its concentration maps (waterScaling.ts). */
+  waterScaling: ClassifiedFile | null;
   ignored: number;
 }
 
@@ -508,6 +513,7 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
     lcmodelTables: [],
     lcmodelParams: null,
     metaJson: null,
+    waterScaling: null,
     ignored: 0,
   };
   const isOtherScan = otherScanTest(classified);
@@ -562,6 +568,9 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         if (!study.metaJson || cf.file.name.toLowerCase() === "meta.json") {
           study.metaJson = cf;
         }
+        break;
+      case "water-scaling":
+        study.waterScaling = cf;
         break;
       case "ignored":
         study.ignored++;

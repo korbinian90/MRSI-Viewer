@@ -17,6 +17,44 @@ function dicom(name: string, comments: string): File {
 }
 
 describe("studyProvenance", () => {
+  describe("of a concentration map", () => {
+    const maps = new Map([
+      ["NAA_mM_walrus", [...nifti("NAA_mM_walrus", "map-nifti")]],
+      ["NAA_walrus", [...nifti("NAA_walrus", "map-nifti")]],
+    ]);
+    const json = (body: string) => classified(new File([body], "water_scaling.json"), "water-scaling");
+    const shown = (name: string) => [{ role: "map", name }];
+
+    it("takes the scaling from water_scaling.json", async () => {
+      const body = JSON.stringify({
+        unit: "i.u. definition",
+        correction: { unit: "mmol/kg tissue water (molal)", method: "recorded method", formula: "c = f * S" },
+      });
+      const g = testStudy({ maps, waterScaling: json(body) });
+      const rec = await studyProvenance(g, "walrus", null, shown("NAA_mM_walrus"));
+      expect(rec.concentration).toEqual({
+        map: "NAA_mM_walrus",
+        unit: "mmol/kg tissue water (molal)",
+        method: "recorded method",
+        formula: "c = f * S",
+        recorded: true,
+      });
+    });
+
+    it("says what the map is without the record, or with an unreadable one", async () => {
+      for (const waterScaling of [null, json("{ not json")]) {
+        const rec = await studyProvenance(testStudy({ maps, waterScaling }), "walrus", null, shown("NAA_mM_walrus"));
+        expect(rec.concentration?.recorded).toBe(false);
+        expect(rec.concentration?.method).toMatch(/relaxation and tissue-water corrected/);
+      }
+    });
+
+    it("adds nothing for any other map", async () => {
+      const g = testStudy({ maps, waterScaling: json("{}") });
+      expect((await studyProvenance(g, "walrus", null, shown("NAA_walrus"))).concentration).toBeUndefined();
+    });
+  });
+
   it("takes the suppression from meta.json before the series names", async () => {
     const meta = { settings: { walrus: true, walrus_model: "v2" }, SoftwareVersions: "1.4" };
     const g = testStudy({

@@ -10,6 +10,7 @@
 
 import { CLIPPED_MAP_FOLDER } from "../ingest/part1Layout";
 import { maskMapName } from "../ingest/spectralMask";
+import { concentrationLabel } from "../ingest/waterScaling";
 import {
   choNaaRatio,
   DICOM_TWIN,
@@ -175,7 +176,7 @@ const cleanName = (n: string) =>
  * Short labels for maps, sorted: the protocol prefix dropped (the first one
  * shared within a list of `prefixFrom`), the suppression and the fitter
  * dropped (the source names them), the uncertainty markers upper-cased, the
- * DICOM mark kept. tCho/tNAA keeps both names: "tNAA" alone is an amplitude.
+ * unit of a concentration map spelled out, the DICOM mark kept. tCho/tNAA keeps both names: "tNAA" alone is an amplitude.
  */
 export function mapLabels(names: string[], prefixFrom: string[][] = [names]): { name: string; label: string }[] {
   const cleaned = names.map(cleanName);
@@ -192,6 +193,7 @@ export function mapLabels(names: string[], prefixFrom: string[][] = [names]): { 
         .replace(/_crlb/i, "_CRLB")
         .replace(/_sd(?=_|$)/, "_SD");
       if (!label) label = cleaned[i];
+      label = concentrationLabel(label);
       const ratio = choNaaRatio(n);
       if (ratio && !label.includes(ratio)) label = ratio;
       if (n.endsWith(DICOM_TWIN)) label += DICOM_TWIN;

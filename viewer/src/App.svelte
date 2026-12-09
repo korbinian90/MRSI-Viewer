@@ -86,7 +86,7 @@
   import {
     fmtBand,
     fmtBandValue,
-    fmtMapValue,
+    fmtMapReading,
     fmtRepetition,
     fmtSpectralValue,
     padCount,
@@ -1234,7 +1234,11 @@
       provenance = null;
       return;
     }
-    const { fitter, shown } = provenanceSeries(catalog, checkedSeries, selectedMapName);
+    const { fitter, shown } = provenanceSeries(
+      catalog,
+      checkedSeries,
+      isSpectraSource(shownMapSource) ? null : selectedMapName,
+    );
     let stale = false;
     studyProvenance(g, ref.variant, fitter, shown)
       .then((rec) => {
@@ -2561,7 +2565,7 @@
                     ? "-"
                     : qcCutShown && cutStateAt(qcCutShown, lastPick.mm) === EXCLUDED
                       ? "hidden by QC"
-                      : fmtMapValue(selectedMapValue(mapValue, selectedMapName))}
+                      : fmtMapReading(selectedMapValue(mapValue, selectedMapName), selectedMapName)}
                 </code>
               </span>
             {:else}
@@ -2572,7 +2576,7 @@
                 active={qcOpen}
                 aria-pressed={qcOpen}
                 onclick={() => (qcOpen = !qcOpen)}
-                title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
+                title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, water-referenced concentrations, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
               >
                 QC
               </ToggleButton>
@@ -2863,7 +2867,9 @@
         <ViewCaption
           source={sourceChoices.find((s) => s.key === shownMapSource)?.label ?? ""}
           label={selectedMapName ? (pickerLabels.get(selectedMapName) ?? null) : null}
-          value={selectedMapName && lastPick ? fmtMapValue(selectedMapValue(mapValue, selectedMapName)) : null}
+          value={selectedMapName && lastPick
+            ? fmtMapReading(selectedMapValue(mapValue, selectedMapName), selectedMapName)
+            : null}
         />
       {/if}
       {#if profileAxis !== null && mrsiGrid}
@@ -3177,8 +3183,8 @@
   }
   .reading {
     display: inline-block;
-    /* Fits the widest value fmtMapValue gives, "hidden by QC" and "outside the mask". */
-    min-width: 16ch;
+    /* Fits the widest value fmtMapReading gives ("-1.235e+5 mmol/kg"), "hidden by QC" and "outside the mask". */
+    min-width: 18ch;
     font-variant-numeric: tabular-nums;
   }
   .reserved {

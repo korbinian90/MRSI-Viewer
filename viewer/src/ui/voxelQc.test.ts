@@ -13,6 +13,7 @@ import {
   lcmodelPickQuality,
   lcmodelQcTable,
   lcmodelVoxelQuality,
+  QC_QUANTITIES,
   qcMapSet,
   qcSource,
   qcUnit,
@@ -131,6 +132,33 @@ describe("qcUnit", () => {
   });
 });
 
+describe("concentration maps in the QC table", () => {
+  it("give each metabolite a column per unit, blank where the map is zero", async () => {
+    const names = ["NAA_walrus", "NAA_iu_walrus", "NAA_mM_walrus", "Cr_walrus", "Cr_mM_walrus"];
+    const set = qcMapSet(mapLabels(names));
+    expect(set.metabolites.map((m) => [m.met, m.maps])).toEqual([
+      ["Cr", { amp: "Cr_walrus", mM: "Cr_mM_walrus" }],
+      ["NAA", { amp: "NAA_walrus", iu: "NAA_iu_walrus", mM: "NAA_mM_walrus" }],
+    ]);
+    const maps: Record<string, QcMapRead> = {
+      NAA_walrus: read(field([0, 7, 0, 0]), "nifti", true),
+      NAA_iu_walrus: read(field([0, 11, 0, 0]), "nifti", true),
+      NAA_mM_walrus: read(field([0, 9.5, 0, 0]), "nifti", true),
+      Cr_walrus: read(field([0, 5, 0, 0]), "nifti", true),
+      // Outside the valid mask of the water reference.
+      Cr_mM_walrus: read(field([0, 0, 0, 0]), "nifti", true),
+    };
+    const t = await readQcTable(set, [1, 0, 0], async (n) => maps[n]);
+    expect(t.columns).toEqual(["amp", "iu", "mM"]);
+    expect(t.rows.map((r) => [r.met, r.values.iu, r.values.mM])).toEqual([
+      ["Cr", null, null],
+      ["NAA", { value: 11, unit: "i.u." }, { value: 9.5, unit: "mmol/kg" }],
+    ]);
+    expect(columnUnit(t, "mM")).toBe("mmol/kg");
+    expect(columnUnit(t, "iu")).toBe("i.u.");
+  });
+});
+
 describe("readQcTable", () => {
   const maps: Record<string, QcMapRead> = {
     NAA: read(field([0, 7, 0, 0])),
@@ -234,7 +262,8 @@ describe("qcTableShape", () => {
     const set = { metabolites: [{ met: "NAA", maps: { amp: "NAA" } }], snr: null, linewidth: null };
     const shape = qcTableShape(set, true);
     expect(shape.region).toEqual({ kept: 0, withData: 0 });
-    expect(shape.rows).toEqual([{ met: "NAA", values: { amp: null, ratio: null, crlb: null, sd: null }, n: 0 }]);
+    const values = Object.fromEntries(QC_QUANTITIES.map((q) => [q, null]));
+    expect(shape.rows).toEqual([{ met: "NAA", values, n: 0 }]);
   });
 });
 
@@ -287,11 +316,20 @@ describe("lcmodel tables", () => {
     expect(t.headings).toEqual({ amp: "Conc.", ratio: "/Cr" });
     expect(t.rows[0].values).toEqual({
       amp: { value: 9.5, unit: "" },
+      iu: null,
+      mM: null,
       ratio: { value: 1.3, unit: "" },
       crlb: { value: 4, unit: "%" },
       sd: null,
     });
-    expect(t.rows[1].values).toEqual({ amp: { value: 0, unit: "" }, ratio: null, crlb: null, sd: null });
+    expect(t.rows[1].values).toEqual({
+      amp: { value: 0, unit: "" },
+      iu: null,
+      mM: null,
+      ratio: null,
+      crlb: null,
+      sd: null,
+    });
     expect(t.snr).toEqual({ value: 21, unit: "" });
     expect(t.linewidth).toEqual({ value: 0.056, unit: "ppm" });
   });

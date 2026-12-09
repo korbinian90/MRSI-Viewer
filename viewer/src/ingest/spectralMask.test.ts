@@ -56,6 +56,11 @@ describe("maskMapName", () => {
     ).toBe("proto_NAA_walrus_phive");
   });
 
+  it("never takes a concentration map, whose zeros also mark undefined voxels", () => {
+    expect(pick([{ key: "a", names: ["Glu_iu_walrus", "Glu_mM_walrus", "Glu_walrus"] }])).toBe("Glu_walrus");
+    expect(pick([{ key: "a", names: ["NAA_mM_walrus", "NAA_iu_walrus"] }])).toBeNull();
+  });
+
   it("falls back to total creatine, then to the first amplitude map", () => {
     expect(pick([{ key: "a", names: ["Glu_walrus", "Cr+PCr_walrus"] }])).toBe("Cr+PCr_walrus");
     expect(pick([{ key: "a", names: ["proto_Glu_walrus_phive", "proto_tCr_walrus_phive"] }])).toBe(

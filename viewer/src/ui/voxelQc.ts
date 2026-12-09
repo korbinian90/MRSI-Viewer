@@ -1,5 +1,5 @@
 // The quality values of one voxel, side by side: per metabolite its amplitude,
-// ratio to total creatine, CRLB and SD, and the voxel's SNR and linewidth.
+// water-referenced concentrations, ratio to total creatine, CRLB and SD, and the voxel's SNR and linewidth.
 // They come from the maps of one source, or from the voxel's LCModel table in a
 // study made of .coord files.
 
@@ -14,9 +14,11 @@ import { DICOM_TWIN, isMeasuredMap, stripDicomTwin } from "../ingest/variants";
 import { RATIO_SCALE_OF, ratioMapScale } from "./mapWindow";
 import type { MapSource } from "./mapSources";
 import { frameStats } from "./overlayWindow";
+import { CONCENTRATION_UNITS, concentrationUnit, stripConcentrationLabel } from "../ingest/waterScaling";
 
-export type QcQuantity = "amp" | "ratio" | "crlb" | "sd";
-export const QC_QUANTITIES: readonly QcQuantity[] = ["amp", "ratio", "crlb", "sd"];
+/** `iu` and `mM` are the water-referenced concentrations (waterScaling.ts). */
+export type QcQuantity = "amp" | "iu" | "mM" | "ratio" | "crlb" | "sd";
+export const QC_QUANTITIES: readonly QcQuantity[] = ["amp", "iu", "mM", "ratio", "crlb", "sd"];
 
 /** The maps of one metabolite, by quantity. */
 export interface QcMetabolite {
@@ -62,9 +64,17 @@ export function qcMapSet(entries: readonly { name: string; label: string }[]): Q
     }
     const variant = inferVariant(name);
     if (variant === "tNAA") continue;
-    const quantity: QcQuantity =
-      variant === "crlb" ? "crlb" : variant === "sd" ? "sd" : variant === "tCr" ? "ratio" : "amp";
-    const met = l.replace(UNCERTAINTY_SUFFIX, "").replace(RATIO_SUFFIX, "");
+    const conc = concentrationUnit(name);
+    const quantity: QcQuantity = conc
+      ? conc.kind
+      : variant === "crlb"
+        ? "crlb"
+        : variant === "sd"
+          ? "sd"
+          : variant === "tCr"
+            ? "ratio"
+            : "amp";
+    const met = stripConcentrationLabel(l).replace(UNCERTAINTY_SUFFIX, "").replace(RATIO_SUFFIX, "");
     if (!met) continue;
     const row = byMet.get(met) ?? { met, maps: {} };
     row.maps[quantity] ??= name;
@@ -139,6 +149,9 @@ export function qcUnit(
       const per = ratioMapScale(name, median, given) ?? (given === undefined ? 1 : (RATIO_SCALE_OF[given] ?? 1));
       return { per, unit: "" };
     }
+    case "iu":
+    case "mM":
+      return { per: 1, unit: CONCENTRATION_UNITS[quantity].unit };
     case "linewidth":
       return { per: 1, unit: /hz/i.test(name) ? "Hz" : /ppm/i.test(name) ? "ppm" : "" };
     default:
@@ -169,9 +182,23 @@ export interface QcTable {
 }
 
 /** The heading of each column over maps. */
-export const QC_HEADINGS: Record<QcQuantity, string> = { amp: "Amplitude", ratio: "/tCr", crlb: "CRLB", sd: "SD" };
+export const QC_HEADINGS: Record<QcQuantity, string> = {
+  amp: "Amplitude",
+  iu: "Water-scaled",
+  mM: "Conc.",
+  ratio: "/tCr",
+  crlb: "CRLB",
+  sd: "SD",
+};
 
-const emptyValues = (): Record<QcQuantity, QcValue | null> => ({ amp: null, ratio: null, crlb: null, sd: null });
+const emptyValues = (): Record<QcQuantity, QcValue | null> => ({
+  amp: null,
+  iu: null,
+  mM: null,
+  ratio: null,
+  crlb: null,
+  sd: null,
+});
 
 /** Reads each map once; a read that fails is tried again next time. */
 export function cachedReader(read: (name: string) => Promise<QcMapRead>): (name: string) => Promise<QcMapRead> {

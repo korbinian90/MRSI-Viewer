@@ -1,12 +1,14 @@
 // The provenance record of what the spectrum panel shows, gathered from a
 // study's files: the NIfTI-MRS companion or DICOM header of the Spectra
-// series, the study meta.json and the series names.
+// series, the study meta.json and the series names, and for a concentration map
+// on display the run's water_scaling.json.
 
 import { firstDicomFile, type ClassifiedStudy } from "./classify";
 import { readNiftiMrsHeader } from "./niftiMrs";
 import { buildProvenance, type ProvenanceRecord, type SeriesHistoryInput } from "./provenance";
 import { cachedDicomProvenance } from "./provenanceDicom";
 import { readJson } from "./spectralMeta";
+import { concentrationProvenance, concentrationUnit, parseWaterScaling } from "./waterScaling";
 import { fitterOf, fullSpectrumKey, stripDicomTwin, variantOf, type Fitter, type Variant } from "./variants";
 
 /** Provenance of a variant's Spectra series, from its NIfTI-MRS
@@ -33,9 +35,11 @@ export async function studyProvenance(
   const mapDicom = firstDicomFile(g.maps, [...g.maps.keys()].filter(ours));
   const mrs = seriesName ? g.niftiMrs.get(seriesName)?.[0]?.file : undefined;
   const shownFile = (name: string) => g.spectra.get(name)?.[0]?.file ?? g.maps.get(name)?.[0]?.file ?? null;
-  const [niftiMrs, metaJson, fromSpec, fromMap, shownDicom] = await Promise.all([
+  const concMap = shown.find((s) => s.role === "map")?.name ?? "";
+  const [niftiMrs, metaJson, waterScaling, fromSpec, fromMap, shownDicom] = await Promise.all([
     mrs ? readNiftiMrsHeader(mrs) : null,
     g.metaJson ? readJson(g.metaJson.file) : null,
+    g.waterScaling && concentrationUnit(concMap) ? readJson(g.waterScaling.file) : null,
     cachedDicomProvenance(specDicom),
     cachedDicomProvenance(mapDicom),
     Promise.all(shown.map((s) => cachedDicomProvenance(shownFile(s.name)))),
@@ -53,7 +57,8 @@ export async function studyProvenance(
     ...s,
     history: shownDicom[i]?.processingHistory,
   }));
-  return buildProvenance({
+  const concentration = concentrationProvenance(concMap, parseWaterScaling(waterScaling)) ?? undefined;
+  const record = buildProvenance({
     niftiMrs,
     metaJson,
     dicom,
@@ -61,4 +66,5 @@ export async function studyProvenance(
     variant: v,
     series,
   });
+  return concentration ? { ...record, concentration } : record;
 }

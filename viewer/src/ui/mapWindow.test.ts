@@ -90,6 +90,11 @@ describe("fixedMapWindow", () => {
 });
 
 describe("autoMapWindow", () => {
+  it("opens a concentration map at its robust range", () => {
+    expect(autoMapWindow("NAA_mM_walrus_spreg", [6, 14], 10, 7, "nifti")).toEqual([6, 14]);
+    expect(autoMapWindow("NAA_iu_walrus_spreg", [6, 14], 10, 7, "nifti")).toEqual([6, 14]);
+  });
+
   it("starts an uncertainty map at 0 and stops at three medians", () => {
     // NAA_sd: a high p98 from failed fits at the edge.
     expect(autoMapWindow("NAA_sd_walrus", [50, 4976], 72, 3)).toEqual([0, 216]);

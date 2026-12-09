@@ -49,6 +49,9 @@ npm run typecheck    # TypeScript only
   build, MINC (`.mnc`): amplitude maps,
   ratio maps such as `NAA/tCr`, and uncertainty maps (standard deviation, CRLB). Maps are placed
   on the MRSI grid from their own geometry.
+  Water-referenced concentration maps take their unit from the file name: `<met>_iu_map` is shown
+  in water-scaled institutional units (i.u.), `<met>_mM_map` in mmol/kg tissue water (molal, not
+  mmol/L); a zero voxel of either reads as undefined.
 - **Anatomical references** (for example T1-weighted, MPRAGE and prescan images) as DICOM
   (enhanced or classic MR images) or NIfTI; complex NIfTI volumes are shown as magnitude.
 - **Outputs of deep-learning MRSI processing pipelines** that name their series with fitter and

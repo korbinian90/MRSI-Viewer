@@ -15,6 +15,7 @@ export function testStudy(over: Partial<ClassifiedStudy> = {}): ClassifiedStudy 
     lcmodelTables: [],
     lcmodelParams: null,
     metaJson: null,
+    waterScaling: null,
     ignored: 0,
     ...over,
   };
