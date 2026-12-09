@@ -15,6 +15,7 @@ import {
   qcSource,
   qcUnit,
   readQcTable,
+  readQcTables,
   storedValueAt,
   type QcMapRead,
 } from "./voxelQc";
@@ -181,6 +182,30 @@ describe("readQcTable", () => {
     );
     expect(calls).toBe(2);
     expect(t.rows.find((r) => r.met === "NAA")?.values.amp).toBeNull();
+  });
+});
+
+describe("readQcTables", () => {
+  it("reads each map once for all positions, each table as readQcTable gives it", async () => {
+    const set = qcMapSet([
+      { name: "NAA", label: "NAA" },
+      { name: "NAA/tCr", label: "NAA/tCr" },
+    ]);
+    const maps: Record<string, QcMapRead> = {
+      NAA: read(field([1, 2, 0, NaN])),
+      "NAA/tCr": read(field([140, 150, 130, 0])),
+    };
+    const reads: string[] = [];
+    const reader = async (name: string) => {
+      reads.push(name);
+      return maps[name];
+    };
+    const at = [0, 1, 2, 3].map((x) => [x % 2, Math.floor(x / 2), 0] as [number, number, number]);
+    const tables = await readQcTables(set, at, reader);
+    expect(reads).toEqual(["NAA", "NAA/tCr"]);
+    for (const [i, mm] of at.entries()) expect(tables[i]).toEqual(await readQcTable(set, mm, async (n) => maps[n]));
+    expect(tables.map((t) => t.rows[0].values.amp?.value ?? null)).toEqual([1, 2, null, null]);
+    expect(tables[0].rows[0].values.ratio).toEqual({ value: 1.4, unit: "" });
   });
 });
 

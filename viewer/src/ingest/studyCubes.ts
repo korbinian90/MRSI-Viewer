@@ -11,7 +11,7 @@ import { loadNiftiMrs, parentGrid, readNiftiMrsHeader } from "./niftiMrs";
 import { loadSpecMap } from "./part1Layout";
 import { onRepetitions, repetitionFolder, splitRepetitions, studyRepetitions } from "./repetitions";
 import { loadSpectraCube, type SpectraCube } from "./spectra";
-import { readJson, spectralMetaFrom } from "./spectralMeta";
+import { readJson, spectralMetaFields, spectralMetaFrom } from "./spectralMeta";
 
 /** Every spectroscopy series of a scanner DICOM folder or a NIfTI bundle
  *  (schema Form A / Form B). A complex NIfTI cube (2H DMI) goes through
@@ -143,11 +143,13 @@ export async function loadLcmodelCubes(
  *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
  *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
  *  so the reconstruction writes them alongside. */
-export async function spectralMetaForSeries(g: ClassifiedStudy, seriesName: string): Promise<DmiSidecar> {
+export async function spectralMetaForSeries(
+  g: ClassifiedStudy,
+  seriesName: string,
+  needAxis = true,
+): Promise<DmiSidecar> {
   const sidecar = g.gridSidecars.get(seriesName);
-  return spectralMetaFrom(
-    sidecar ? await readJson(sidecar.file) : null,
-    g.metaJson ? await readJson(g.metaJson.file) : null,
-    seriesName,
-  );
+  const grid = sidecar ? await readJson(sidecar.file) : null;
+  const meta = g.metaJson ? await readJson(g.metaJson.file) : null;
+  return needAxis ? spectralMetaFrom(grid, meta, seriesName) : spectralMetaFields(grid, meta);
 }

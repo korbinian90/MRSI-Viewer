@@ -5,6 +5,7 @@
   import { readNiftiBuffer } from "../ingest/nifti";
   import ToggleButton from "./ToggleButton.svelte";
   import {
+    activeLimits,
     criterionMaps,
     cutNifti,
     cutOverlayName,
@@ -78,10 +79,9 @@
   $effect(() => {
     const m = map;
     const c = criteria;
-    const limits = QC_CRITERIA.flatMap((k) => {
-      const t = thresholds[k];
-      const r = c?.[k];
-      return t.on && r && Number.isFinite(t.value) ? [{ criterion: k, read: r, limit: t.value }] : [];
+    const limits = activeLimits(thresholds).flatMap((l) => {
+      const r = c?.[l.criterion];
+      return r ? [{ ...l, read: r }] : [];
     });
     error = null;
     if (limits.length === 0) {

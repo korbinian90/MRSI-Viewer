@@ -34,7 +34,38 @@ describe("spectralMetaForSeries", () => {
   });
 });
 
+/** `nifti` as a NIfTI-MRS file: an ecode-44 extension with the spectral axis, dwell time 360 us. */
+async function asNiftiMrs(nifti: File, path: string): Promise<File> {
+  const src = await nifti.arrayBuffer();
+  const json = new TextEncoder().encode(JSON.stringify({ SpectrometerFrequency: [297.22], ResonantNucleus: ["1H"] }));
+  const esize = Math.ceil((8 + json.length) / 16) * 16;
+  const voxOffset = 352 + esize;
+  const out = new Uint8Array(voxOffset + src.byteLength - 352);
+  out.set(new Uint8Array(src, 0, 348));
+  out.set(new Uint8Array(src, 352), voxOffset);
+  const dv = new DataView(out.buffer);
+  dv.setFloat32(92, 360e-6, true);
+  dv.setFloat32(108, voxOffset, true);
+  dv.setUint8(348, 1);
+  dv.setInt32(352, esize, true);
+  dv.setInt32(356, 44, true);
+  out.set(json, 360);
+  return assignRelativePath(new File([out], path.split("/").pop()!), path);
+}
+
 describe("loadSeriesCubes", () => {
+  it("loads a series from its NIfTI-MRS companion without any JSON sidecar", async () => {
+    const mrs = await asNiftiMrs(cubeAt("run/rep_1/x.nii", 1), "run/rep_1/Spectra.mrs.nii");
+    const g = testStudy({
+      spectra: new Map([["Spectra", [classified(cubeAt("run/rep_1/Spectra.nii", 1), "spectra-nifti")]]]),
+      niftiMrs: new Map([["Spectra", [classified(mrs, "nifti-mrs")]]]),
+    });
+    const { reps } = await loadSeriesCubes(g);
+    const cube = reps.get("Spectra")?.[0];
+    expect(cube?.spectrometerFrequencyMhz).toBeCloseTo(297.22, 3);
+    expect(cube?.spectralWidthHz).toBeCloseTo(1 / 360e-6, 0);
+  });
+
   it("loads each rep_<n> folder as one repetition, with its own base image", async () => {
     const g = testStudy({
       spectra: new Map([
