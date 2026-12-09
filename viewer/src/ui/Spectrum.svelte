@@ -15,6 +15,7 @@
     ppm = null,
     traces = [],
     voxel = null,
+    region = null,
     ppmRange = [4.2, 0.5] as [number, number],
     yRange = null,
     theme = "dark",
@@ -38,6 +39,8 @@
     /** The lines to draw, in legend order, each on the `ppm` axis. */
     traces: PlotTrace[];
     voxel: { x: number; y: number; z: number } | null;
+    /** What the spectrum is the mean of, shown and exported in place of the voxel. */
+    region?: string | null;
     ppmRange?: [number, number]; // [hi, lo] — inverted per MRS convention
     /** Fixed y-axis range. When non-null, overrides the data-driven autoscale
      *  — used by the "stable-axis" toggle to keep the axis from moving while
@@ -413,7 +416,7 @@
   let menuOpen = $state(false);
 
   function baseFilename(): string {
-    const v = voxel ? `_x${voxel.x}_y${voxel.y}_z${voxel.z}` : "";
+    const v = region ? "_roi" : voxel ? `_x${voxel.x}_y${voxel.y}_z${voxel.z}` : "";
     return `spectrum${v}`;
   }
 
@@ -502,9 +505,9 @@
       traces: legendSeries,
       ppmRange,
       yRange: [yLo, yHi],
-      voxel,
+      voxel: region ? null : voxel,
       theme,
-      title,
+      title: title.trim() ? title : (region ?? ""),
       showLegend: actualShowLegend,
       refs,
       showZeroLine,
@@ -616,6 +619,8 @@
     <span class="label">Spectrum</span>
     {#if title && title.trim()}
       <span class="title">{title}</span>
+    {:else if region}
+      <span class="voxel">{region}</span>
     {:else if voxel}
       <span class="voxel">voxel ({voxel.x}, {voxel.y}, {voxel.z})</span>
     {:else}

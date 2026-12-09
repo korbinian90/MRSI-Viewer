@@ -21,7 +21,6 @@ import {
   part1SeriesName,
   part1Settings,
   type Part1Layout,
-  type Part1Role,
   type Part1Settings,
 } from "./part1Layout";
 import { MAP_FUNCTION_PATTERN, stripProtocol, stripSeriesNumber } from "./variants";
@@ -193,43 +192,74 @@ interface Part1Run {
   layout: Part1Layout;
 }
 
-/** Part1 runs in the drop, each with the settings its Parameters.mat records and the
- *  fitters its maps name; read once, before any file is named. */
-async function part1Runs(files: File[]): Promise<Map<string, Part1Run>> {
-  const roles = new Map<string, Part1Role[]>();
-  const niftiMaps = new Map<string, Set<string>>();
-  for (const f of files) {
-    const path = f.webkitRelativePath || f.name;
-    const role = part1Role(path);
-    if (!role) continue;
-    const list = roles.get(role.run) ?? [];
-    list.push(role);
-    roles.set(role.run, list);
-    if (role.kind === "map" && !path.endsWith(".mnc")) {
-      const set = niftiMaps.get(role.run) ?? new Set<string>();
-      set.add(stripNiftiSuffix(path));
-      niftiMaps.set(role.run, set);
-    }
-  }
+/** Files that anchor a Part1 run in the folder holding them. */
+const PART1_RUN_FILES = ["Parameters.mat", "CombinedCSI_beforeWalrus.mat"];
+
+/** The Part1 run of each file of the drop that belongs to one, with the settings its
+ *  Parameters.mat records and the fitters its maps name; read once, before any file is named. */
+async function part1Runs(files: File[]): Promise<Map<File, Part1Run>> {
+  const pathOf = (f: File) => f.webkitRelativePath || f.name;
+  const found = files.flatMap((file) => {
+    const role = part1Role(pathOf(file));
+    return role ? [{ file, path: pathOf(file), role }] : [];
+  });
+
+  // A part in a folder is that folder's run; one chosen on its own joins the drop's only run.
+  // An anchored run reads its own copy of a file, the only other run the one chosen loose.
+  const anchors = new Set(files.filter((f) => PART1_RUN_FILES.includes(f.name) && part1Folder(f)).map(part1Folder));
+  const runDirs = new Set(files.map(part1Folder).filter((dir) => dir));
+  const sole = runDirs.size > 1 ? null : ([...runDirs][0] ?? "");
+  const placed = found.map((f) => ({ ...f, run: f.role.run || (sole ?? "") }));
+  const runFile = (run: string, name: string) => {
+    const path = anchors.has(run) ? `${run}/${name}` : run === sole ? name : null;
+    return only(files.filter((f) => pathOf(f) === path));
+  };
+
   const runs = new Map<string, Part1Run>();
-  for (const [run, list] of roles) {
-    const at = (name: string) => files.find((f) => f.webkitRelativePath === `${run}/${name}`) ?? null;
-    const settings = await part1Settings(at("Parameters.mat"));
+  for (const run of new Set(placed.map((p) => p.run))) {
+    const parts = placed.filter((p) => p.run === run);
+    const settings = await part1Settings(runFile(run, "Parameters.mat"));
     // Without Parameters.mat, the copy Part1 keeps from before WALRUS still says it ran.
-    if (!settings.suppression && at("CombinedCSI_beforeWalrus.mat")) settings.suppression = "_walrus";
+    if (!settings.suppression && runFile(run, "CombinedCSI_beforeWalrus.mat")) settings.suppression = "_walrus";
     runs.set(run, {
       settings,
-      fitters: part1Fitters(list),
-      niftiMaps: niftiMaps.get(run) ?? new Set(),
-      layout: part1Layout(list),
+      fitters: part1Fitters(parts.map((p) => p.role)),
+      niftiMaps: new Set(
+        parts.filter((p) => p.role.kind === "map" && !p.path.endsWith(".mnc")).map((p) => stripNiftiSuffix(p.path)),
+      ),
+      layout: part1Layout(parts.map((p) => p.role)),
     });
   }
-  return runs;
+  return new Map(placed.map(({ file, run }) => [file, runs.get(run)!]));
 }
 
-async function classifyOne(file: File, runs: Map<string, Part1Run>): Promise<ClassifiedFile> {
-  const part1 = classifyPart1(file, runs);
-  if (part1) return part1;
+/** The run folder a file names: the folder of a run file, the run of a part in one; else "". */
+function part1Folder(file: File): string {
+  const path = file.webkitRelativePath || "";
+  return PART1_RUN_FILES.includes(file.name) ? path.split("/").slice(0, -1).join("/") : (part1Role(path)?.run ?? "");
+}
+
+function only<T>(list: T[]): T | null {
+  return list.length === 1 ? list[0] : null;
+}
+
+async function classifyOne(file: File, runs: Map<File, Part1Run>): Promise<ClassifiedFile> {
+  return classifyPart1(file, runs) ?? classifyAlone(file);
+}
+
+/** What a file is by its own name and bytes. Kept per file, so that a study classified
+ *  again when files are added to it does not read every header again. */
+const aloneCache = new WeakMap<File, { path: string; result: Promise<ClassifiedFile> }>();
+function classifyAlone(file: File): Promise<ClassifiedFile> {
+  const path = file.webkitRelativePath ?? "";
+  const hit = aloneCache.get(file);
+  if (hit && hit.path === path) return hit.result;
+  const result = classifyByContent(file);
+  aloneCache.set(file, { path, result });
+  return result;
+}
+
+async function classifyByContent(file: File): Promise<ClassifiedFile> {
   const ext = extension(file.name).toLowerCase();
   // Part1's Parameters.mat is the only geometry the layout ships in a form we
   // can read, so it is picked out before .mat lands in the ignored set.
@@ -274,12 +304,12 @@ async function classifyOne(file: File, runs: Map<string, Part1Run>): Promise<Cla
 }
 
 /** A file of Part1's own layout under its viewer name, or null when it is not one. */
-function classifyPart1(file: File, runs: Map<string, Part1Run>): ClassifiedFile | null {
+function classifyPart1(file: File, runs: Map<File, Part1Run>): ClassifiedFile | null {
   const path = file.webkitRelativePath || file.name;
   const role = part1Role(path);
   if (!role) return null;
   if (role.kind === "unused") return { file, category: "ignored" };
-  const run = runs.get(role.run);
+  const run = runs.get(file);
   if (!run) return null;
   // Part2 writes its maps as MINC, and as NIfTI too with -N Both; the NIfTI is read then.
   if (role.kind === "map" && path.endsWith(".mnc") && run.niftiMaps.has(path.slice(0, -".mnc".length))) {
@@ -754,7 +784,50 @@ export function groupFilesByStudy(classified: ClassifiedFile[]): StudyPackage[] 
   // intermediates must not open ahead of its results. The rank counts kinds,
   // not files, and the sort is stable, so studies with the same kinds of data
   // keep the order they were listed in.
-  return packages.sort((a, b) => studyRank(b) - studyRank(a));
+  return combineParts(packages, classified).sort((a, b) => studyRank(b) - studyRank(a));
+}
+
+/** The first folder of each path, "" for a loose file: the items a selection was made of. */
+function selectionRoots(classified: ClassifiedFile[]): Set<string> {
+  return new Set(classified.map((cf) => (cf.file.webkitRelativePath || "").split("/").slice(0, -1)[0] ?? ""));
+}
+
+/** The series a package holds, by category, name and repetition. */
+function seriesKeys(pkg: StudyPackage): Set<string> {
+  return new Set(
+    pkg.files
+      .filter((cf) => cf.category !== "ignored")
+      .map((cf) => `${cf.category}:${cf.arrayName ?? cf.file.name}:${repetitionFolder(cf.file)}`),
+  );
+}
+
+/** A FIRE run's intermediates, `steps/rep_N/`: never a part of a results study. */
+const isIntermediate = (pkg: StudyPackage) =>
+  pkg.files.some((cf) => /(?:^|\/)steps\/rep_\d+\//.test(cf.file.webkitRelativePath || ""));
+
+/**
+ * A selection of several folders or files (the maps folder, the spectra and an
+ * anatomical folder, dropped together) is one study when its packages complement
+ * each other: no series is in two of them, and their DICOMs name at most one
+ * StudyInstanceUID, and at most one is a Part1 run. Several whole studies overlap, and
+ * stay studies of their own.
+ */
+function combineParts(packages: StudyPackage[], classified: ClassifiedFile[]): StudyPackage[] {
+  if (selectionRoots(classified).size < 2) return packages;
+  const parts = packages.filter((pkg) => !isIntermediate(pkg));
+  const runs = parts.filter((pkg) => pkg.files.some((cf) => part1Folder(cf.file)));
+  if (parts.length < 2 || runs.length > 1) return packages;
+  const seen = new Set<string>();
+  for (const pkg of parts) {
+    for (const key of seriesKeys(pkg)) {
+      if (seen.has(key)) return packages;
+      seen.add(key);
+    }
+  }
+  const files = parts.flatMap((p) => p.files);
+  if (distinct(files, (cf) => cf.studyInstanceUid).size > 1) return packages;
+  const combined: StudyPackage = { id: parts[0].id, name: parts.map((p) => p.name).join(" + "), files };
+  return [combined, ...packages.filter(isIntermediate)];
 }
 
 /** 2 for anything with spectra (LCModel coords included), else 1 for maps.

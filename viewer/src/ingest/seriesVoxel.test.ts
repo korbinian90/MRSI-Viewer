@@ -42,6 +42,22 @@ function cube(name: string, shape: Vec3, affine: Float64Array | null): SpectraCu
 const spectra = cube("Spectra_walinet", [64, 64, 1], axialAffine(64));
 
 describe("voxelInSeries", () => {
+  it("places both series as picks do when a companion grid is the grid of both", () => {
+    // 16 x 16 x 1 voxels of 4 mm. The spectra's own geometry sits 4 mm off in x
+    // (a qform NiiVue would draw); the companion grid and the fit agree.
+    const grid4 = new Float64Array([4, 0, 0, 0, 0, 4, 0, 0, 0, 0, 4, 0, 0, 0, 0, 1]);
+    const off = Float64Array.from(grid4);
+    off[3] = 4;
+    const own = cube("Spectra", [16, 16, 1], off);
+    const fit = cube("Fits_phive", [16, 16, 1], grid4);
+    const grid: GridGeometry = { inv: invertAffine4(grid4)!, dims: [16, 16, 1] };
+    const picked = pickedCubeVoxel(grid, own, { mm: [24, 24, 0], voxel: [0, 0, 0], dims: [1, 1, 1] }).index!;
+    expect(picked).toEqual([6, 6, 0]);
+    expect(voxelInSeries(own, picked, fit, grid)).toEqual({ ok: true, index: [6, 6, 0], note: null });
+    // Through the spectra's own geometry alone the fit is read a voxel over.
+    expect(voxelInSeries(own, picked, fit)).toMatchObject({ ok: true, index: [7, 6, 0] });
+  });
+
   it("reuses the index for a series on the same grid", () => {
     const fits = cube("Fits_walinet_spreg", [64, 64, 1], axialAffine(64));
     expect(voxelInSeries(spectra, [10, 42, 0], fits)).toEqual({ ok: true, index: [10, 42, 0], note: null });
