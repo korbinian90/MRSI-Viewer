@@ -12,10 +12,18 @@ export function channelSeriesName(name: string, k: number): string {
   return `${base}_ch${k}${name.slice(base.length)}`;
 }
 
+const CHANNEL = /_ch([1-9]\d*)$/;
+
 /** The channel (from 1) a series name holds, or null. */
 export function channelOf(name: string): number | null {
-  const m = /_ch(\d+)$/.exec(seriesBase(name));
+  const m = CHANNEL.exec(seriesBase(name));
   return m ? Number(m[1]) : null;
+}
+
+/** The series a channel series belongs to: its name without the channel; any other name as it is. */
+export function channelParent(name: string): string {
+  const base = seriesBase(name);
+  return CHANNEL.test(base) ? base.replace(CHANNEL, "") + name.slice(base.length) : name;
 }
 
 /** FID samples from the start that set each channel's weight. */

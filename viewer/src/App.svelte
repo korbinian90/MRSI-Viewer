@@ -146,7 +146,7 @@
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
-  import { channelOf } from "./ingest/channels";
+  import { channelOf, channelParent } from "./ingest/channels";
   import { CARRIER_REFERENCE, DISPLAY_PPM, fieldStrengthT, studyNucleus } from "./ingest/nucleus";
   import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
   import VersionBadge from "./ui/VersionBadge.svelte";
@@ -1260,15 +1260,17 @@
 
   /** Whether a series is B0-corrected already, from what its files record. */
   async function b0DecisionOf(c: SpectraCube) {
-    const first = studyGroup?.spectra.get(c.name)?.[0];
+    // A receive channel was processed as the series it belongs to.
+    const name = channelParent(c.name);
+    const first = studyGroup?.spectra.get(name)?.[0];
     // Part1 runs say so in Parameters.mat, which classify carried onto the files.
     if (first?.b0Corrected !== undefined) return { corrected: first.b0Corrected, basis: "record" as const };
-    const mrs = studyGroup?.niftiMrs.get(c.name)?.[0]?.file;
+    const mrs = studyGroup?.niftiMrs.get(name)?.[0]?.file;
     const [dicom, header] = await Promise.all([
       cachedDicomProvenance(first?.file),
       mrs ? readNiftiMrsHeader(mrs).catch(() => null) : null,
     ]);
-    return seriesB0(c.name, dicom?.processingHistory, header?.processingApplied);
+    return seriesB0(name, dicom?.processingHistory, header?.processingApplied);
   }
 
   /** The cube the plot's ppm axis and the pick are taken from: that of the

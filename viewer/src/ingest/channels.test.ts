@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelOf, channelSeriesName, combineChannels, combineFids } from "./channels";
+import { channelOf, channelParent, channelSeriesName, combineChannels, combineFids } from "./channels";
 import { storedCube } from "./cubeFixture";
 import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem } from "./dicomFixture";
 import { DISPLAY_PPM, defaultReferencePpm, fieldStrengthT, parseNucleus } from "./nucleus";
@@ -52,6 +52,9 @@ describe("channel series names", () => {
     expect(channelOf("Spectra_ch1_walrus")).toBe(1);
     expect(channelOf("Spectra_ch12")).toBe(12);
     expect(channelOf("Spectra_walrus")).toBeNull();
+    expect(channelOf("svs_ch0")).toBeNull();
+    expect(channelParent("Spectra_ch1_walrus")).toBe("Spectra_walrus");
+    expect(channelParent("svs_ch0")).toBe("svs_ch0");
   });
 });
 
@@ -69,6 +72,11 @@ describe("splitRepetitions with receive channels", () => {
     const r = await splitRepetitions(files);
     expect(r.channels).toBeUndefined();
     expect(r.groups).toEqual([[files[0]], [files[1]]]);
+  });
+
+  it("keeps objects without a recorded time as repetitions", async () => {
+    const files = [channelObject("a.dcm", "", 2), channelObject("b.dcm", "", 2)];
+    expect((await splitRepetitions(files)).channels).toBeUndefined();
   });
 
   it("keeps the file-order warning when the count is not the coil's", async () => {

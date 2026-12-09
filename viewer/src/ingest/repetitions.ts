@@ -103,8 +103,8 @@ export async function splitRepetitions(files: File[]): Promise<Repetitions> {
     dicomSeconds(ds!.string("x0008002a"), ds!.string("x00080022"), ds!.string("x00080032")),
   );
   const content = heads.map((ds) => dicomSeconds(undefined, ds!.string("x00080023"), ds!.string("x00080033")));
-  // One object per element of the receive coil, all of one acquisition and time: channels.
-  const same = (v: number[]) => new Set(v.map(String)).size === 1;
+  // One object per element of the receive coil, all of one recorded acquisition and time: channels.
+  const same = (v: number[]) => v.every(Number.isFinite) && new Set(v).size === 1;
   if (same(acq) && same(acquired) && same(content) && heads.every((ds) => coilElements(ds!) === files.length)) {
     const instance = heads.map((ds) => parseInt(ds!.string("x00200013") ?? "", 10));
     const order = files.map((_, i) => i);

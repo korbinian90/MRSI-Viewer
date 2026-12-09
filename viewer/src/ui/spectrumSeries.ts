@@ -8,7 +8,7 @@
 // is the second channel: dashed baselines, long-dashed fitted windows, dotted
 // residuals.
 
-import { channelOf } from "../ingest/channels";
+import { channelOf, channelParent } from "../ingest/channels";
 import { rotatedProjection } from "../ingest/spectralMath";
 import {
   DENOISED_SPECTRA,
@@ -127,7 +127,7 @@ export function spectrumCatalog(names: Iterable<string>, fitterLabels: Record<Fi
     .sort((a, b) => spectrumRank(a) - spectrumRank(b) || a.localeCompare(b));
   const fullOf = (v: Variant) => spectra.find((n) => isPlainSpectra(n) && variantOf(n) === v && !fitterOf(n));
 
-  const combined = new Set(spectra.filter((n) => channelOf(n) !== null).map((n) => n.replace(/_ch\d+/, "")));
+  const combined = new Set(spectra.filter((n) => channelOf(n) !== null).map(channelParent));
   let slot = 0;
   const items: SeriesItem[] = spectra.map((name, i) => {
     const variant = variantOf(name);
@@ -136,9 +136,14 @@ export function spectrumCatalog(names: Iterable<string>, fitterLabels: Record<Fi
     let short = name;
     let group = "Spectra";
     if (name === DENOISED_SPECTRA) [label, short] = ["Spectrum (denoised)", "denoised"];
-    else if (channel !== null) [label, short, group] = [`Channel ${channel}`, `ch ${channel}`, "Channels"];
-    else if (combined.has(name)) [label, short] = ["Spectrum (channels combined)", "combined"];
-    else if (isPlainSpectra(name)) {
+    else if (channel !== null) {
+      // Channels of more than one series name theirs.
+      const of = combined.size > 1 ? ` ${channelParent(name)}` : "";
+      [label, short, group] = [`Channel ${channel}${of && ` (${of.trim()})`}`, `ch ${channel}${of}`, "Channels"];
+    } else if (combined.has(name)) {
+      short = combined.size > 1 ? `${name} combined` : "combined";
+      label = `Spectrum (${combined.size > 1 ? `${name}, ` : ""}channels combined)`;
+    } else if (isPlainSpectra(name)) {
       // The unsuppressed spectrum is the raw one: no lipid removal, no B0 correction.
       short = variant === "raw" ? "raw" : VARIANT_LABELS[variant];
       label = spectra.length > 1 ? `Spectrum (${short})` : "Spectrum";
