@@ -21,6 +21,8 @@
     colormap,
     smooth,
     radiological,
+    colorbar,
+    baseColorbar,
     viewMode,
     display,
     calMin,
@@ -41,6 +43,8 @@
     colormap: string;
     smooth: boolean;
     radiological: boolean;
+    colorbar: boolean;
+    baseColorbar: boolean;
     viewMode: ViewMode;
     display: Float64Array | null;
     calMin: number | null;
@@ -153,6 +157,8 @@
     {colormap}
     {smooth}
     {radiological}
+    {colorbar}
+    {baseColorbar}
     {viewMode}
     {display}
     {crosshairMm}
