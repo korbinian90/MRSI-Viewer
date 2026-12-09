@@ -3,6 +3,7 @@
 // FIRE attaches to every frame.
 
 import dicomParser, { type DataSet } from "dicom-parser";
+import { timedRead } from "./loadTrace";
 
 export function isDicom(header: Uint8Array): boolean {
   if (header.length < 132) return false;
@@ -19,7 +20,8 @@ export function isDicom(header: Uint8Array): boolean {
 export async function parseDicomHead(file: File, maxBytes: number): Promise<DataSet | null> {
   let head: Uint8Array;
   try {
-    head = new Uint8Array(await file.slice(0, Math.min(file.size, maxBytes)).arrayBuffer());
+    const n = Math.min(file.size, maxBytes);
+    head = new Uint8Array(await timedRead("dicom head", n, () => file.slice(0, n).arrayBuffer()));
   } catch {
     return null;
   }

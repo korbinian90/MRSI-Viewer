@@ -2,6 +2,7 @@
 // writing the volumes the viewer builds in memory for NiiVue.
 
 import { multiplyAffine } from "./affine";
+import { timedRead } from "./loadTrace";
 
 export const NIFTI_HEADER_BYTES = 352;
 
@@ -32,7 +33,16 @@ export function isGzip(bytes: Uint8Array): boolean {
  * dependency. Detected by magic bytes, since a `.nii` that is really gzipped
  * is common enough.
  */
-export async function readNiftiBuffer(file: File): Promise<ArrayBuffer> {
+export function readNiftiBuffer(file: File): Promise<ArrayBuffer> {
+  return timedRead(
+    "nifti",
+    file.size,
+    () => inflateNifti(file),
+    (b) => b.byteLength,
+  );
+}
+
+async function inflateNifti(file: File): Promise<ArrayBuffer> {
   const buf = await file.arrayBuffer();
   if (!isGzip(new Uint8Array(buf, 0, Math.min(2, buf.byteLength)))) return buf;
   const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));

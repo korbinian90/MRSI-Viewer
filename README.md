@@ -89,6 +89,12 @@ DICOM image series are converted to NIfTI in the browser with a WebAssembly buil
 [dcm2niix](https://github.com/rordenlab/dcm2niix). The parsing of spectroscopy DICOM headers
 follows [spec2nii](https://github.com/wtclarke/spec2nii).
 
+If a study loads slowly, hover over the version badge and click **Copy load report** (on a page
+opened from a file, it is saved as `load-report.txt` instead). The report times the last five loads:
+listing the folder, each loading step, and the whole-file reads and conversions by kind, with file
+counts and sizes by extension and the browser's version and memory. It holds no file or folder
+names and no image or spectral data.
+
 ## ROI and quality control
 
 A NIfTI mask dropped on the image defines a region of interest; key O switches the spectrum panel
