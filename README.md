@@ -42,8 +42,9 @@ npm run typecheck    # TypeScript only
 
 ## What it loads
 
-- **Spectra, fits and baselines** from MR spectroscopy DICOM (enhanced and classic). Only the header is
-  parsed up front; each voxel's spectrum is read on demand.
+- **Spectra, fits and baselines** from MR spectroscopy DICOM (enhanced and classic) or
+  [NIfTI-MRS](https://doi.org/10.1002/mrm.29418) (`.mrs.nii.gz`, NIfTI-1 or NIfTI-2), whose header
+  carries the spectral axis. Only the header is parsed up front; each voxel's spectrum is read on demand.
 - **Metabolite maps** as DICOM (enhanced or classic MR images), NIfTI (`.nii`, `.nii.gz`) or, in the MINC
   build, MINC (`.mnc`): amplitude maps,
   ratio maps such as `NAA/tCr`, and uncertainty maps (standard deviation, CRLB). Maps are placed

@@ -16,12 +16,10 @@ import {
   NIFTI_HEADER_BYTES,
   parseNifti1Header,
   readNiftiBuffer,
-  readNiftiHeadBuffer,
   type Nifti1Header,
 } from "./nifti";
 import type { SpectraCube } from "./spectra";
-import { parseNucleus, type Nucleus } from "./nucleus";
-import type { NiftiMrsProvenance } from "./provenance";
+import type { Nucleus } from "./nucleus";
 
 /** Metadata the complex NIfTI can't carry — emitted by reconstruct_dmi.jl. */
 export interface DmiSidecar {
@@ -91,56 +89,6 @@ export interface DmiLoad {
  * Build a SpectraCube + a 3D base image from a complex NIfTI DMI cube.
  * `niftiFile` is the reco_deuterium.nii; `meta` comes from its JSON sidecar.
  */
-/** Spectral metadata carried inside a NIfTI-MRS file (extension code 44).
- *
- *  Self-describing, so a reader needs no sidecar and no knowledge of how the
- *  producer oriented its spectrum: the file holds the time-domain FID and the
- *  standard transform yields the standard descending ppm axis.
- */
-export interface NiftiMrsHeader extends NiftiMrsProvenance {
-  spectrometerFrequencyMhz: number;
-  dwelltimeNs: number;
-  nucleus?: Nucleus;
-}
-
-export async function readNiftiMrsHeader(file: File): Promise<NiftiMrsHeader | null> {
-  try {
-    const buf = await readNiftiHeadBuffer(file);
-    const h = parseNifti1Header(buf);
-    const dv = new DataView(buf);
-    // Extensions start at byte 348; a 4-byte marker then [size, code, payload].
-    if (buf.byteLength < 352 || dv.getUint8(348) === 0) return null;
-    let off = 352;
-    while (off + 8 <= h.voxOffset && off + 8 <= buf.byteLength) {
-      const esize = dv.getInt32(off, true);
-      const ecode = dv.getInt32(off + 4, true);
-      if (esize <= 0) break;
-      if (ecode === 44) {
-        const bytes = new Uint8Array(buf, off + 8, Math.min(esize - 8, buf.byteLength - off - 8));
-        const j = JSON.parse(new TextDecoder().decode(bytes).replace(/\u0000+$/, ""));
-        const f = Array.isArray(j.SpectrometerFrequency) ? j.SpectrometerFrequency[0] : NaN;
-        // pixdim[] is 8 float32 from byte 76, so pixdim[4] (the dwell time in
-        // seconds, per the standard) sits at 76 + 4*4.
-        const dwell = dv.getFloat32(92, h.little);
-        if (!Number.isFinite(f) || !Number.isFinite(dwell) || dwell <= 0) return null;
-        return {
-          spectrometerFrequencyMhz: f,
-          dwelltimeNs: dwell * 1e9,
-          nucleus: parseNucleus(j.ResonantNucleus),
-          processingApplied: Array.isArray(j.ProcessingApplied) ? j.ProcessingApplied : undefined,
-          conversionMethod: typeof j.ConversionMethod === "string" ? j.ConversionMethod : undefined,
-          softwareVersions: typeof j.SoftwareVersions === "string" ? j.SoftwareVersions : undefined,
-          originalFile: Array.isArray(j.OriginalFile) ? j.OriginalFile : undefined,
-        };
-      }
-      off += esize;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 export async function loadDmi(niftiFile: File, meta: DmiSidecar, name = "DMI"): Promise<DmiLoad> {
   const buf = await readNiftiBuffer(niftiFile);
   const h = parseNifti1Header(buf);
