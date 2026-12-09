@@ -2477,103 +2477,125 @@
             {/if}
           </select>
         </label>
-        {#if spectralOn}
-          {#if spectralOverlay && bandShown && lastPick}
-            <span class="map-value" title="Area of the band at the crosshair, in signal x ppm">
-              {fmtBand(bandShown.band)} at crosshair:
-              <code>
-                {fmtBandValue(
-                  selectedMapValue(mapValue, spectralOverlay.name),
-                  bandShown.log,
-                  shownMapSource === SPECTRA_MASKED_SOURCE,
+        {#if isSpectraSource(shownMapSource) || pickerNames.length > 0 || qcAvailable}
+          <!-- The reading and the window keep their room whatever the value, so
+               nothing after them moves when the crosshair or the map changes. -->
+          <div class="value-row">
+            {#if spectralOn && spectralOverlay && bandShown}
+              <span class="map-value" title="Area of the band at the crosshair, in signal x ppm">
+                {fmtBand(bandShown.band)} at crosshair:
+                <code class="reading">
+                  {lastPick
+                    ? fmtBandValue(
+                        selectedMapValue(mapValue, spectralOverlay.name),
+                        bandShown.log,
+                        shownMapSource === SPECTRA_MASKED_SOURCE,
+                      )
+                    : "-"}
+                </code>
+              </span>
+            {:else if spectralOn && spectralOverlay && spectralShownPpm !== null}
+              <span class="map-value" title="Value of the spectral-point image at the crosshair">
+                <input
+                  class="ppm-input"
+                  type="text"
+                  inputmode="decimal"
+                  value={spectralShownPpm.toFixed(3)}
+                  onchange={(e) => commitPpmInput(e.currentTarget)}
+                  onkeydown={stepPpmInput}
+                  aria-label="ppm of the image"
+                  title="Type a ppm and press Enter, or step one point with the arrow keys"
+                />
+                ppm at crosshair:
+                <code class="reading">
+                  {lastPick
+                    ? fmtSpectralValue(
+                        selectedMapValue(mapValue, spectralOverlay.name),
+                        shownMapSource === SPECTRA_MASKED_SOURCE,
+                      )
+                    : "-"}
+                </code>
+              </span>
+            {:else if !spectralOn && !isSpectraSource(shownMapSource) && selectedMapName !== null}
+              <span class="map-value" title="Value of the selected map at the crosshair">
+                {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
+                <code class="reading">
+                  {!lastPick
+                    ? "-"
+                    : qcCutShown && cutStateAt(qcCutShown, lastPick.mm) === EXCLUDED
+                      ? "hidden by QC"
+                      : fmtMapValue(selectedMapValue(mapValue, selectedMapName))}
+                </code>
+              </span>
+            {:else}
+              <span class="map-value" aria-hidden="true">&nbsp;</span>
+            {/if}
+            {#if qcAvailable}
+              <ToggleButton
+                active={qcOpen}
+                aria-pressed={qcOpen}
+                onclick={() => (qcOpen = !qcOpen)}
+                title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
+              >
+                QC
+              </ToggleButton>
+            {/if}
+            {#if spectralOn}
+              <!-- Shown, disabled, while the image is read, so the window after it stays put. -->
+              <ToggleButton
+                disabled={!(
+                  spectralOverlay &&
+                  spectralDisplayed === spectralOverlay.name &&
+                  (bandShown || spectralFrame !== null)
                 )}
-              </code>
-            </span>
-          {:else if spectralOverlay && spectralShownPpm !== null && lastPick}
-            <span class="map-value" title="Value of the spectral-point image at the crosshair">
-              <input
-                class="ppm-input"
-                type="text"
-                inputmode="decimal"
-                value={spectralShownPpm.toFixed(3)}
-                onchange={(e) => commitPpmInput(e.currentTarget)}
-                onkeydown={stepPpmInput}
-                aria-label="ppm of the image"
-                title="Type a ppm and press Enter, or step one point with the arrow keys"
+                onclick={saveSpectralNifti}
+                title="Save the image on screen as NIfTI on the spectral grid: the point shown, or the band area; masked voxels stay NaN"
+              >
+                NIfTI ↓
+              </ToggleButton>
+            {/if}
+            {#if spectralOn && spectralOverlay && spectralDataRange}
+              <RangeSlider
+                label="Window"
+                min={spectralDataRange[0]}
+                max={spectralDataRange[1]}
+                step={(spectralDataRange[1] - spectralDataRange[0]) / 200}
+                bind:lo={spectralWinLo}
+                bind:hi={spectralWinHi}
+                resetTitle="Reset to the automatic window of this point (robust 2-98 % range); each point starts from its own"
+                onreset={() => {
+                  [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
+                }}
               />
-              ppm at crosshair:
-              <code>
-                {fmtSpectralValue(
-                  selectedMapValue(mapValue, spectralOverlay.name),
-                  shownMapSource === SPECTRA_MASKED_SOURCE,
-                )}
-              </code>
-            </span>
-          {/if}
-        {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && lastPick}
-          <span class="map-value" title="Value of the selected map at the crosshair">
-            {pickerLabels.get(selectedMapName) ?? "map"} at crosshair:
-            <code>
-              {qcCutShown && lastPick && cutStateAt(qcCutShown, lastPick.mm) === EXCLUDED
-                ? "hidden by QC"
-                : fmtMapValue(selectedMapValue(mapValue, selectedMapName))}
-            </code>
-          </span>
-        {/if}
-        {#if qcAvailable}
-          <ToggleButton
-            active={qcOpen}
-            aria-pressed={qcOpen}
-            onclick={() => (qcOpen = !qcOpen)}
-            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
-          >
-            QC
-          </ToggleButton>
-        {/if}
-        {#if spectralOn && spectralOverlay && spectralDisplayed === spectralOverlay.name && (bandShown || spectralFrame !== null)}
-          <ToggleButton
-            onclick={saveSpectralNifti}
-            title="Save the image on screen as NIfTI on the spectral grid: the point shown, or the band area; masked voxels stay NaN"
-          >
-            NIfTI ↓
-          </ToggleButton>
-        {/if}
-        {#if spectralOn && spectralOverlay && spectralDataRange}
-          <RangeSlider
-            label="Window"
-            min={spectralDataRange[0]}
-            max={spectralDataRange[1]}
-            step={(spectralDataRange[1] - spectralDataRange[0]) / 200}
-            bind:lo={spectralWinLo}
-            bind:hi={spectralWinHi}
-            resetTitle="Reset to the automatic window of this point (robust 2-98 % range); each point starts from its own"
-            onreset={() => {
-              [spectralWinLo, spectralWinHi] = spectralAutoWindow ?? spectralDataRange!;
-            }}
-          />
-          {#if devMode}
-            <ToggleButton
-              active={spectralAutoScale}
-              aria-pressed={spectralAutoScale}
-              onclick={() => (spectralAutoScale = !spectralAutoScale)}
-              title="On: each new ppm point or band starts from its own window (robust 2-98 % range). Off: the window stays as set, to compare points and bands on one scale."
-            >
-              AUTO
-            </ToggleButton>
-          {/if}
-        {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
-          <RangeSlider
-            label="Window"
-            min={mapDataRange[0]}
-            max={mapDataRange[1]}
-            step={(mapDataRange[1] - mapDataRange[0]) / 200}
-            bind:lo={mapWinLo}
-            bind:hi={mapWinHi}
-            resetTitle="Reset to the automatic window: the pipeline's fixed window for ratio and B0 maps, 0 to three medians at most for uncertainty maps, else the robust 2-98 % range"
-            onreset={() => {
-              [mapWinLo, mapWinHi] = mapAutoWindow ?? mapDataRange!;
-            }}
-          />
+              {#if devMode}
+                <ToggleButton
+                  active={spectralAutoScale}
+                  aria-pressed={spectralAutoScale}
+                  onclick={() => (spectralAutoScale = !spectralAutoScale)}
+                  title="On: each new ppm point or band starts from its own window (robust 2-98 % range). Off: the window stays as set, to compare points and bands on one scale."
+                >
+                  AUTO
+                </ToggleButton>
+              {/if}
+            {:else if !isSpectraSource(shownMapSource) && selectedMapName !== null && activeMap && mapDataRange}
+              <RangeSlider
+                label="Window"
+                min={mapDataRange[0]}
+                max={mapDataRange[1]}
+                step={(mapDataRange[1] - mapDataRange[0]) / 200}
+                bind:lo={mapWinLo}
+                bind:hi={mapWinHi}
+                resetTitle="Reset to the automatic window: the pipeline's fixed window for ratio and B0 maps, 0 to three medians at most for uncertainty maps, else the robust 2-98 % range"
+                onreset={() => {
+                  [mapWinLo, mapWinHi] = mapAutoWindow ?? mapDataRange!;
+                }}
+              />
+            {:else}
+              <div class="reserved" aria-hidden="true" inert>
+                <RangeSlider label="Window" disabled onreset={() => {}} />
+              </div>
+            {/if}
+          </div>
         {/if}
         {#if spectralOn}
           <div class="spectral-row">
@@ -3086,6 +3108,27 @@
   }
   .map-value code {
     color: #eee;
+  }
+  /* The crosshair reading, QC and the window: a row of their own whose items
+     keep their width, so where it wraps depends on the page width alone. */
+  .value-row {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    align-items: center;
+  }
+  .value-row .map-value {
+    min-width: 22rem;
+  }
+  .reading {
+    display: inline-block;
+    /* Fits the widest value fmtMapValue gives, "hidden by QC" and "outside the mask". */
+    min-width: 16ch;
+    font-variant-numeric: tabular-nums;
+  }
+  .reserved {
+    visibility: hidden;
   }
   .ppm-input {
     width: 4.5rem;
