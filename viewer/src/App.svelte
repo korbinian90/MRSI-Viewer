@@ -172,6 +172,8 @@
     studyGroup ? [...studyGroup.maps.keys()].filter((k) => !studyGroup.anatomicals.has(k)) : [],
   );
   let anatomical = $state<AnatomicalVolume | null>(null);
+  /** The image of `anatomical` when it was loaded from a map series, which carries a scale worth a colour bar. */
+  let baseMapFile = $state<File | null>(null);
   /** What the Part1 / LCModel ingest placed, so the manifest can report the
    *  voxels actually in the cubes against the files seen. Null for every other
    *  layout. */
@@ -222,6 +224,7 @@
   let smooth = $state(false);
   /** Patient left on screen right, as the scanner shows it; off: neurological. */
   let radiological = $state(true);
+  let colorbar = $state(true);
   /** What the canvas shows: the three planes and the 3D render, or one of them. */
   let viewMode = $state<ViewMode>("multi");
   /** The View choices with their keys, as niivue-vscode offers them. */
@@ -258,6 +261,8 @@
       roiAverage = !roiAverage;
     } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
       radiological = !radiological;
+    } else if (e.key.toUpperCase() === "B" && !e.repeat && !e.shiftKey) {
+      colorbar = !colorbar;
     } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn && devMode) {
       plotDrag = plotDrag === "band" ? "zoom" : "band";
     } else if (e.key.toUpperCase() === "Q" && !e.repeat && !e.shiftKey && qcAvailable) {
@@ -972,6 +977,7 @@
     const shown = perRep ? filesOfRepetition(all, repKeys[repetition] ?? null) : all;
     const loadName = perRep ? `${name} #${repetitionFolder(shown[0])}` : name;
     // A map goes through the map loader, which masks undefined uncertainty values.
+    const isMap = !studyGroup.anatomicals.has(name);
     const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
       ? loadAnatomical(shown, loadName, centre)
       : loadMap(shown, name, centre, undefined, files[0]?.mapFolder !== undefined)
@@ -981,6 +987,7 @@
       .then((a) => {
         if (cancelled) return;
         anatomical = a;
+        baseMapFile = isMap ? a.niftiFile : null;
         noteGeometry(anatomicalLabel(name), a.geometry);
       })
       .catch((e: unknown) => {
@@ -1709,6 +1716,8 @@
     const f = framedBase;
     return f && f.of === frameKey(base, grid) && f.volume ? f.volume : base;
   });
+  /** A map as the base image carries a scale worth a colour bar; an anatomical image does not. */
+  const baseColorbar = $derived(!!anatomical && anatomical.niftiFile === baseMapFile);
 
   /** Spectra read voxel by voxel from their files (scanner DICOMs); slow over a network share. */
   const cubesOnDisk = $derived(
@@ -2325,6 +2334,14 @@
           oncancel={cancelRoi}
           onregion={(r) => (roiRegion = r)}
         />
+        <ToggleButton
+          active={colorbar}
+          aria-pressed={colorbar}
+          onclick={() => (colorbar = !colorbar)}
+          title="Colour bar of the map on screen (B toggles)"
+        >
+          COLOUR BAR
+        </ToggleButton>
         {#if devMode}<ProvenancePanel record={provenance} />{/if}
         <label class="cmap-picker">
           Colormap
@@ -2611,6 +2628,8 @@
         roi={roiRegion?.display ?? null}
         {smooth}
         {radiological}
+        {colorbar}
+        {baseColorbar}
         {viewMode}
         display={displayTransform}
         crosshairMm={compareSource ? (lastPick?.mm ?? null) : null}
@@ -2685,6 +2704,8 @@
             colormap={mapColormap}
             {smooth}
             {radiological}
+            {colorbar}
+            {baseColorbar}
             {viewMode}
             display={displayTransform}
             calMin={mapDataRange ? mapWinLo : null}

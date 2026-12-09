@@ -51,6 +51,10 @@
     smooth = false,
     /** Radiological convention: the patient's left on the right of the screen, as on the scanner. */
     radiological = true,
+    /** Show the colour bar of the overlay (and of the base image when `baseColorbar`). */
+    colorbar = true,
+    /** The base image is a map, whose scale is worth a colour bar; an anatomical image is not. */
+    baseColorbar = false,
     /** Which views the canvas shows: the three planes and the 3D render, or one of them. */
     viewMode = "multi",
     display = null,
@@ -77,6 +81,8 @@
     colormap?: string;
     smooth?: boolean;
     radiological?: boolean;
+    colorbar?: boolean;
+    baseColorbar?: boolean;
     viewMode?: ViewMode;
     /** World mm to the mm shown, applied to every volume; null shows the world as it is. */
     display?: Float64Array | null;
@@ -180,6 +186,7 @@
       isDragDropEnabled: false,
     });
     nv = view;
+    view.isColorbarVisible = colorbar;
     // The spectrum always follows the CROSSHAIR. NiiVue emits `locationChange`
     // whenever the crosshair moves — left-click, left-drag, wheel scroll, and
     // the H/L/J/K keys — but NOT on a right-drag (which only adjusts
@@ -405,7 +412,8 @@
         opacity?: number;
         atlasOutline?: number;
         isLegendVisible?: boolean;
-      }[] = [{ url: volume.niftiFile, name: volume.name }];
+        isColorbarVisible?: boolean;
+      }[] = [{ url: volume.niftiFile, name: volume.name, isColorbarVisible: baseColorbar }];
       if (overlay) {
         layers.push({
           url: overlay.niftiFile,
@@ -415,6 +423,7 @@
           name: overlay.label,
           colormap: overlayColormap(),
           opacity: overlayOpacity,
+          isColorbarVisible: true,
         });
       }
       if (roi && roiColormap) {
@@ -425,6 +434,7 @@
           opacity: 1,
           atlasOutline: 1,
           isLegendVisible: false,
+          isColorbarVisible: false,
         });
       }
       const request = ++loadsStarted;
@@ -526,6 +536,12 @@
     const r = radiological;
     if (!nv || !ready) return;
     nv.isRadiological = r;
+  });
+
+  $effect(() => {
+    const c = colorbar;
+    if (!nv || !ready) return;
+    nv.isColorbarVisible = c;
   });
 
   // Toggle trilinear (smooth) / nearest interpolation when the prop changes.
