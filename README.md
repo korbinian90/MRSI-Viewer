@@ -62,6 +62,8 @@ general reader for any vendor's or pipeline's MRSI data.
 - **DICOM: Siemens only.** The SOP class decides between spectra and images, and the series name
   (metabolite, map kind, fitter, water suppression) decides between map and anatomical image.
   Spectra are read from Siemens enhanced (XA) and classic (VE, CSA header) spectroscopy DICOM.
+  The unit series `Amplitudes`, `Ratios`, `SD` and `CRLB` hold one map per image object; each
+  object's map is named by the first field of its ImageComments.
 - **NIfTI: by file and folder names**, vendor-independent but tied to the pipelines' naming
   (`maps/Orig_<Fitter>/<metabolite>_amp_map.nii.gz`): the fitter from the folder, the map kind from
   suffixes such as `_crlb`, `_sd`, `_tCr`, and anatomical images from names such as `T1`, `MPRAGE`

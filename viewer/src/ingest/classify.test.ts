@@ -8,6 +8,7 @@ import {
   stripProtocol,
   type ClassifiedFile,
 } from "./classify";
+import { inferVariant } from "./map";
 import { seriesNameOf } from "./variants";
 import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem } from "./dicomFixture";
 
@@ -826,6 +827,77 @@ describe("FIRE DICOMs are classified by their tags", () => {
     ]);
     expect(r.category).toBe("spectroscopy-dicom");
     expect(r.arrayName).toBe(`Spectra_window_${w}_spreg`);
+  });
+
+  describe("unit series: every map of one kind, one object per map", () => {
+    const TAG = "Pipeline (not for clinical use) | Pipeline-1.0";
+    const object = (
+      unit: string,
+      map: string | null,
+      n: number,
+      opts: { seriesUid?: string; numbered?: boolean } = {},
+    ) =>
+      fireDicom({
+        name: `EnhancedMRImage_${opts.numbered ? `${n}_${map}` : unit}_csi_fid_v1_${String(n).padStart(5, "0")}.dcm`,
+        relPath: `out/${unit}_${n}.dcm`,
+        sop: SOP_ENHANCED_MR,
+        seriesDescription: `${opts.numbered ? `${n}_${map}` : unit}_csi_fid_v1`,
+        protocolName: "csi_fid_v1",
+        comment: opts.numbered || map === null ? TAG : `${map} | ${TAG}`,
+        seriesUid: opts.seriesUid ?? `1.2.3.${n}`,
+      });
+    const spectra = fireDicom({
+      name: "MRSpectroscopy_csi_fid_v1_Spectra_walrus_00099.dcm",
+      relPath: "out/spectra.dcm",
+      sop: SOP_SPECTROSCOPY,
+      seriesDescription: "Spectra_walrus_csi_fid_v1",
+      protocolName: "csi_fid_v1",
+    });
+    const mapsOf = async (files: File[]) => {
+      const g = group(await classify([spectra, ...files]));
+      return [...g.maps].map(([name, cfs]) => [name, cfs.map((cf) => cf.file.name)]);
+    };
+
+    it("names each object by its image comment, whether each has a series of its own or they share one", async () => {
+      const objects = (shared: boolean) => [
+        object("Amplitudes", "tCho", 12, { seriesUid: shared ? "1.2.3.100" : undefined }),
+        object("Amplitudes", "GABA+", 13, { seriesUid: shared ? "1.2.3.100" : undefined }),
+        object("Ratios", "tCho/tCr", 27, { seriesUid: shared ? "1.2.3.101" : undefined }),
+        object("Ratios", "tCho/tNAA", 28, { seriesUid: shared ? "1.2.3.101" : undefined }),
+        object("CRLB", "tCho_crlb", 42, { seriesUid: shared ? "1.2.3.102" : undefined }),
+        object("SD", "tCho", 57, { seriesUid: shared ? "1.2.3.103" : undefined }),
+      ];
+      const expected = [
+        ["tCho_walrus", ["EnhancedMRImage_Amplitudes_csi_fid_v1_00012.dcm"]],
+        ["GABA+_walrus", ["EnhancedMRImage_Amplitudes_csi_fid_v1_00013.dcm"]],
+        ["tCho/tCr_walrus", ["EnhancedMRImage_Ratios_csi_fid_v1_00027.dcm"]],
+        ["tCho/tNAA_walrus", ["EnhancedMRImage_Ratios_csi_fid_v1_00028.dcm"]],
+        ["tCho_crlb_walrus", ["EnhancedMRImage_CRLB_csi_fid_v1_00042.dcm"]],
+        ["tCho_sd_walrus", ["EnhancedMRImage_SD_csi_fid_v1_00057.dcm"]],
+      ];
+      expect(await mapsOf(objects(false))).toEqual(expected);
+      expect(await mapsOf(objects(true))).toEqual(expected);
+      expect(expected.map(([name]) => inferVariant(name as string))).toEqual([
+        "walrus",
+        "walrus",
+        "tCr",
+        "tNAA",
+        "crlb",
+        "sd",
+      ]);
+    });
+
+    it("shows a map that is also a numbered series once, from the numbered series", async () => {
+      expect(
+        await mapsOf([object("Amplitudes", "tCho", 12), object("Amplitudes", "tCho", 6, { numbered: true })]),
+      ).toEqual([["tCho_walrus", ["EnhancedMRImage_6_tCho_csi_fid_v1_00006.dcm"]]]);
+    });
+
+    it("keeps objects without a map name apart", async () => {
+      const maps = await mapsOf([object("Amplitudes", null, 12), object("Amplitudes", null, 13)]);
+      expect(maps).toHaveLength(2);
+      expect(maps.every(([, files]) => files.length === 1)).toBe(true);
+    });
   });
 
   describe("series that ICE writes itself", () => {
