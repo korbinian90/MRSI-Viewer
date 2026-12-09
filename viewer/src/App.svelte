@@ -907,6 +907,7 @@
     voxelTraces = [];
     cubeVoxel = null;
     voxelNotes = [];
+    preloaded = false;
     b0DisplayOn = false;
     fieldMap = null;
     fieldMapError = null;
@@ -1687,8 +1688,11 @@
     const m = mapOnScreen;
     const grid = spectraCubes.size > 0 ? mrsiGrid : null;
     const spectraName = (referenceCube ?? spectraCubes.get(catalog[0]?.cube ?? ""))?.name ?? "the spectra";
-    mapAgreement = null;
-    if (!m || !grid) return;
+    // The last warning stays until the new check answers, so it does not blink off and on.
+    if (!m || !grid) {
+      mapAgreement = null;
+      return;
+    }
     let cancelled = false;
     (async () => {
       const head = await readNiftiHeadBuffer(m.niftiFile);
@@ -1702,7 +1706,10 @@
       .then((w) => {
         if (!cancelled) mapAgreement = w;
       })
-      .catch((e: unknown) => console.warn(`[geometry] ${m.label} not checked against the spectra:`, e));
+      .catch((e: unknown) => {
+        if (!cancelled) mapAgreement = null;
+        console.warn(`[geometry] ${m.label} not checked against the spectra:`, e);
+      });
     return () => {
       cancelled = true;
     };
@@ -1807,6 +1814,8 @@
     cubesOnDisk.reduce((n, c) => n + (c.files ? c.files.reduce((m, f) => m + f.size, 0) : c.file.size), 0),
   );
   let preloading = $state(false);
+  /** The study's spectra were read into memory; the button then stays, done. */
+  let preloaded = $state(false);
 
   /** Read the spectra files into memory, so voxel picks no longer go back to disk. */
   async function preloadSpectra(): Promise<void> {
@@ -1832,6 +1841,7 @@
       seriesReps = next;
       spectraCubes = atRepetition(next, repetition);
       voxelCache.clear();
+      preloaded = true;
     } catch (e: unknown) {
       error = `Loading the spectra into memory failed: ${e instanceof Error ? e.message : String(e)}`;
     } finally {
@@ -2185,6 +2195,17 @@
       [mapWinLo, mapWinHi] = step.window.window;
     });
   });
+
+  /** What the intake is busy with or just did: a line that comes and goes. */
+  const intakeStatus = $derived(
+    loading
+      ? "Loading…"
+      : mrsiFrameOn && framing
+        ? `Aligning ${anatomical?.name ?? "the base image"} with the MRSI grid...`
+        : addNote
+          ? `✓ ${addNote}`
+          : null,
+  );
 </script>
 
 <svelte:window onkeydown={onViewKey} />
@@ -2237,6 +2258,8 @@
               <span>+ Files…</span>
             </label>
           {/if}
+          <!-- Passing states share the buttons' line, so they move nothing below. -->
+          <span class="status" title={intakeStatus ?? undefined}>{intakeStatus ?? ""}</span>
         </div>
         {#if DRAG_DROP_ENABLED}
           <p class="hint">
@@ -2251,27 +2274,32 @@
         {#if folderName}
           <p class="folder">📁 <code>{folderName}</code></p>
         {/if}
-        {#if loading}<p class="info">Loading…</p>{/if}
-        {#if addNote}<p class="info">✓ {addNote}</p>{/if}
-        {#if !loading}{#each missing as line}<p class="info">{line}</p>{/each}{/if}
+        {#each missing as line}<p class="info">{line}</p>{/each}
         {#if error}<p class="err">⚠ {error}</p>{/if}
         {#if baseLoadError}<p class="err">⚠ {baseLoadError}</p>{/if}
         {#if mapLoadError}<p class="err">⚠ {mapLoadError}</p>{/if}
         {#if displayError}<p class="err">⚠ {displayError}</p>{/if}
         {#if frameError}<p class="warn">⚠ {frameError}</p>{/if}
-        {#if mrsiFrameOn && framing}<p class="info">
-            Aligning {anatomical?.name ?? "the base image"} with the MRSI grid...
-          </p>{/if}
         {#if gridWarning}<p class="warn" role="alert">⚠ {gridWarning}</p>{/if}
+        <!-- One line each, so the series list grows as maps load without moving the panels. -->
         {#if imageGeometry.corrected.length > 0}
-          <p class="warn">
-            ⚠ Image geometry corrected by half a voxel (older reconstruction): {imageGeometry.corrected.join(", ")}
+          <p
+            class="warn series-list"
+            title="Image geometry corrected by half a voxel (older reconstruction): {imageGeometry.corrected.join(
+              ', ',
+            )}"
+          >
+            ⚠ Half-voxel correction (older reconstruction): {imageGeometry.corrected.join(", ")}
           </p>
         {/if}
         {#if imageGeometry.unconfirmed.length > 0}
-          <p class="warn">
-            ⚠ Image position unconfirmed: no spectroscopy grid in this study to check
-            {imageGeometry.unconfirmed.join(", ")} against. Images from older reconstruction builds can sit half a voxel off.
+          <p
+            class="warn series-list"
+            title="Image position unconfirmed: no spectroscopy grid in this study to check {imageGeometry.unconfirmed.join(
+              ', ',
+            )} against. Images from older reconstruction builds can sit half a voxel off."
+          >
+            ⚠ Position unconfirmed (no spectroscopy grid): {imageGeometry.unconfirmed.join(", ")}
           </p>
         {/if}
         {#each repWarnings as w}<p class="warn">⚠ {w}</p>{/each}
@@ -2668,7 +2696,7 @@
               </ToggleButton>
             {/if}
           </div>
-          <div class="spectral-row">
+          <div class="spectral-row status-row">
             {#if spectralProgress !== null}
               <span class="info">
                 Reading {spectralCube?.name ?? "the spectra"}: {padCount(Math.round(spectralProgress * 100), 100)} %
@@ -2759,6 +2787,7 @@
           }}
           onDiskBytes={cubesOnDisk.length > 0 ? onDiskBytes : null}
           {preloading}
+          {preloaded}
           onpreload={preloadSpectra}
           bind:title={plotTitle}
           bind:lineWidth
@@ -2901,6 +2930,7 @@
       {/if}
       <div class="panel">
         <Spectrum
+          study={studyGroup}
           {ppm}
           traces={shownTraces}
           voxel={roiShown ? null : cubeVoxel}
@@ -2977,6 +3007,12 @@
       flex-basis: 100%;
     }
   }
+  .warn.series-list {
+    max-width: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .dropzone {
     position: relative;
     border: 1px dashed #444;
@@ -2991,6 +3027,14 @@
     flex-wrap: wrap;
     gap: 0.6rem;
     align-items: center;
+  }
+  .dropzone-main .status {
+    flex: 1 1 0;
+    min-width: 0;
+    color: #6bd;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   /* The actual <input type=file> stays hidden so it can never intercept a
      drop; the label / button is the visible affordance. */
@@ -3190,6 +3234,11 @@
   }
   .spectral-row .info {
     font-variant-numeric: tabular-nums;
+  }
+  /* Holds a line while empty, so progress and notes come and go in place. */
+  .status-row {
+    line-height: 1.35;
+    min-height: 1.35em;
   }
   .spectral-row .muted {
     color: #777;

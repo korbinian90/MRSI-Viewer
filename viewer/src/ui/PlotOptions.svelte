@@ -20,6 +20,7 @@
     onb0,
     onDiskBytes,
     preloading,
+    preloaded,
     onpreload,
     title = $bindable(),
     lineWidth = $bindable(),
@@ -47,6 +48,8 @@
     /** Size of the spectra read from their files at every pick; null when none are. */
     onDiskBytes: number | null;
     preloading: boolean;
+    /** The spectra were read into memory earlier; with none left on disk the button shows it, done. */
+    preloaded: boolean;
     onpreload: () => void;
     title: string;
     lineWidth: number;
@@ -56,6 +59,12 @@
     /** The figure-export settings are expanded. */
     showFigureSpecs: boolean;
   } = $props();
+
+  // The size read last keeps the done button as wide as it was.
+  let lastBytes = $state(0);
+  $effect(() => {
+    if (onDiskBytes !== null) lastBytes = onDiskBytes;
+  });
 </script>
 
 <div class="figure-row">
@@ -92,16 +101,17 @@
       B0 correction (display)
     </ToggleButton>
   {/if}
-  {#if onDiskBytes !== null}
+  {#if onDiskBytes !== null || preloaded}
     <ToggleButton
-      disabled={preloading}
+      disabled={preloading || onDiskBytes === null}
       onclick={onpreload}
       title="The spectra are read from their files at every voxel pick, which keeps memory low but is slow when the files sit on a network share. Load them into memory once instead."
     >
       <!-- Both labels take one cell, so the button keeps the wider one's width. -->
       <span class="stack">
         <span class:off={!preloading}>Loading spectra</span>
-        <span class:off={preloading}>Load spectra ({sizeLabel(onDiskBytes)})</span>
+        <span class:off={preloading || onDiskBytes === null}>Load spectra ({sizeLabel(onDiskBytes ?? lastBytes)})</span>
+        <span class:off={preloading || onDiskBytes !== null}>Spectra in memory</span>
       </span>
     </ToggleButton>
   {/if}

@@ -21,6 +21,7 @@
     theme = "dark",
     title = "",
     showLegend = true,
+    study = null,
     refs = [],
     showZeroLine = true,
     lineWidth = 1,
@@ -53,6 +54,8 @@
     title?: string;
     /** Show the in-plot legend swatches. */
     showLegend?: boolean;
+    /** The study on screen: a legend held for an empty plot belongs to it alone. */
+    study?: unknown;
     /** Vertical reference lines at these peaks; none when empty. */
     refs?: readonly PeakMarker[];
     /** Draw a horizontal y = 0 reference line. */
@@ -404,6 +407,14 @@
   /** Legend entries, in the given order: the traces drawn. */
   const legendSeries = $derived(traces.filter((t) => ppm && t.data.length === ppm.length));
   const actualShowLegend = $derived(showLegend && legendSeries.length > 1);
+  // While no spectrum is drawn (a pick outside the grid) the last legend keeps its
+  // room, hidden, so the plot does not grow and shrink as the pick moves.
+  let lastLegend = $state.raw<{ study: unknown; traces: PlotTrace[] } | null>(null);
+  $effect(() => {
+    if (legendSeries.length > 0) lastLegend = { study, traces: legendSeries };
+  });
+  const heldTraces = $derived(lastLegend && lastLegend.study === study ? lastLegend.traces : []);
+  const legendHeld = $derived(legendSeries.length === 0 && showLegend && heldTraces.length > 1);
 
   /** A legend swatch: the trace's colour and dash as a CSS background. */
   function swatch(t: PlotTrace): string {
@@ -656,9 +667,9 @@
       {/if}
     </div>
   </div>
-  {#if actualShowLegend}
-    <div class="custom-legend">
-      {#each legendSeries as s (s.key)}
+  {#if actualShowLegend || legendHeld}
+    <div class="custom-legend" class:held={legendHeld} aria-hidden={legendHeld}>
+      {#each legendHeld ? heldTraces : legendSeries as s (s.key)}
         <span class="legend-item">
           <span class="legend-marker" style={swatch(s)}></span>
           <span class="legend-label">{s.label}</span>
@@ -928,6 +939,9 @@
     background: transparent;
     font-size: 0.8rem;
     user-select: none;
+  }
+  .custom-legend.held {
+    visibility: hidden;
   }
   .legend-item {
     display: inline-flex;
