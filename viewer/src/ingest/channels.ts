@@ -26,6 +26,12 @@ export function channelParent(name: string): string {
   return CHANNEL.test(base) ? base.replace(CHANNEL, "") + name.slice(base.length) : name;
 }
 
+/** The input series whose records describe `name`: itself when the study holds
+ *  a series of that name, else the series a generated channel belongs to. */
+export function recordSeries(name: string, inputs: { has(name: string): boolean }[]): string {
+  return inputs.some((m) => m.has(name)) ? name : channelParent(name);
+}
+
 /** FID samples from the start that set each channel's weight. */
 const WEIGHT_POINTS = 8;
 

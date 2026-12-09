@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelOf, channelParent, channelSeriesName, combineChannels, combineFids } from "./channels";
+import { channelOf, channelParent, channelSeriesName, combineChannels, combineFids, recordSeries } from "./channels";
 import { storedCube } from "./cubeFixture";
 import { ascii, bytes, el, elLong, fileFromBytes, part10, sq1, sqItem } from "./dicomFixture";
 import { DISPLAY_PPM, defaultReferencePpm, fieldStrengthT, parseNucleus } from "./nucleus";
@@ -55,6 +55,9 @@ describe("channel series names", () => {
     expect(channelOf("svs_ch0")).toBeNull();
     expect(channelParent("Spectra_ch1_walrus")).toBe("Spectra_walrus");
     expect(channelParent("svs_ch0")).toBe("svs_ch0");
+    // A series loaded under a channel-like name keeps its own records.
+    expect(recordSeries("Spectra_ch1", [new Set(["Spectra"])])).toBe("Spectra");
+    expect(recordSeries("Spectra_ch1", [new Set(["Spectra_ch1"])])).toBe("Spectra_ch1");
   });
 });
 

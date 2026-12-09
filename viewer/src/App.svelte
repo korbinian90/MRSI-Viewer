@@ -146,7 +146,7 @@
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
-  import { channelOf, channelParent } from "./ingest/channels";
+  import { channelOf, recordSeries } from "./ingest/channels";
   import { CARRIER_REFERENCE, DISPLAY_PPM, fieldStrengthT, studyNucleus } from "./ingest/nucleus";
   import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
   import VersionBadge from "./ui/VersionBadge.svelte";
@@ -1261,7 +1261,7 @@
   /** Whether a series is B0-corrected already, from what its files record. */
   async function b0DecisionOf(c: SpectraCube) {
     // A receive channel was processed as the series it belongs to.
-    const name = channelParent(c.name);
+    const name = recordSeries(c.name, studyGroup ? [studyGroup.spectra, studyGroup.niftiMrs] : []);
     const first = studyGroup?.spectra.get(name)?.[0];
     // Part1 runs say so in Parameters.mat, which classify carried onto the files.
     if (first?.b0Corrected !== undefined) return { corrected: first.b0Corrected, basis: "record" as const };
