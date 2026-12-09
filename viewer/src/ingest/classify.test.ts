@@ -6,6 +6,7 @@ import {
   crossCheckStudy,
   firstDicomFile,
   stripProtocol,
+  unitMapName,
   type ClassifiedFile,
 } from "./classify";
 import { inferVariant } from "./map";
@@ -893,10 +894,46 @@ describe("FIRE DICOMs are classified by their tags", () => {
       ).toEqual([["tCho_walrus", ["EnhancedMRImage_6_tCho_csi_fid_v1_00006.dcm"]]]);
     });
 
-    it("keeps objects without a map name apart", async () => {
-      const maps = await mapsOf([object("Amplitudes", null, 12), object("Amplitudes", null, 13)]);
-      expect(maps).toHaveLength(2);
+    it("keeps the unit copy of a map whose numbered series comes from another scan", async () => {
+      const other = fireDicom({
+        name: "EnhancedMRImage_6_tCho_csi_other_00006.dcm",
+        relPath: "out/other.dcm",
+        sop: SOP_ENHANCED_MR,
+        seriesDescription: "6_tCho_csi_other",
+        protocolName: "csi_other",
+        comment: TAG,
+        seriesUid: "1.2.3.6",
+      });
+      const maps = await mapsOf([object("Amplitudes", "tCho", 12), other]);
+      expect(maps.flatMap(([, files]) => files)).toHaveLength(2);
+    });
+
+    it("keeps objects without a map name apart, a bare version included", async () => {
+      const bare = (n: number, comment: string) =>
+        fireDicom({
+          name: `EnhancedMRImage_Ratios_csi_fid_v1_${n}.dcm`,
+          relPath: `out/bare_${n}.dcm`,
+          sop: SOP_ENHANCED_MR,
+          seriesDescription: "Ratios_csi_fid_v1",
+          protocolName: "csi_fid_v1",
+          comment,
+          seriesUid: "1.2.3.200",
+        });
+      const maps = await mapsOf([
+        object("Amplitudes", null, 12),
+        object("Amplitudes", null, 13),
+        bare(14, "Deep-CRT-MRSI-dev"),
+        bare(15, "Deep-CRT-MRSI-dev"),
+      ]);
+      expect(maps).toHaveLength(4);
       expect(maps.every(([, files]) => files.length === 1)).toBe(true);
+    });
+
+    it("adds the kind to an uncertainty map name only where it lacks it", () => {
+      expect(unitMapName("CRLB", "tCho | tag", "1")).toBe("tCho_crlb");
+      expect(unitMapName("CRLB", "tCho_crlb_walrus | tag", "1")).toBe("tCho_crlb_walrus");
+      expect(unitMapName("SD", "NAA_sd | tag", "1")).toBe("NAA_sd");
+      expect(unitMapName("Ratios", "tCho/tCr | tag", "1")).toBe("tCho/tCr");
     });
   });
 

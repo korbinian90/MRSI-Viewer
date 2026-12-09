@@ -136,15 +136,18 @@ const PIPELINE_MAP_NAME = new RegExp(
 type UnitSeries = "Amplitudes" | "Ratios" | "SD" | "CRLB";
 const UNIT_SERIES = /^(Amplitudes|Ratios|SD|CRLB)$/;
 
+/** A map name as the unit series' ImageComments give it: "tCho", "tCho/tCr", "GABA+_crlb". */
+const UNIT_MAP_FIELD = /^[A-Za-z0-9+]+(?:[/_][A-Za-z0-9+]+)*$/;
+
 /** The map an object of a unit series holds: the first field of its ImageComments
- *  ("tCho/tCr | ..."), with the kind's suffix where the field lacks it. Without a
- *  name there (a first field with spaces is the pipeline's tag) the object gets a
- *  name of its own: objects with their own scaling are never stacked into one volume. */
+ *  ("tCho/tCr | ..."), with the kind's token where the field lacks it. Without a
+ *  map name there (only the pipeline's tag or version) the object is named by its
+ *  own id: objects with their own scaling are never stacked into one volume. */
 export function unitMapName(unit: UnitSeries, comments: string | undefined, objectId: string): string {
   const name = (comments ?? "").split("|")[0].trim();
-  if (!name || /\s/.test(name)) return `${unit}_${objectId}`;
-  if (unit === "CRLB" && !/_crlb$/i.test(name)) return `${name}_crlb`;
-  if (unit === "SD" && !/_sd$/i.test(name)) return `${name}_sd`;
+  if (!UNIT_MAP_FIELD.test(name)) return `${unit} ${objectId}`;
+  if (unit === "CRLB" && !/_crlb(?:_|$)/i.test(name)) return `${name}_crlb`;
+  if (unit === "SD" && !/_sd(?:_|$)/i.test(name)) return `${name}_sd`;
   return name;
 }
 
@@ -463,7 +466,7 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
       const arrayName = unitMapName(
         unit,
         ds.string("x00204000"),
-        ds.string("x00080018")?.split(".").pop() || file.name.replace(/\.dcm$/i, ""),
+        ds.string("x00080018") || file.webkitRelativePath || file.name,
       );
       return { ...common, category: "map-dicom", arrayName, unitSeries: unit };
     }
@@ -643,13 +646,15 @@ function nameImplicitVariant(study: ClassifiedStudy): void {
   study.maps = rename(study.maps, (n) => !isMeasuredMap(n), files);
 }
 
-/** A map that is both a numbered series and an object of a unit series holds the
- *  same values twice; the numbered series stays, as earlier versions showed it. A
- *  NIfTI map of the same name keeps the unit copy as its DICOM twin. */
+/** A map that is both a numbered series and an object of a unit series of the same
+ *  scan holds the same values twice; the numbered series stays, as earlier versions
+ *  showed it. A NIfTI map of the same name keeps the unit copy as its DICOM twin. */
 function dropUnitCopies(maps: Map<string, ClassifiedFile[]>): void {
+  const scan = (cf: ClassifiedFile) => `${cf.studyInstanceUid}|${cf.protocolName}|${repetitionFolder(cf.file)}`;
   for (const [name, files] of maps) {
-    const own = files.filter((cf) => !cf.unitSeries);
-    if (own.length < files.length && own.some((cf) => cf.category === "map-dicom")) maps.set(name, own);
+    const numbered = new Set(files.filter((cf) => cf.category === "map-dicom" && !cf.unitSeries).map(scan));
+    const kept = files.filter((cf) => !cf.unitSeries || !numbered.has(scan(cf)));
+    if (kept.length < files.length) maps.set(name, kept);
   }
 }
 
