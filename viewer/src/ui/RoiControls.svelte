@@ -168,7 +168,8 @@
       <span class="count">{members.length} voxel{members.length === 1 ? "" : "s"} in</span>
       {#if map && stats}
         <span class="count" title="Mean and sample SD of {map.label} over the ROI voxels with a value">
-          {map.label}: <code>{fmtMapValue(stats.mean)} ± {fmtMapValue(stats.sd)}</code>
+          {map.label}: <code class="value">{fmtMapValue(stats.mean)}</code> ±
+          <code class="value">{fmtMapValue(stats.sd)}</code>
           {#if stats.n < members.length}(n = {stats.n}){/if}
         </span>
       {/if}
@@ -181,10 +182,17 @@
       >
         ROI SPECTRUM
       </ToggleButton>
-      {#if progress}
-        <span class="info">Reading the ROI: {progress[0]} / {progress[1]} voxels</span>
-        <ToggleButton onclick={oncancel} title="Stop reading and show the crosshair voxel again">CANCEL</ToggleButton>
-      {/if}
+      <!-- Keeps its room while idle, so reading the ROI does not rewrap the row. -->
+      <span class="reading" class:idle={!progress} aria-hidden={!progress}>
+        <span class="info">
+          Reading the ROI:
+          <span class="done" style="min-width: {String(members.length).length}ch">{progress?.[0] ?? 0}</span>
+          / {progress?.[1] ?? members.length} voxels
+        </span>
+        <ToggleButton onclick={oncancel} disabled={!progress} title="Stop reading and show the crosshair voxel again">
+          CANCEL
+        </ToggleButton>
+      </span>
     {/if}
     <ToggleButton onclick={clear} title="Remove the ROI">✕</ToggleButton>
   {/if}
@@ -231,8 +239,29 @@
   .pct {
     width: 3.5rem;
   }
+  .count {
+    font-variant-numeric: tabular-nums;
+  }
   .count code {
     color: #eee;
+  }
+  /* Fits the widest value fmtMapValue gives, so the row keeps its wrap between maps and ROIs. */
+  .value {
+    display: inline-block;
+    min-width: 10ch;
+  }
+  .reading {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .reading.idle {
+    visibility: hidden;
+  }
+  .done {
+    display: inline-block;
+    text-align: right;
   }
   .info {
     color: #6bd;
