@@ -67,6 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
+  import { addToStudy, missingParts, refusal, replaceStudyFiles, selectionLabel, serially } from "./ingest/studyParts";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -161,9 +162,21 @@
   /** Transient confirmation note after a successful "Add files". */
   let addNote = $state<string | null>(null);
   /** Set when an "Add" looks like a different acquisition — awaits user confirm. */
-  let pendingAdd = $state<{ files: ClassifiedFile[]; match: StudyMatch } | null>(null);
+  let pendingAdd = $state<{
+    id: string;
+    before: ClassifiedFile[];
+    files: ClassifiedFile[];
+    added: number;
+    match: StudyMatch;
+  } | null>(null);
+  /** Additions run one at a time, each on the study it was started on. */
+  const addSerially = serially();
+  /** Counts fresh loads, which drop the additions still running. */
+  let loadGeneration = 0;
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
+  /** What a study loaded in parts still lacks. */
+  const missing = $derived(studyGroup ? missingParts(studyGroup) : []);
   /** The base picker's second group: every map is a displayable image too. */
   const baseMapNames = $derived(
     studyGroup ? [...studyGroup.maps.keys()].filter((k) => !studyGroup.anatomicals.has(k)) : [],
@@ -589,7 +602,8 @@
   async function loadFiles(files: File[]): Promise<void> {
     if (files.length === 0) return;
 
-    folderName = files[0].webkitRelativePath.split("/")[0] || "(root)";
+    loadGeneration++;
+    folderName = selectionLabel(files);
     studies = [];
     selectedStudyIndex = 0;
     anatomical = null;
@@ -717,25 +731,33 @@
       await loadFiles(files);
       return;
     }
+    const id = activeStudy.id;
+    const generation = loadGeneration;
+    await addSerially(() => addToStudyOf(id, generation, files));
+  }
+
+  async function addToStudyOf(id: string, generation: number, files: File[]): Promise<void> {
+    const study = studies.find((s) => s.id === id);
+    if (!study || generation !== loadGeneration) return;
     addNote = null;
     pendingAdd = null;
     error = null;
     gridWarning = null;
     loading = true;
     try {
-      const incoming = await classify(files);
-      const real = incoming.filter((cf) => cf.category !== "ignored");
-      if (real.length === 0) {
-        throw new Error("No recognizable study files in the added selection.");
-      }
-      const match = crossCheckStudy(activeStudy.files, real);
+      const before = study.files;
+      const addition = await addToStudy(before, files);
+      if (generation !== loadGeneration) return;
+      const refused = refusal(addition);
+      if (refused) throw new Error(refused);
+      const { files: all, incoming } = addition;
+      const match = crossCheckStudy(before, incoming);
       if (match.verdict === "mismatch") {
-        pendingAdd = { files: real, match };
-        loading = false;
+        pendingAdd = { id, before, files: all, added: incoming.length, match };
         return;
       }
-      mergeIncoming(real);
-      addNote = `Added ${real.length} file(s) — ${match.reason}`;
+      const what = incoming.length > 0 ? `Added ${incoming.length} file(s)` : `Read ${addition.renamed} file(s) anew`;
+      if (applyAddition(id, before, all)) addNote = `${what} — ${match.reason}`;
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -743,17 +765,22 @@
     }
   }
 
-  /** Append classified files to the active study (immutable, to trigger derives). */
-  function mergeIncoming(incoming: ClassifiedFile[]): void {
-    studies = studies.map((s, i) => (i === selectedStudyIndex ? { ...s, files: [...s.files, ...incoming] } : s));
+  /** Give study `id` the files of an addition, unless it changed since the addition began. */
+  function applyAddition(id: string, before: ClassifiedFile[], files: ClassifiedFile[]): boolean {
+    const next = replaceStudyFiles(studies, id, before, files);
+    if (!next) {
+      error = "The study changed while the files were added: add them again.";
+      return false;
+    }
+    studies = next;
+    return true;
   }
 
   function confirmPendingAdd(): void {
     if (!pendingAdd) return;
-    const { files, match } = pendingAdd;
-    mergeIncoming(files);
-    addNote = `Added ${files.length} file(s) despite mismatch — ${match.reason}`;
+    const { id, before, files, added, match } = pendingAdd;
     pendingAdd = null;
+    if (applyAddition(id, before, files)) addNote = `Added ${added} file(s) despite mismatch — ${match.reason}`;
   }
 
   function cancelPendingAdd(): void {
@@ -2065,6 +2092,10 @@
             <input type="file" webkitdirectory multiple onchange={onPick} />
             <span>Choose a study folder…</span>
           </label>
+          <label class="file-btn add" title="Choose single files instead of a folder (several at once).">
+            <input type="file" multiple onchange={onPick} />
+            <span>Files…</span>
+          </label>
           {#if studyGroup}
             <button
               type="button"
@@ -2082,15 +2113,19 @@
               multiple
               onchange={onAddPick}
             />
+            <label class="file-btn add" title="Add single files to the loaded study (several at once).">
+              <input type="file" multiple onchange={onAddPick} />
+              <span>+ Files…</span>
+            </label>
           {/if}
         </div>
         {#if DRAG_DROP_ENABLED}
           <p class="hint">
             {#if studyGroup}
-              Or drag a folder here — drop on the <b>left</b> to replace, the
+              Or drag folders or files here: drop on the <b>left</b> to replace, the
               <b>right</b> to add.
             {:else}
-              …or drag a study folder anywhere in this box.
+              …or drag a study folder, or several of its folders and files, anywhere in this box.
             {/if}
           </p>
         {/if}
@@ -2099,6 +2134,7 @@
         {/if}
         {#if loading}<p class="info">Loading…</p>{/if}
         {#if addNote}<p class="info">✓ {addNote}</p>{/if}
+        {#if !loading}{#each missing as line}<p class="info">{line}</p>{/each}{/if}
         {#if error}<p class="err">⚠ {error}</p>{/if}
         {#if baseLoadError}<p class="err">⚠ {baseLoadError}</p>{/if}
         {#if mapLoadError}<p class="err">⚠ {mapLoadError}</p>{/if}
