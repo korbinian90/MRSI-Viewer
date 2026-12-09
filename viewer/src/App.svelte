@@ -95,6 +95,8 @@
   } from "./ui/mapCompare";
   import { readPick } from "./ui/spectrumPick";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
+  import { downloadBlob } from "./ui/download";
+  import { spectralExportName, spectralNifti } from "./ui/spectralExport";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     plotTraces,
@@ -1293,6 +1295,22 @@
     spectralVolume && spectralFrame !== null ? frameToPpm(spectralVolume.cube, spectralFrame) : null,
   );
 
+  /** The spectral-point or band image on screen, saved as a NIfTI file on the spectral grid. */
+  async function saveSpectralNifti(): Promise<void> {
+    const o = spectralOverlay;
+    const v = spectralVolume;
+    if (!o) return;
+    const frame = v && spectralFrame !== null ? spectralFrame - v.frames[0] : null;
+    if (frame === null && !bandShown) return;
+    const label = frame === null ? o.label : `${o.label} ${spectralShownPpm!.toFixed(3)} ppm`;
+    try {
+      const buf = await spectralNifti(o.niftiFile, frame, `VoxelSpectrum ${__APP_VERSION__}: ${label}`);
+      downloadBlob(new Blob([buf], { type: "application/octet-stream" }), spectralExportName(label));
+    } catch (e: unknown) {
+      spectralError = `Saving the image failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
   /** The image on top of the base image: the spectral frames while the source is the spectra. */
   const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : mapOverlay));
 
@@ -2258,6 +2276,14 @@
             title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
           >
             QC
+          </ToggleButton>
+        {/if}
+        {#if spectralOn && spectralOverlay && (bandShown || spectralFrame !== null)}
+          <ToggleButton
+            onclick={saveSpectralNifti}
+            title="Save the image on screen as NIfTI on the spectral grid: the point shown, or the band area; masked voxels stay NaN"
+          >
+            NIfTI ↓
           </ToggleButton>
         {/if}
         {#if spectralOn && spectralOverlay && spectralDataRange}
