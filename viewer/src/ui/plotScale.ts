@@ -14,6 +14,8 @@ export interface VoxelTrace {
   fitRe?: Float32Array;
   fitIm?: Float32Array;
   calibration: number;
+  /** Appended to the legend label, e.g. how a region's mean was taken. */
+  labelSuffix?: string;
 }
 
 type PpmRange = [hi: number, lo: number];

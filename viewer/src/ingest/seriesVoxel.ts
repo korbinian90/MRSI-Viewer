@@ -8,7 +8,14 @@
 // reused across grids reads a different voxel and still looks plausible.
 
 import { applyAffine, nearestVoxel, type Vec3 } from "./affine";
-import { anatomicalVoxelToCube, mmToCube, mmToCubeViaGrid, type GridGeometry, type SpectraCube } from "./spectra";
+import {
+  anatomicalVoxelToCube,
+  cubeToWorldAffine,
+  mmToCube,
+  mmToCubeViaGrid,
+  type GridGeometry,
+  type SpectraCube,
+} from "./spectra";
 
 export type SeriesVoxel =
   /** `note` is null when the series shares the spectrum's grid. */
@@ -26,11 +33,10 @@ export function sameShape(a: readonly number[], b: readonly number[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
-/** The voxel of `other` whose centre holds the centre of `index` in `primary`,
- *  or null when either lacks geometry or the point lies outside `other`. */
-function byPosition(primary: SpectraCube, index: Vec3, other: SpectraCube): Vec3 | null {
-  if (!primary.voxelToRasMm || !other.rasMmToVoxel) return null;
-  return nearestVoxel(applyAffine(other.rasMmToVoxel, applyAffine(primary.voxelToRasMm, index)), spatialShape(other));
+/** World mm -> voxel of `cube` as picks place it: through the companion grid
+ *  when that is the cube's grid, else through the cube's own geometry. */
+function worldToCube(cube: SpectraCube, grid: GridGeometry | null): Float64Array | null {
+  return grid && gridMatchesCube(grid, cube) ? grid.inv : cube.rasMmToVoxel;
 }
 
 const fmtIndex = (i: Vec3) => `(${i.join(", ")})`;
@@ -39,19 +45,27 @@ const fmtIndex = (i: Vec3) => `(${i.join(", ")})`;
  * The voxel of `other` to read for voxel `index` of `primary`.
  *
  * Same spatial shape and, where both carry geometry, the same place: the index
- * is reused. Otherwise the voxel is found by position through each series' own
- * geometry and the result carries a note saying so; without geometry, or when
+ * is reused. Otherwise the voxel is found by position through each series'
+ * geometry as picks use it (the companion `grid` where it is the series' grid) and the result carries a note saying so; without geometry, or when
  * the position lies outside `other`, the series is refused with a note naming
  * both shapes.
  */
-export function voxelInSeries(primary: SpectraCube, index: Vec3, other: SpectraCube): SeriesVoxel {
+export function voxelInSeries(
+  primary: SpectraCube,
+  index: Vec3,
+  other: SpectraCube,
+  grid: GridGeometry | null = null,
+): SeriesVoxel {
   if (other === primary) return { ok: true, index, note: null };
   const a = spatialShape(primary);
   const b = spatialShape(other);
   const shapesMatch = sameShape(a, b);
-  const mapped = byPosition(primary, index, other);
+  const from = cubeToWorldAffine(primary, grid);
+  const to = worldToCube(other, grid);
+  const placed = !!from && !!to;
+  const mapped = placed ? nearestVoxel(applyAffine(to, applyAffine(from, index)), b) : null;
 
-  if (shapesMatch && (!primary.voxelToRasMm || !other.rasMmToVoxel)) {
+  if (shapesMatch && !placed) {
     return { ok: true, index, note: null };
   }
   if (shapesMatch && mapped && sameShape(mapped, index)) {
@@ -68,7 +82,7 @@ export function voxelInSeries(primary: SpectraCube, index: Vec3, other: SpectraC
       note: `${grids}: showing its voxel ${fmtIndex(mapped)}, found by position, for ${primary.name} voxel ${fmtIndex(index)}.`,
     };
   }
-  if (primary.voxelToRasMm && other.rasMmToVoxel) {
+  if (placed) {
     return {
       ok: false,
       note: `${grids}: not shown, voxel ${fmtIndex(index)} lies outside ${other.name}.`,

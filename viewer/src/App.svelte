@@ -20,7 +20,7 @@
     type DropSide,
   } from "./ingest/dropFiles";
   import { loadAnatomical, type AnatomicalVolume } from "./ingest/anatomical";
-  import type { Vec3 } from "./ingest/affine";
+  import { applyAffine, type Vec3 } from "./ingest/affine";
   import type { ImageGeometry } from "./ingest/halfVoxel";
   import { anatomicalLabel } from "./ingest/anatomicalNames";
   import {
@@ -67,6 +67,7 @@
   import { studyWindowScale } from "./ingest/windowScale";
   import type { LcmodelStudyLoad } from "./ingest/lcmodelStudy";
   import { loadStudy } from "./ingest/studyLoad";
+  import { addToStudy, missingParts, refusal, replaceStudyFiles, selectionLabel, serially } from "./ingest/studyParts";
   import type { ProvenanceRecord } from "./ingest/provenance";
   import { cachedDicomProvenance } from "./ingest/provenanceDicom";
   import { studyProvenance } from "./ingest/studyProvenance";
@@ -94,7 +95,14 @@
     type WindowStats,
   } from "./ui/mapCompare";
   import { readPick } from "./ui/spectrumPick";
+  import { readRoi } from "./ui/roiSpectrum";
+  import RoiControls, { type RoiRegion } from "./ui/RoiControls.svelte";
+  import Profile from "./ui/Profile.svelte";
+  import { axisName, type Axis } from "./ingest/profile";
+  import { shownMapVolume } from "./ingest/roi";
   import { bandShift, pointFrames, readBandImage, readPointImage, startPpm } from "./ui/spectralImage";
+  import { downloadBlob } from "./ui/download";
+  import { spectralExportName, spectralNifti } from "./ui/spectralExport";
   import { gainOf, peakGains, shownPpmRange, symmetricYRange, type VoxelTrace } from "./ui/plotScale";
   import {
     plotTraces,
@@ -110,15 +118,20 @@
   import VoxelQc from "./ui/VoxelQc.svelte";
   import QcThresholds from "./ui/QcThresholds.svelte";
   import {
+    activeLimits,
     cutKeepsWindow,
+    cutMembers,
     cutStateAt,
     defaultQcThresholds,
     EXCLUDED,
+    fmtPass,
+    keptField,
+    criterionMaps,
     QC_CRITERIA,
     uncutName,
     type CutOverlay,
   } from "./ui/qcThreshold";
-  import { cachedReader, hasQcMaps, lcmodelPickQuality, qcMapSet, qcSource } from "./ui/voxelQc";
+  import { cachedReader, hasQcMaps, lcmodelPickQuality, lcmodelVoxelQuality, qcMapSet, qcSource } from "./ui/voxelQc";
   import ProvenancePanel from "./ui/ProvenancePanel.svelte";
   import RangeSlider from "./ui/RangeSlider.svelte";
   import Spectrum from "./ui/Spectrum.svelte";
@@ -159,14 +172,28 @@
   /** Transient confirmation note after a successful "Add files". */
   let addNote = $state<string | null>(null);
   /** Set when an "Add" looks like a different acquisition — awaits user confirm. */
-  let pendingAdd = $state<{ files: ClassifiedFile[]; match: StudyMatch } | null>(null);
+  let pendingAdd = $state<{
+    id: string;
+    before: ClassifiedFile[];
+    files: ClassifiedFile[];
+    added: number;
+    match: StudyMatch;
+  } | null>(null);
+  /** Additions run one at a time, each on the study it was started on. */
+  const addSerially = serially();
+  /** Counts fresh loads, which drop the additions still running. */
+  let loadGeneration = 0;
   const activeStudy = $derived(studies[selectedStudyIndex] ?? null);
   const studyGroup = $derived(activeStudy ? group(activeStudy.files) : null);
+  /** What a study loaded in parts still lacks. */
+  const missing = $derived(studyGroup ? missingParts(studyGroup) : []);
   /** The base picker's second group: every map is a displayable image too. */
   const baseMapNames = $derived(
     studyGroup ? [...studyGroup.maps.keys()].filter((k) => !studyGroup.anatomicals.has(k)) : [],
   );
   let anatomical = $state<AnatomicalVolume | null>(null);
+  /** The image of `anatomical` when it was loaded from a map series, which carries a scale worth a colour bar. */
+  let baseMapFile = $state<File | null>(null);
   /** What the Part1 / LCModel ingest placed, so the manifest can report the
    *  voxels actually in the cubes against the files seen. Null for every other
    *  layout. */
@@ -217,6 +244,7 @@
   let smooth = $state(false);
   /** Patient left on screen right, as the scanner shows it; off: neurological. */
   let radiological = $state(true);
+  let colorbar = $state(true);
   /** What the canvas shows: the three planes and the 3D render, or one of them. */
   let viewMode = $state<ViewMode>("multi");
   /** The View choices with their keys, as niivue-vscode offers them. */
@@ -246,8 +274,15 @@
     } else if (e.key.toUpperCase() === "M" && !e.repeat && !e.shiftKey && mrsiGrid && devMode) {
       const modes = FRAME_MODES.map(([m]) => m).filter((m) => m !== "unrotated" || unrotated);
       frameMode = modes[(modes.indexOf(frameMode) + 1) % modes.length];
+    } else if ("XYZ".includes(e.key.toUpperCase()) && !e.repeat && !e.shiftKey && mrsiGrid) {
+      const axis = "XYZ".indexOf(e.key.toUpperCase()) as Axis;
+      profileAxis = profileAxis === axis ? null : axis;
+    } else if (e.key.toUpperCase() === "O" && !e.repeat && !e.shiftKey && roiRegion) {
+      roiAverage = !roiAverage;
     } else if (e.key.toUpperCase() === "R" && !e.repeat && !e.shiftKey) {
       radiological = !radiological;
+    } else if (e.key.toUpperCase() === "B" && !e.repeat && !e.shiftKey) {
+      colorbar = !colorbar;
     } else if (e.key.toUpperCase() === "I" && !e.repeat && !e.shiftKey && spectralOn && devMode) {
       plotDrag = plotDrag === "band" ? "zoom" : "band";
     } else if (e.key.toUpperCase() === "Q" && !e.repeat && !e.shiftKey && qcAvailable) {
@@ -367,6 +402,14 @@
   // Last pick is kept so that a change of the checked series re-reads the
   // spectra at the same voxel.
   let lastPick = $state<PickedVoxel | null>(null);
+  /** The region of interest, whether the plot shows its mean, and how far that read is. */
+  let roiRegion = $state.raw<RoiRegion | null>(null);
+  let roiAverage = $state(false);
+  let roiProgress = $state<[number, number] | null>(null);
+  let roiControls: RoiControls | undefined = $state();
+  const roiShown = $derived(roiAverage && roiRegion !== null && roiRegion.members.length > 0);
+  /** The spectra grid axis the map's profile runs along; null hides the profile. */
+  let profileAxis = $state<Axis | null>(null);
 
   /** The fit mask of the masked spectral image, for one mask map, cube and cube geometry. */
   let spectralMask = $state.raw<{ of: string; affine: Float64Array; mask: Uint8Array; inside: number } | null>(null);
@@ -394,6 +437,8 @@
   let spectralError = $state<string | null>(null);
   /** Intensity window of the spectral overlay, kept apart from the map's. */
   let spectralDataRange = $state<[number, number] | null>(null);
+  /** The spectral overlay the image view has loaded, by name; it trails spectralOverlay while one loads. */
+  let spectralDisplayed = $state<string | null>(null);
   let spectralAutoWindow: [number, number] | null = null;
   let spectralWinLo = $state(0);
   let spectralWinHi = $state(1);
@@ -545,31 +590,37 @@
     return v;
   }
 
-  /** Each fitted window's scale factor, by window and full cube. Keyed by the
-   *  cubes themselves, so a pick still running for a study left behind cannot
-   *  file its factor under the next study's series names. */
-  const windowScales = new WeakMap<SpectraCube, Map<SpectraCube, Promise<number | null>>>();
+  /** Each fitted window's scale factor, by window and full cube, and the companion
+   *  grid it was placed through. Keyed by the cubes themselves, so a pick still
+   *  running for a study left behind cannot file its factor under the next
+   *  study's series names. */
+  const windowScales = new WeakMap<
+    SpectraCube,
+    Map<SpectraCube, { grid: GridGeometry | null; k: Promise<number | null> }>
+  >();
 
   function windowScaleOf(full: SpectraCube, window: SpectraCube): Promise<number | null> {
     let byFull = windowScales.get(window);
     if (!byFull) windowScales.set(window, (byFull = new Map()));
+    const grid = gridGeom;
     let hit = byFull.get(full);
-    if (!hit) {
+    if (!hit || hit.grid !== grid) {
       // Read past the voxel cache, which the sample would flush.
-      hit = studyWindowScale(full, window, voxelSpectrum).catch((e: unknown) => {
+      const k = studyWindowScale(full, window, voxelSpectrum, grid).catch((e: unknown) => {
         console.warn(`[spectra] scale of ${window.name} failed:`, e);
         return null;
       });
-      byFull.set(full, hit);
+      byFull.set(full, (hit = { grid, k }));
     }
-    return hit;
+    return hit.k;
   }
 
   /** Fresh load: classify a file set and replace any loaded study. */
   async function loadFiles(files: File[]): Promise<void> {
     if (files.length === 0) return;
 
-    folderName = files[0].webkitRelativePath.split("/")[0] || "(root)";
+    loadGeneration++;
+    folderName = selectionLabel(files);
     studies = [];
     selectedStudyIndex = 0;
     anatomical = null;
@@ -697,25 +748,33 @@
       await loadFiles(files);
       return;
     }
+    const id = activeStudy.id;
+    const generation = loadGeneration;
+    await addSerially(() => addToStudyOf(id, generation, files));
+  }
+
+  async function addToStudyOf(id: string, generation: number, files: File[]): Promise<void> {
+    const study = studies.find((s) => s.id === id);
+    if (!study || generation !== loadGeneration) return;
     addNote = null;
     pendingAdd = null;
     error = null;
     gridWarning = null;
     loading = true;
     try {
-      const incoming = await classify(files);
-      const real = incoming.filter((cf) => cf.category !== "ignored");
-      if (real.length === 0) {
-        throw new Error("No recognizable study files in the added selection.");
-      }
-      const match = crossCheckStudy(activeStudy.files, real);
+      const before = study.files;
+      const addition = await addToStudy(before, files);
+      if (generation !== loadGeneration) return;
+      const refused = refusal(addition);
+      if (refused) throw new Error(refused);
+      const { files: all, incoming } = addition;
+      const match = crossCheckStudy(before, incoming);
       if (match.verdict === "mismatch") {
-        pendingAdd = { files: real, match };
-        loading = false;
+        pendingAdd = { id, before, files: all, added: incoming.length, match };
         return;
       }
-      mergeIncoming(real);
-      addNote = `Added ${real.length} file(s) — ${match.reason}`;
+      const what = incoming.length > 0 ? `Added ${incoming.length} file(s)` : `Read ${addition.renamed} file(s) anew`;
+      if (applyAddition(id, before, all)) addNote = `${what} — ${match.reason}`;
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -723,17 +782,22 @@
     }
   }
 
-  /** Append classified files to the active study (immutable, to trigger derives). */
-  function mergeIncoming(incoming: ClassifiedFile[]): void {
-    studies = studies.map((s, i) => (i === selectedStudyIndex ? { ...s, files: [...s.files, ...incoming] } : s));
+  /** Give study `id` the files of an addition, unless it changed since the addition began. */
+  function applyAddition(id: string, before: ClassifiedFile[], files: ClassifiedFile[]): boolean {
+    const next = replaceStudyFiles(studies, id, before, files);
+    if (!next) {
+      error = "The study changed while the files were added: add them again.";
+      return false;
+    }
+    studies = next;
+    return true;
   }
 
   function confirmPendingAdd(): void {
     if (!pendingAdd) return;
-    const { files, match } = pendingAdd;
-    mergeIncoming(files);
-    addNote = `Added ${files.length} file(s) despite mismatch — ${match.reason}`;
+    const { id, before, files, added, match } = pendingAdd;
     pendingAdd = null;
+    if (applyAddition(id, before, files)) addNote = `Added ${added} file(s) despite mismatch — ${match.reason}`;
   }
 
   function cancelPendingAdd(): void {
@@ -822,6 +886,7 @@
     activeMap = null;
     lastPick = null;
     pickToken++;
+    roiProgress = null;
     mapValue = null;
     ppm = null;
     voxelTraces = [];
@@ -948,6 +1013,7 @@
     const shown = perRep ? filesOfRepetition(all, repKeys[repetition] ?? null) : all;
     const loadName = perRep ? `${name} #${repetitionFolder(shown[0])}` : name;
     // A map goes through the map loader, which masks undefined uncertainty values.
+    const isMap = !studyGroup.anatomicals.has(name);
     const loaded: Promise<AnatomicalVolume> = studyGroup.anatomicals.has(name)
       ? loadAnatomical(shown, loadName, centre)
       : loadMap(shown, name, centre, undefined, files[0]?.mapFolder !== undefined)
@@ -957,6 +1023,7 @@
       .then((a) => {
         if (cancelled) return;
         anatomical = a;
+        baseMapFile = isMap ? a.niftiFile : null;
         noteGeometry(anatomicalLabel(name), a.geometry);
       })
       .catch((e: unknown) => {
@@ -1018,7 +1085,7 @@
 
   function handleVoxelPick(picked: PickedVoxel) {
     lastPick = picked;
-    updateSpectrumPanel(picked);
+    if (!roiShown) updateSpectrumPanel(picked);
   }
 
   /** Drag-select on the plot → pin the manual ppm window to the selection;
@@ -1040,13 +1107,13 @@
     ppmLoInput = lo;
   }
 
-  // Re-read the spectra at the same voxel when the checked series or the B0
-  // correction change.
+  // Re-read the spectra at the same voxel, or the ROI, when the checked series
+  // or the B0 correction change.
   $effect(() => {
     checkedSeries;
     b0DisplayOn;
     fieldMap;
-    if (lastPick) updateSpectrumPanel(lastPick);
+    refreshSpectrum();
   });
 
   /** The study's B0 map series (B0map_Hz), which the display correction needs. */
@@ -1296,6 +1363,22 @@
   const spectralShownPpm = $derived(
     spectralVolume && spectralFrame !== null ? frameToPpm(spectralVolume.cube, spectralFrame) : null,
   );
+
+  /** The spectral-point or band image on screen, saved as a NIfTI file on the spectral grid. */
+  async function saveSpectralNifti(): Promise<void> {
+    const o = spectralOverlay;
+    const v = spectralVolume;
+    if (!o) return;
+    const frame = v && spectralFrame !== null ? spectralFrame - v.frames[0] : null;
+    if (frame === null && !bandShown) return;
+    const label = frame === null ? o.label : `${o.label} ${spectralShownPpm!.toFixed(3)} ppm`;
+    try {
+      const buf = await spectralNifti(o.niftiFile, frame, `VoxelSpectrum ${__APP_VERSION__}: ${label}`);
+      downloadBlob(new Blob([buf], { type: "application/octet-stream" }), spectralExportName(label));
+    } catch (e: unknown) {
+      spectralError = `Saving the image failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
 
   /** The image on top of the base image: the spectral frames while the source is the spectra. */
   const shownOverlay = $derived.by(() => (isSpectraSource(shownMapSource) ? spectralOverlay : mapOverlay));
@@ -1689,6 +1772,8 @@
     const f = framedBase;
     return f && f.of === frameKey(base, grid) && f.volume ? f.volume : base;
   });
+  /** A map as the base image carries a scale worth a colour bar; an anatomical image does not. */
+  const baseColorbar = $derived(!!anatomical && anatomical.niftiFile === baseMapFile);
 
   /** Spectra read voxel by voxel from their files (scanner DICOMs); slow over a network share. */
   const cubesOnDisk = $derived(
@@ -1754,25 +1839,92 @@
       const next = atRepetition(seriesReps, k);
       if (next.size === spectraCubes.size && [...next].every(([n, c]) => spectraCubes.get(n) === c)) return;
       spectraCubes = next;
-      if (lastPick) void updateSpectrumPanel(lastPick);
+      refreshSpectrum();
     });
   });
 
+  /** The spectrum panel again: the ROI's mean when it is shown, else the crosshair voxel. */
+  function refreshSpectrum(): void {
+    if (roiShown) void updateRoiSpectrum(roiCut?.kept ?? roiRegion!.members, roiCut ? fmtPass(roiCut) : undefined);
+    else if (lastPick) void updateSpectrumPanel(lastPick);
+    else {
+      // Nothing to show: end a region read under way and empty what it left.
+      pickToken++;
+      roiProgress = null;
+      voxelNotes = [];
+      clearSpectrumPanel();
+    }
+  }
+
+  function pickState() {
+    return {
+      catalog,
+      checked: checkedSeries,
+      cubes: () => spectraCubes,
+      geometry: () => gridGeom,
+      misScaled: () => !!gridWarning,
+      b0Cubes: () => (b0DisplayOn && fieldMap ? b0Targets : []),
+      fieldMap: () => fieldMap,
+      nucleus: () => nucleus,
+      seriesReps: () => seriesReps,
+    };
+  }
+
+  /** Fill the panel with the mean spectrum of ROI voxels `voxels`, `note` saying
+   *  how they were chosen. A pick, another study or a cancel (each a new
+   *  pickToken) ends the read. */
+  async function updateRoiSpectrum(voxels: Vec3[], note?: string): Promise<void> {
+    const myToken = ++pickToken;
+    const current = () => myToken === pickToken;
+    cubeVoxel = null;
+    timeCourse = null;
+    try {
+      // Past the voxel cache, which the region would flush.
+      await readRoi(
+        voxels,
+        pickState(),
+        { voxel: voxelSpectrum, windowScale: windowScaleOf, b0Decision: b0DecisionOf },
+        {
+          notes: (notes) => (voxelNotes = notes),
+          clear: clearSpectrumPanel,
+          b0Status: (status) => (b0Status = status),
+          traces: (axis, traces) => {
+            ppm = axis;
+            voxelTraces = traces;
+          },
+          activeRange: (range) => (activePpmRange = range),
+          progress: (done, total) => (roiProgress = done < total ? [done, total] : null),
+        },
+        current,
+        note,
+      );
+      if (current() && voxels.length === 0) voxelNotes = ["No voxel of the ROI passes the QC thresholds."];
+    } finally {
+      if (current()) roiProgress = null;
+    }
+  }
+
+  /** A NIfTI file dropped on the image is taken as the ROI. */
+  function onRoiDrop(e: DragEvent): void {
+    e.preventDefault();
+    const file = e.dataTransfer?.files[0];
+    if (!file || !studyGroup) return;
+    if (/\.nii(\.gz)?$/i.test(file.name)) void roiControls?.load(file);
+    else error = `Drop a NIfTI mask (.nii or .nii.gz) on the image to use it as the ROI; ${file.name} is not one.`;
+  }
+
+  function cancelRoi(): void {
+    pickToken++;
+    roiProgress = null;
+    roiAverage = false;
+  }
+
   async function updateSpectrumPanel(picked: PickedVoxel): Promise<void> {
     const myToken = ++pickToken;
+    roiProgress = null;
     await readPick(
       picked,
-      {
-        catalog,
-        checked: checkedSeries,
-        cubes: () => spectraCubes,
-        geometry: () => gridGeom,
-        misScaled: () => !!gridWarning,
-        b0Cubes: () => (b0DisplayOn && fieldMap ? b0Targets : []),
-        fieldMap: () => fieldMap,
-        nucleus: () => nucleus,
-        seriesReps: () => seriesReps,
-      },
+      pickState(),
       { voxel: getVoxel, windowScale: windowScaleOf, b0Decision: b0DecisionOf },
       {
         notes: (notes) => (voxelNotes = notes),
@@ -1798,6 +1950,28 @@
 
   /** The source the map picker offers: the chosen one, else the first. */
   const shownMapSource = $derived(shownSource(sourceChoices, activeMapSource));
+
+  /** The volume of the map on screen that is shown: a 4D base image shows the repetition. */
+  const mapOnScreenFrame = $derived(!isSpectraSource(shownMapSource) && activeMap ? 0 : repetition);
+
+  /** That volume as values, while the ROI statistics or the profile need it. */
+  let mapOnScreenField = $state.raw<FieldMap | null>(null);
+  const mapFieldWanted = $derived(roiRegion !== null || profileAxis !== null);
+  $effect(() => {
+    const m = mapOnScreen;
+    const frame = mapOnScreenFrame;
+    mapOnScreenField = null;
+    if (!m || !mapFieldWanted) return;
+    let cancelled = false;
+    shownMapVolume(m.niftiFile, m.label, frame)
+      .then((field) => {
+        if (!cancelled) mapOnScreenField = field;
+      })
+      .catch((e: unknown) => console.warn(`[map] ${m.label} not read for the ROI or profile:`, e));
+    return () => {
+      cancelled = true;
+    };
+  });
 
   /** Maps of the shown source and the measured maps, with short labels. */
   const pickerEntries = $derived(
@@ -1853,6 +2027,42 @@
   const qcCutShown = $derived(
     qcThresholdsOn && qcCutOverlay && activeMap && qcCutOverlay.of === activeMap.name ? qcCutOverlay : null,
   );
+  /** The cut of the map on screen; the ROI and the profile then take only the voxels it keeps. */
+  const screenCut = $derived(isSpectraSource(shownMapSource) ? null : qcCutShown);
+  const mapOnScreenKept = $derived(
+    mapOnScreenField && screenCut ? (keptField(mapOnScreenField, screenCut.cut) ?? mapOnScreenField) : mapOnScreenField,
+  );
+  /** The ROI voxels the cut keeps, the same set while the cut keeps the same voxels. */
+  let roiCutLast: { kept: Vec3[]; withData: number } | null = null;
+  const roiCut = $derived.by(() => {
+    const r = roiRegion;
+    const c = screenCut;
+    const g = mrsiGrid;
+    if (!r || !c || !g) return (roiCutLast = null);
+    const next = cutMembers(r.members, g.affine, c);
+    const same =
+      roiCutLast?.withData === next.withData &&
+      roiCutLast.kept.length === next.kept.length &&
+      roiCutLast.kept.every((v, i) => v === next.kept[i]);
+    return same ? roiCutLast : (roiCutLast = next);
+  });
+  /** The ROI the QC table summarises in the ROI mode, and the limits that cut it. */
+  const qcRoi = $derived.by(() => {
+    const g = mrsiGrid;
+    if (!roiShown || !g) return null;
+    const members = roiRegion!.members;
+    const load = lcmodelLoad;
+    return {
+      mm: members.map((v) => applyAffine(g.affine, v)),
+      lcmodel: load ? members.map((v) => lcmodelVoxelQuality(load, v)) : undefined,
+    };
+  });
+  // Only the limits whose controls are on screen, as for the overlay.
+  const qcLimits = $derived.by(() => {
+    if (isSpectraSource(shownMapSource) || !activeMap || !qcRead) return [];
+    const shown = criterionMaps(qcMaps, activeMap.name);
+    return activeLimits(qcThresholds).filter((l) => shown[l.criterion] !== undefined);
+  });
   /** The map overlay: the selected map, cut where the thresholds hide voxels. */
   const mapOverlay = $derived(
     activeMap && qcCutShown ? { ...activeMap, name: qcCutShown.name, niftiFile: qcCutShown.niftiFile } : activeMap,
@@ -1977,6 +2187,10 @@
             <input type="file" webkitdirectory multiple onchange={onPick} />
             <span>Choose a study folder…</span>
           </label>
+          <label class="file-btn add" title="Choose single files instead of a folder (several at once).">
+            <input type="file" multiple onchange={onPick} />
+            <span>Files…</span>
+          </label>
           {#if studyGroup}
             <button
               type="button"
@@ -1994,15 +2208,19 @@
               multiple
               onchange={onAddPick}
             />
+            <label class="file-btn add" title="Add single files to the loaded study (several at once).">
+              <input type="file" multiple onchange={onAddPick} />
+              <span>+ Files…</span>
+            </label>
           {/if}
         </div>
         {#if DRAG_DROP_ENABLED}
           <p class="hint">
             {#if studyGroup}
-              Or drag a folder here — drop on the <b>left</b> to replace, the
+              Or drag folders or files here: drop on the <b>left</b> to replace, the
               <b>right</b> to add.
             {:else}
-              …or drag a study folder anywhere in this box.
+              …or drag a study folder, or several of its folders and files, anywhere in this box.
             {/if}
           </p>
         {/if}
@@ -2011,6 +2229,7 @@
         {/if}
         {#if loading}<p class="info">Loading…</p>{/if}
         {#if addNote}<p class="info">✓ {addNote}</p>{/if}
+        {#if !loading}{#each missing as line}<p class="info">{line}</p>{/each}{/if}
         {#if error}<p class="err">⚠ {error}</p>{/if}
         {#if baseLoadError}<p class="err">⚠ {baseLoadError}</p>{/if}
         {#if mapLoadError}<p class="err">⚠ {mapLoadError}</p>{/if}
@@ -2195,6 +2414,38 @@
         >
           RADIOLOGICAL
         </ToggleButton>
+        {#if mrsiGrid}
+          <label
+            class="cmap-picker"
+            title="The map on screen along one axis of the spectra grid, through the crosshair or, with the ROI spectrum shown, as the ROI's mean per slice (keys X, Y, Z; the same key again hides it)"
+          >
+            Profile
+            <select bind:value={profileAxis}>
+              <option value={null}>off</option>
+              {#each [0, 1, 2] as const as a}
+                <option value={a}>{axisName(mrsiGrid.affine, a)} ({"XYZ"[a]})</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        <RoiControls
+          bind:this={roiControls}
+          study={studyGroup}
+          grid={spectraCubes.size > 0 ? mrsiGrid : null}
+          map={mapOnScreenKept}
+          bind:average={roiAverage}
+          progress={roiProgress}
+          oncancel={cancelRoi}
+          onregion={(r) => (roiRegion = r)}
+        />
+        <ToggleButton
+          active={colorbar}
+          aria-pressed={colorbar}
+          onclick={() => (colorbar = !colorbar)}
+          title="Colour bar of the map on screen (B toggles)"
+        >
+          COLOUR BAR
+        </ToggleButton>
         {#if devMode}<ProvenancePanel record={provenance} />{/if}
         <label class="cmap-picker">
           Colormap
@@ -2259,9 +2510,17 @@
             active={qcOpen}
             aria-pressed={qcOpen}
             onclick={() => (qcOpen = !qcOpen)}
-            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, water-referenced concentrations, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them."
+            title="Quality of the picked voxel (Q toggles): per metabolite its amplitude, water-referenced concentrations, ratio, CRLB and SD, and the voxel's SNR and linewidth, from the maps of the source shown (or its LCModel table). Blank where a map holds no value. With the ROI spectrum shown (O), the mean ± SD over the ROI. With a map shown, thresholds on CRLB, SNR and linewidth hide the voxels that fail them, also from the ROI and the profile."
           >
             QC
+          </ToggleButton>
+        {/if}
+        {#if spectralOn && spectralOverlay && spectralDisplayed === spectralOverlay.name && (bandShown || spectralFrame !== null)}
+          <ToggleButton
+            onclick={saveSpectralNifti}
+            title="Save the image on screen as NIfTI on the spectral grid: the point shown, or the band area; masked voxels stay NaN"
+          >
+            NIfTI ↓
           </ToggleButton>
         {/if}
         {#if spectralOn && spectralOverlay && spectralDataRange}
@@ -2401,6 +2660,8 @@
             read={qcRead}
             mm={lastPick?.mm ?? null}
             lcmodel={qcLcmodel}
+            roi={qcRoi}
+            limits={qcLimits}
           />
         {/if}
       </div>
@@ -2465,7 +2726,8 @@
   {/if}
 
   <section class="layout" class:comparing={compareSource !== null}>
-    <div class="panel">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="panel" ondragover={(e) => e.preventDefault()} ondrop={onRoiDrop}>
       <BrainView
         onLoadError={(message) => (displayError = message)}
         onLoaded={() => (displayError = null)}
@@ -2477,8 +2739,11 @@
           : 0}
         {overlayOpacity}
         colormap={mapColormap}
+        roi={roiRegion?.display ?? null}
         {smooth}
         {radiological}
+        {colorbar}
+        {baseColorbar}
         {viewMode}
         display={displayTransform}
         crosshairMm={compareSource ? (lastPick?.mm ?? null) : null}
@@ -2492,6 +2757,7 @@
         onOverlayValue={(value, map) => (mapValue = { map: uncutName(map), value })}
         onOverlayRange={(lo, hi, robustLo, robustHi, name, median) => {
           if (name !== null && name === spectralOverlay?.name) {
+            spectralDisplayed = name;
             // Each spectral point starts from its own window (their ranges differ by orders
             // of magnitude), unless automatic scaling is off.
             const kept: [number, number] | null =
@@ -2527,6 +2793,20 @@
             : null}
         />
       {/if}
+      {#if profileAxis !== null && mrsiGrid}
+        {#if mapOnScreenKept}
+          <Profile
+            axis={profileAxis}
+            grid={mrsiGrid}
+            map={mapOnScreenKept}
+            crosshairMm={lastPick?.mm ?? null}
+            members={roiShown ? roiRegion!.members : null}
+            theme={lightTheme ? "light" : "dark"}
+          />
+        {:else if !mapOnScreen}
+          <p class="info">Profile: choose a map to show along the axis.</p>
+        {/if}
+      {/if}
       {#if showShortcuts}
         <ShortcutsPanel onclose={() => (showShortcuts = false)} />
       {/if}
@@ -2541,6 +2821,8 @@
             colormap={mapColormap}
             {smooth}
             {radiological}
+            {colorbar}
+            {baseColorbar}
             {viewMode}
             display={displayTransform}
             calMin={mapDataRange ? mapWinLo : null}
@@ -2577,7 +2859,12 @@
         <Spectrum
           {ppm}
           traces={shownTraces}
-          voxel={cubeVoxel}
+          voxel={roiShown ? null : cubeVoxel}
+          region={roiShown
+            ? roiCut
+              ? `ROI mean, ${fmtPass(roiCut)}`
+              : `ROI mean of ${roiRegion!.members.length} voxels`
+            : null}
           ppmRange={effectivePpmRange}
           onPpmSelect={handlePpmSelect}
           onYSelect={(r) => (yZoom = r)}

@@ -10,7 +10,7 @@ import { loadLcmodelStudy, type LcmodelStudyLoad } from "./lcmodelStudy";
 import { loadSpecMap } from "./part1Layout";
 import { onRepetitions, repetitionFolder, splitRepetitions, studyRepetitions } from "./repetitions";
 import { loadSpectraCube, type SpectraCube } from "./spectra";
-import { readJson, spectralMetaFrom } from "./spectralMeta";
+import { readJson, spectralMetaFields, spectralMetaFrom } from "./spectralMeta";
 
 /** Every spectroscopy series of a scanner DICOM folder or a NIfTI bundle
  *  (schema Form A / Form B). A complex NIfTI cube (2H DMI) goes through
@@ -94,29 +94,27 @@ export async function loadRepetition(
 ): Promise<{ cube: SpectraCube; base?: AnatomicalVolume }> {
   const first = files[0];
   if (first.name.endsWith(".nii") || first.name.endsWith(".nii.gz")) {
-    let meta = await spectralMetaForSeries(g, sname);
-    let source = first;
-
     // Prefer the NIfTI-MRS companion when the study ships one. It
     // carries the FID plus its own spectral axis, so the standard
     // transform gives the standard descending ppm axis and nothing
-    // has to know how the producer oriented its spectrum.
+    // has to know how the producer oriented its spectrum. The sidecars
+    // then only add what the companion lacks, and may be missing.
     const folder = repetitionFolder(first);
     const mrs = g.niftiMrs.get(sname)?.find((cf) => repetitionFolder(cf.file) === folder)?.file;
-    if (mrs) {
-      const h = await readNiftiMrsHeader(mrs);
-      if (h) {
-        source = mrs;
-        meta = {
-          ...meta,
-          spectralWidthHz: 1e9 / h.dwelltimeNs,
-          spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
-          isTimeDomain: true,
-          ppmIncreasesWithIndex: false,
-          nucleus: h.nucleus ?? meta.nucleus,
-        };
-        console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
-      }
+    const h = mrs ? await readNiftiMrsHeader(mrs) : null;
+    let meta = await spectralMetaForSeries(g, sname, !h);
+    let source = first;
+    if (mrs && h) {
+      source = mrs;
+      meta = {
+        ...meta,
+        spectralWidthHz: 1e9 / h.dwelltimeNs,
+        spectrometerFrequencyMhz: h.spectrometerFrequencyMhz,
+        isTimeDomain: true,
+        ppmIncreasesWithIndex: false,
+        nucleus: h.nucleus ?? meta.nucleus,
+      };
+      console.info(`[spectra] ${sname}: using NIfTI-MRS companion`);
     }
     const { cube, baseImage, baseName } = await loadDmi(source, meta, sname);
     return { cube, base: { name: baseName, niftiFile: baseImage } };
@@ -150,11 +148,13 @@ export async function loadLcmodelCubes(
  *  reco_deuterium.json, or result_summary-style keys), falling back to 2H
  *  defaults. NIfTI can't carry spectral width / Larmor frequency / reference,
  *  so the reconstruction writes them alongside. */
-export async function spectralMetaForSeries(g: ClassifiedStudy, seriesName: string): Promise<DmiSidecar> {
+export async function spectralMetaForSeries(
+  g: ClassifiedStudy,
+  seriesName: string,
+  needAxis = true,
+): Promise<DmiSidecar> {
   const sidecar = g.gridSidecars.get(seriesName);
-  return spectralMetaFrom(
-    sidecar ? await readJson(sidecar.file) : null,
-    g.metaJson ? await readJson(g.metaJson.file) : null,
-    seriesName,
-  );
+  const grid = sidecar ? await readJson(sidecar.file) : null;
+  const meta = g.metaJson ? await readJson(g.metaJson.file) : null;
+  return needAxis ? spectralMetaFrom(grid, meta, seriesName) : spectralMetaFields(grid, meta);
 }

@@ -301,7 +301,7 @@ export function plotTraces(
     if (k !== 1 && Number.isFinite(k)) for (let i = 0; i < data.length; i++) data[i] *= k;
     return {
       key: t.item.key,
-      label: g !== 1 && Number.isFinite(g) ? `${t.item.label} ×${fmtGain(g)}` : t.item.label,
+      label: (g !== 1 && Number.isFinite(g) ? `${t.item.label} ×${fmtGain(g)}` : t.item.label) + (t.labelSuffix ?? ""),
       data,
       colour: t.item.colour,
       dash: t.item.dash,

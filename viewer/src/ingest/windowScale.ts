@@ -4,7 +4,7 @@
 // finer sampling, so the factor is the same in every voxel. Measuring it per
 // voxel would let noise and sampling move the window against the spectrum.
 
-import type { SpectraCube } from "./spectra";
+import type { GridGeometry, SpectraCube } from "./spectra";
 import type { Vec3 } from "./affine";
 import { spatialShape, voxelInSeries } from "./seriesVoxel";
 import { windowScaleAt } from "./spectralMath";
@@ -71,12 +71,14 @@ function median(xs: number[]): number | null {
  * The factor that puts `window`, and with it its fitter's fit, baseline and
  * residual, onto the scale of `full`: the median of {@link windowScaleAt} over
  * a sample of fitted voxels. Null when no fitted voxel of the window can be
- * compared with `full` at the same place.
+ * compared with `full` at the same place, found as picks find it (see
+ * voxelInSeries).
  */
 export async function studyWindowScale(
   full: SpectraCube,
   window: SpectraCube,
   read: VoxelReader,
+  grid: GridGeometry | null = null,
 ): Promise<number | null> {
   const shape = spatialShape(window);
   for (const budget of CANDIDATES) {
@@ -93,7 +95,7 @@ export async function studyWindowScale(
     const factors = await Promise.all(
       chosen.map(async (i) => {
         // A voxel found by position on another grid holds a different volume.
-        const r = voxelInSeries(window, at[i], full);
+        const r = voxelInSeries(window, at[i], full, grid);
         if (!r.ok || r.note) return null;
         return windowScaleAt(await read(full, ...r.index), full, wins[i], window);
       }),
