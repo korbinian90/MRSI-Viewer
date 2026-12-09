@@ -18,7 +18,7 @@ export interface Nifti1Header {
   datatype: number;
   bitpix: number;
   voxOffset: number;
-  /** 4x4 row-major voxel->world (RAS) affine: the sform, else the qform, else a scale fallback. */
+  /** 4x4 row-major voxel->world (RAS) affine, as NiiVue draws the file (see drawnAffine). */
   affine: Float64Array;
   little: boolean;
 }
@@ -201,8 +201,7 @@ export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
   const f32 = (o: number) => dv.getFloat32(o, little);
   const dims: number[] = [];
   for (let i = 0; i < 8; i++) dims.push(i16(40 + i * 2));
-  const forms = headerForms(dv, NIFTI1_FORMS, little);
-  const affine = forms.scode > 0 ? forms.sform() : forms.qcode > 0 ? forms.qform() : forms.scale();
+  const affine = drawnForm(dv).drawn;
   return { dims, datatype: i16(70), bitpix: i16(72), voxOffset: f32(108), affine, little };
 }
 

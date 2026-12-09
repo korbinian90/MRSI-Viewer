@@ -29,6 +29,19 @@ export function passesLimit(criterion: QcCriterion, value: number, limit: number
   return criterion === "snr" ? value >= limit : value <= limit;
 }
 
+/** A limit that is on, with a value to cut at. */
+export interface ActiveLimit {
+  criterion: QcCriterion;
+  limit: number;
+}
+
+/** The limits that are on and hold a number. */
+export function activeLimits(t: QcThresholds): ActiveLimit[] {
+  return QC_CRITERIA.flatMap((c) =>
+    t[c].on && Number.isFinite(t[c].value) ? [{ criterion: c, limit: t[c].value }] : [],
+  );
+}
+
 /** The map each criterion of the shown map reads, and its quantity. */
 export type QcCriterionMaps = Partial<
   Record<QcCriterion, { name: string; quantity: QcQuantity | "snr" | "linewidth" }>
@@ -158,6 +171,36 @@ export function cutStateAt(c: Pick<CutOverlay, "cut" | "dims" | "affine">, mm: V
   const inv = invertAffine4(c.affine);
   const at = inv && nearestVoxel(applyAffine(inv, mm), c.dims);
   return at ? c.cut.state[(at[2] * c.dims[1] + at[1]) * c.dims[0] + at[0]] : NO_DATA;
+}
+
+/** The voxels of `members` (grid voxels, voxel -> world `gridAffine`) the cut
+ *  keeps, and how many hold a value, by the cut voxel nearest each centre. */
+export function cutMembers(
+  members: readonly Vec3[],
+  gridAffine: Float64Array,
+  c: Pick<CutOverlay, "cut" | "dims" | "affine">,
+): { kept: Vec3[]; withData: number } {
+  const kept: Vec3[] = [];
+  let withData = 0;
+  for (const v of members) {
+    const state = cutStateAt(c, applyAffine(gridAffine, v));
+    if (state !== NO_DATA) withData++;
+    if (state === KEPT) kept.push(v);
+  }
+  return { kept, withData };
+}
+
+/** "38 of 52 voxels pass QC". */
+export function fmtPass(c: { kept: Vec3[]; withData: number }): string {
+  return `${c.kept.length} of ${c.withData} voxels pass QC`;
+}
+
+/** Volume `field` of the map that was cut, NaN wherever the cut keeps no value,
+ *  named as such; null when it is not on the grid the cut was made on. */
+export function keptField(field: FieldMap, cut: QcCut): FieldMap | null {
+  if (field.hz.length !== cut.state.length) return null;
+  const hz = field.hz.map((v, i) => (cut.state[i] === KEPT ? v : NaN));
+  return { ...field, name: `${field.name} passing QC`, hz };
 }
 
 /** A key of the active limits, which names the cut overlay: "crlb<=20,snr>=3". */

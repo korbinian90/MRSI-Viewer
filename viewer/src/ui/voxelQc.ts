@@ -111,6 +111,8 @@ export function storedValueAt(map: FieldMap, mm: Vec3): number | null {
 export interface QcValue {
   value: number;
   unit: string;
+  /** Over a region: the sample SD around `value`, the mean (NaN for one voxel). */
+  sd?: number;
 }
 
 /**
@@ -148,6 +150,8 @@ export function qcUnit(
 export interface QcRow {
   met: string;
   values: Record<QcQuantity, QcValue | null>;
+  /** Over a region: the voxels the row averages. */
+  n?: number;
 }
 
 export interface QcTable {
@@ -160,6 +164,8 @@ export interface QcTable {
   headings: Partial<Record<QcQuantity, string>>;
   /** Maps that could not be read, one line each. */
   errors: string[];
+  /** Over a region: its voxels with a value, and those the thresholds keep. */
+  region?: { kept: number; withData: number };
 }
 
 /** The heading of each column over maps. */
@@ -193,42 +199,65 @@ export async function readQcTable(
   progress: (done: number, total: number) => void = () => {},
   alive: () => boolean = () => true,
 ): Promise<QcTable> {
+  return (await readQcTables(set, [mm], read, progress, alive))[0];
+}
+
+/** The table of `set` at each world position of `at` (see readQcTable); each
+ *  map is read once for all of them. */
+export async function readQcTables(
+  set: QcMapSet,
+  at: readonly Vec3[],
+  read: (name: string) => Promise<QcMapRead>,
+  progress: (done: number, total: number) => void = () => {},
+  alive: () => boolean = () => true,
+): Promise<QcTable[]> {
   const errors: string[] = [];
   const total =
     set.metabolites.reduce((n, m) => n + Object.keys(m.maps).length, 0) + (set.snr ? 1 : 0) + (set.linewidth ? 1 : 0);
   let done = 0;
-  const valueOf = async (quantity: QcQuantity | "snr" | "linewidth", name: string): Promise<QcValue | null> => {
-    if (!alive()) return null;
+  const none = (): (QcValue | null)[] => at.map(() => null);
+  const valuesOf = async (quantity: QcQuantity | "snr" | "linewidth", name: string): Promise<(QcValue | null)[]> => {
+    if (!alive()) return none();
     try {
       const r = await read(name);
-      const stored = storedValueAt(r.field, mm);
-      if (stored === null) return null;
-      const { per, unit } = qcUnit(quantity, name, r);
-      return { value: stored / per, unit };
+      let units: { per: number; unit: string } | undefined;
+      return at.map((mm) => {
+        const stored = storedValueAt(r.field, mm);
+        if (stored === null) return null;
+        units ??= qcUnit(quantity, name, r);
+        return { value: stored / units.per, unit: units.unit };
+      });
     } catch (e: unknown) {
       errors.push(`${name}: ${e instanceof Error ? e.message : String(e)}`);
-      return null;
+      return none();
     } finally {
       progress(++done, total);
     }
   };
-  const rows: QcRow[] = [];
+  const rows: { met: string; values: Partial<Record<QcQuantity, (QcValue | null)[]>> }[] = [];
   for (const m of set.metabolites) {
-    const values = emptyValues();
+    const values: Partial<Record<QcQuantity, (QcValue | null)[]>> = {};
     for (const q of QC_QUANTITIES) {
       const name = m.maps[q];
-      if (name) values[q] = await valueOf(q, name);
+      if (name) values[q] = await valuesOf(q, name);
     }
     rows.push({ met: m.met, values });
   }
-  return {
-    rows,
-    columns: QC_QUANTITIES.filter((q) => set.metabolites.some((m) => m.maps[q])),
-    snr: set.snr ? await valueOf("snr", set.snr) : null,
-    linewidth: set.linewidth ? await valueOf("linewidth", set.linewidth) : null,
+  const columns = QC_QUANTITIES.filter((q) => set.metabolites.some((m) => m.maps[q]));
+  const snr = set.snr ? await valuesOf("snr", set.snr) : none();
+  const linewidth = set.linewidth ? await valuesOf("linewidth", set.linewidth) : none();
+  return at.map((_, i) => ({
+    rows: rows.map(({ met, values }) => {
+      const v = emptyValues();
+      for (const q of QC_QUANTITIES) v[q] = values[q]?.[i] ?? null;
+      return { met, values: v };
+    }),
+    columns,
+    snr: snr[i],
+    linewidth: linewidth[i],
     headings: {},
     errors,
-  };
+  }));
 }
 
 /** The LCModel table of the voxel at 0-based `index` of the study's grid, null

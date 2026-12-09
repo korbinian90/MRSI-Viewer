@@ -2,7 +2,8 @@
 // it), translated into the series names the rest of the viewer reads, so a Part1 run
 // shows like an online-route study:
 //
-//   <run>/maps/Orig_<Fitter>/<met>_amp_map.nii.gz   the deep fitters (SpatialRegu, PHIVE)
+//   <run>/maps/Orig_<Fitter>/<met>_amp_map.nii.gz   the deep fitters (SpatialRegu, PHIVE), with
+//        <met>_iu_map and <met>_mM_map where the water reference scaled them
 //   <run>/maps/Orig/<met>_amp_map.{nii,nii.gz,mnc}  Part2's LCModel maps, the DeepLearning route
 //        with <met>_tCr_amp_map, <met>_sd_map, <met>_crlb_map beside each amplitude
 //   <run>/maps/QualityAndOutlier_Clip/<met>_amp_map.nii  Part2's LCModel maps, quality and outlier
@@ -19,7 +20,8 @@ import { invertAffine4 } from "./affine";
 import type { SpectraCube } from "./spectra";
 import { FITTER_ORDER, FITTERS, type Fitter } from "./variants";
 
-export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb";
+/** `iu` and `mM` are the water-referenced amplitudes, institutional units and millimolar. */
+export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb" | "iu" | "mM";
 
 export type Part1Role =
   | { kind: "map"; run: string; folder: string; met: string; quantity: Part1Quantity }
@@ -38,33 +40,40 @@ export interface Part1Settings {
 
 const FITTER_OF_FOLDER: Record<string, Fitter> = Object.fromEntries(FITTER_ORDER.map((f) => [FITTERS[f].outward, f]));
 
-const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd_clip|sd|crlb)_map\.(nii|nii\.gz|mnc)$/;
+const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd_clip|sd|crlb|iu|mM)_map\.(nii|nii\.gz|mnc)$/;
 /** Part2's quality- and outlier-clipped LCModel maps. */
 export const CLIPPED_MAP_FOLDER = "QualityAndOutlier_Clip";
 const SPECMAP_FILE = /^SpecMap_(.+)_(real|imag)\.nii(\.gz)?$/;
 const TEMPLATE_FILE = /^(csi_template|mask)[^/]*\.(nii|nii\.gz|mnc|raw)$/;
+/** The folders under maps/ that hold a fitter's maps. */
+const MAP_FOLDER = new RegExp(`^(?:Orig(?:_[A-Za-z0-9]+)?|${CLIPPED_MAP_FOLDER})$`);
 
-/** Where a file sits in Part1's layout, or null when it is not part of it. */
+/**
+ * Where a file sits in Part1's layout, or null when it is not part of it. Its run is the
+ * folder above maps/ or above its map folder, else the folder holding it. A part of a run
+ * chosen on its own (the maps folder, one map folder, loose spectral maps) has no run
+ * folder in its path: its run is "", which the caller resolves.
+ */
 export function part1Role(relPath: string): Part1Role | null {
   const parts = relPath.split("/");
-  const at = parts.lastIndexOf("maps");
-  if (at < 1) return null;
-  const run = parts.slice(0, at).join("/");
-  const rest = parts.slice(at + 1);
-  const name = rest[rest.length - 1];
-  if (rest.length === 2 && (/^Orig(_[A-Za-z0-9]+)?$/.test(rest[0]) || rest[0] === CLIPPED_MAP_FOLDER)) {
-    const m = name.match(MAP_FILE);
-    if (!m) return null;
-    if (m[1].startsWith("registered_")) return { kind: "unused", run };
-    const quantity: Part1Quantity = m[2] === "tCr_amp" ? "tCr" : m[2] === "sd_clip" ? "sd" : (m[2] as Part1Quantity);
-    return { kind: "map", run, folder: rest[0], met: m[1], quantity };
-  }
-  if (rest.length === 1) {
-    const s = name.match(SPECMAP_FILE);
-    if (s) return { kind: "specmap", run, series: s[1], part: s[2] as "real" | "imag" };
-    if (TEMPLATE_FILE.test(name)) return { kind: "unused", run };
-  }
+  const name = parts[parts.length - 1];
+  const at = parts.length > 1 ? parts.lastIndexOf("maps", parts.length - 2) : -1;
+  const folder = parts[parts.length - 2];
+  const inMapFolder = folder !== undefined && MAP_FOLDER.test(folder) && (at < 0 || at === parts.length - 3);
+  const run = parts.slice(0, at >= 0 ? at : inMapFolder ? -2 : -1).join("/");
+  if (inMapFolder) return mapRole(run, folder, name);
+  const s = name.match(SPECMAP_FILE);
+  if (s) return { kind: "specmap", run, series: s[1], part: s[2] as "real" | "imag" };
+  if (at >= 0 && at === parts.length - 2 && TEMPLATE_FILE.test(name)) return { kind: "unused", run };
   return null;
+}
+
+function mapRole(run: string, folder: string, name: string): Part1Role | null {
+  const m = name.match(MAP_FILE);
+  if (!m) return null;
+  if (m[1].startsWith("registered_")) return { kind: "unused", run };
+  const quantity: Part1Quantity = m[2] === "tCr_amp" ? "tCr" : m[2] === "sd_clip" ? "sd" : (m[2] as Part1Quantity);
+  return { kind: "map", run, folder, met: m[1], quantity };
 }
 
 /** The run folder of a Part1 file, for grouping it with the rest of its study. */
