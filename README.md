@@ -56,6 +56,17 @@ npm run typecheck    # TypeScript only
 - **Deuterium metabolic imaging (2H MRSI)** as a complex NIfTI cube with a JSON sidecar holding
   the spectral metadata, as written by [MRSI.jl](https://github.com/korbinian90/MRSI.jl).
 
+**How files are recognised.** The viewer reads the outputs of the pipelines above; it is not a
+general reader for any vendor's or pipeline's MRSI data.
+
+- **DICOM: Siemens only.** The SOP class decides between spectra and images, and the series name
+  (metabolite, map kind, fitter, water suppression) decides between map and anatomical image.
+  Spectra are read from Siemens enhanced (XA) and classic (VE, CSA header) spectroscopy DICOM.
+- **NIfTI: by file and folder names**, vendor-independent but tied to the pipelines' naming
+  (`maps/Orig_<Fitter>/<metabolite>_amp_map.nii.gz`): the fitter from the folder, the map kind from
+  suffixes such as `_crlb`, `_sd`, `_tCr`, and anatomical images from names such as `T1`, `MPRAGE`
+  or `PrescanImage`.
+
 DICOM image series are converted to NIfTI in the browser with a WebAssembly build of
 [dcm2niix](https://github.com/rordenlab/dcm2niix). The parsing of spectroscopy DICOM headers
 follows [spec2nii](https://github.com/wtclarke/spec2nii).
