@@ -28,6 +28,7 @@
   }
   .view-caption code {
     color: #fff;
+    font-variant-numeric: tabular-nums;
     margin-left: 0.3rem;
   }
 </style>

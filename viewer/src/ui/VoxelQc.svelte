@@ -4,13 +4,16 @@
   // ROI mode the mean and SD of each over the ROI, cut at the thresholds.
   import type { Vec3 } from "../ingest/affine";
   import type { LcmodelVoxelQuality } from "../ingest/lcmodelStudy";
-  import { fmtMapValue } from "./format";
+  import { fmtMapValue, padCount } from "./format";
   import type { ActiveLimit } from "./qcThreshold";
   import { LCMODEL_CRITERIA, mapCriterionSource, roiQcTable } from "./roiQc";
   import {
+    blankQcTable,
     columnUnit,
     lcmodelQcTable,
     QC_HEADINGS,
+    qcMapCount,
+    qcTableShape,
     readQcTables,
     type QcMapRead,
     type QcMapSet,
@@ -51,15 +54,49 @@
       if (roi?.lcmodel) return { roi: true, tables: roi.lcmodel.map((q) => q && lcmodelQcTable(q)) };
       return lcmodel ? { roi: false, tables: [lcmodelQcTable(lcmodel)] } : null;
     }
-    return at && read_ && read_.set === set ? read_ : null;
+    return at && read_ && read_.set === set && read_.roi === (roi !== null) ? read_ : null;
   });
-  const table = $derived(
+  /** The table of the voxel or ROI, null where it holds none. */
+  const found = $derived(
     voxels?.roi
       ? roiQcTable(voxels.tables, lcmodel !== undefined ? LCMODEL_CRITERIA : mapCriterionSource(set), limits)
       : (voxels?.tables[0] ?? null),
   );
-  const stale = $derived(lcmodel === undefined && table !== null && read_?.at !== at);
+  // Where there is none (LCModel fitted no voxel here, no ROI voxel holds a value,
+  // nothing read yet) the last table of the set and mode stays as blank rows, so
+  // the panel keeps its height as the pick moves.
+  let last = $state.raw<{ set: QcMapSet; roi: boolean; table: QcTable } | null>(null);
+  $effect(() => {
+    if (found) last = { set, roi: roi !== null, table: found };
+  });
+  /** The table that gives the panel its rows, columns and units. */
+  const shape = $derived(
+    found ??
+      (last && last.set === set && last.roi === (roi !== null)
+        ? last.table
+        : lcmodel === undefined
+          ? qcTableShape(set, roi !== null)
+          : null),
+  );
+  const table = $derived(found ?? (shape ? blankQcTable(shape) : null));
+  /** The head keeps a place for SNR and linewidth where the source has them. */
+  const hasSnr = $derived(set.snr !== null || !!shape?.snr);
+  const hasLinewidth = $derived(set.linewidth !== null || !!shape?.linewidth);
+  const mapCount = $derived(qcMapCount(set));
+  const stale = $derived(lcmodel === undefined && found !== null && read_?.at !== at);
   let progress = $state<[number, number] | null>(null);
+  /** The passing note of the head: choose a voxel, no LCModel fit here, or maps being read. */
+  const status = $derived(
+    !roi && !mm
+      ? "pick"
+      : !roi && lcmodel === null
+        ? "nofit"
+        : progress
+          ? "reading"
+          : roi && voxels && !found
+            ? "noroi"
+            : null,
+  );
 
   $effect(() => {
     if (lcmodel !== undefined) {
@@ -75,6 +112,7 @@
       return;
     }
     let alive = true;
+    progress = null;
     void readQcTables(
       s,
       region ? region.mm : [mm!],
@@ -95,7 +133,7 @@
     v === null
       ? ""
       : `${fmtMapValue(v.value)}${v.sd !== undefined && Number.isFinite(v.sd) ? ` ± ${fmtMapValue(v.sd)}` : ""}${shared === null && v.unit ? ` ${v.unit}` : ""}`;
-  const units = $derived(table ? new Map(table.columns.map((q) => [q, columnUnit(table!, q)])) : new Map());
+  const units = $derived(shape ? new Map(shape.columns.map((q) => [q, columnUnit(shape!, q)])) : new Map());
 </script>
 
 <div class="voxel-qc" class:stale>
@@ -105,22 +143,30 @@
     </span>
     {#if table?.region}
       <span
+        class:idle={!found}
         title="ROI voxels the SNR and linewidth limits keep, of those any metabolite has a value at. A row's n also leaves out the voxels its own CRLB (or SD) fails, and those it has no value at."
       >
         {limits.length > 0
-          ? `${table.region.kept} of ${table.region.withData} ROI voxels`
+          ? `${padCount(table.region.kept, table.region.withData)} of ${table.region.withData} ROI voxels`
           : `${table.region.withData} ROI voxels with a value`}
       </span>
     {/if}
-    {#if table?.snr}<span>SNR <code>{fmt(table.snr, null)}</code></span>{/if}
-    {#if table?.linewidth}<span>Linewidth <code>{fmt(table.linewidth, null)}</code></span>{/if}
-    {#if progress}<span class="muted">reading maps {progress[0]}/{progress[1]}</span>{/if}
+    {#if hasSnr}<span>SNR <code>{table?.snr ? fmt(table.snr, null) : ""}</code></span>{/if}
+    {#if hasLinewidth}<span>Linewidth <code>{table?.linewidth ? fmt(table.linewidth, null) : ""}</code></span>{/if}
+    <!-- The passing notes share one cell as wide as the widest, so the head never rewraps. -->
+    <span class="notes muted">
+      <span class:idle={status !== "pick"}>Click the image to choose a voxel.</span>
+      {#if lcmodel !== undefined}
+        <span class:idle={status !== "nofit"}>LCModel fitted no voxel here.</span>
+      {:else if mapCount > 0}
+        <span class:idle={status !== "reading"}>
+          reading maps {padCount(progress ? progress[0] : mapCount, mapCount)}/{mapCount}
+        </span>
+      {/if}
+      {#if roi}<span class:idle={status !== "noroi"}>No voxel of the ROI holds a value.</span>{/if}
+    </span>
   </div>
-  {#if !roi && !mm}
-    <span class="muted">Click the image to choose a voxel.</span>
-  {:else if !roi && lcmodel === null}
-    <span class="muted">LCModel fitted no voxel here.</span>
-  {:else if table && table.rows.length > 0}
+  {#if table && table.rows.length > 0}
     <table class:region={!!table.region}>
       <thead>
         <tr>
@@ -138,13 +184,11 @@
             {#each table.columns as q}
               <td>{fmt(row.values[q], units.get(q) ?? null)}</td>
             {/each}
-            {#if table.region}<td class="n">{row.n}</td>{/if}
+            {#if table.region}<td class="n">{found ? row.n : ""}</td>{/if}
           </tr>
         {/each}
       </tbody>
     </table>
-  {:else if roi && voxels && !table}
-    <span class="muted">No voxel of the ROI holds a value.</span>
   {/if}
   {#if table && table.errors.length > 0}
     <span class="err" title={table.errors.join("\n")}>⚠ {table.errors.length} map(s) could not be read</span>
@@ -162,9 +206,21 @@
     flex-wrap: wrap;
     gap: 0.25rem 0.9rem;
     margin-bottom: 0.2rem;
+    font-variant-numeric: tabular-nums;
   }
   code {
     color: #eee;
+    display: inline-block;
+    min-width: 10ch;
+  }
+  .notes {
+    display: inline-grid;
+  }
+  .notes > * {
+    grid-area: 1 / 1;
+  }
+  .idle {
+    visibility: hidden;
   }
   table {
     border-collapse: collapse;

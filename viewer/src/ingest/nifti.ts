@@ -1,4 +1,4 @@
-// NIfTI-1: reading plain or gzipped files, the header, scalar volumes, and
+// NIfTI-1 (and NIfTI-2 headers): reading plain or gzipped files, the header, scalar volumes, and
 // writing the volumes the viewer builds in memory for NiiVue.
 
 import { multiplyAffine } from "./affine";
@@ -83,10 +83,11 @@ async function leadingBytes(file: File, n: number): Promise<ArrayBuffer> {
  *  of MB, and inflating it whole to read a 1 kB header fails once the cube
  *  itself holds the memory. */
 export async function readNiftiHeadBuffer(file: File): Promise<ArrayBuffer> {
-  const head = await leadingBytes(file, NIFTI_HEADER_BYTES);
+  const head = await leadingBytes(file, NIFTI2_HEADER_BYTES);
   if (head.byteLength < NIFTI_HEADER_BYTES) return head;
-  const voxOffset = parseNifti1Header(head).voxOffset || NIFTI_HEADER_BYTES;
-  return voxOffset > NIFTI_HEADER_BYTES ? leadingBytes(file, voxOffset) : head;
+  const h = parseNiftiHeader(head);
+  const voxOffset = h.voxOffset || h.extensionOffset + 4;
+  return voxOffset > head.byteLength ? leadingBytes(file, voxOffset) : head.slice(0, voxOffset);
 }
 
 /** Bytes that hold a NIfTI-2 header and its extension flag. */
@@ -203,6 +204,56 @@ export function parseNifti1Header(buf: ArrayBuffer): Nifti1Header {
   for (let i = 0; i < 8; i++) dims.push(i16(40 + i * 2));
   const affine = drawnForm(dv).drawn;
   return { dims, datatype: i16(70), bitpix: i16(72), voxOffset: f32(108), affine, little };
+}
+
+/** A NIfTI-1 or NIfTI-2 header, with what a NIfTI-MRS reader needs beyond
+ *  {@link Nifti1Header}. */
+export interface NiftiHeader extends Nifti1Header {
+  version: 1 | 2;
+  /** pixdim[0..7]; pixdim[4] is the dwell time of a NIfTI-MRS file. */
+  pixdim: number[];
+  intentName: string;
+  /** Byte of the extension flag; the extensions follow 4 bytes later. */
+  extensionOffset: number;
+}
+
+const NIFTI2_SIZE = 540;
+
+export function parseNiftiHeader(buf: ArrayBuffer): NiftiHeader {
+  const dv = new DataView(buf);
+  const size = (le: boolean) => (buf.byteLength >= 4 ? dv.getInt32(0, le) : 0);
+  if (size(true) === 348 || size(false) === 348) {
+    const h = parseNifti1Header(buf);
+    const pixdim = Array.from({ length: 8 }, (_, i) => dv.getFloat32(76 + i * 4, h.little));
+    return { ...h, version: 1, pixdim, intentName: ascii(buf, 328, 16), extensionOffset: 348 };
+  }
+  const little = size(true) === NIFTI2_SIZE;
+  if (!little && size(false) !== NIFTI2_SIZE) throw new Error("not a NIfTI file (bad sizeof_hdr)");
+  if (buf.byteLength < NIFTI2_SIZE) throw new Error("NIfTI-2 header truncated");
+  const i64 = (o: number) => Number(dv.getBigInt64(o, little));
+  const dims = Array.from({ length: 8 }, (_, i) => i64(16 + i * 8));
+  const pixdim = Array.from({ length: 8 }, (_, i) => dv.getFloat64(104 + i * 8, little));
+  const forms = headerForms(dv, NIFTI2_FORMS, little);
+  const affine = forms.scode > 0 ? forms.sform() : forms.qcode > 0 ? forms.qform() : forms.scale();
+  return {
+    dims,
+    datatype: dv.getInt16(12, little),
+    bitpix: dv.getInt16(14, little),
+    voxOffset: i64(168),
+    affine,
+    little,
+    version: 2,
+    pixdim,
+    intentName: ascii(buf, 508, 16),
+    extensionOffset: NIFTI2_SIZE,
+  };
+}
+
+/** A NUL-terminated ASCII field. */
+function ascii(buf: ArrayBuffer, off: number, len: number): string {
+  const bytes = new Uint8Array(buf, off, Math.max(0, Math.min(len, buf.byteLength - off)));
+  const end = bytes.indexOf(0);
+  return String.fromCharCode(...(end < 0 ? bytes : bytes.subarray(0, end)));
 }
 
 /** Voxels of the whole volume, every dimension the header declares. */

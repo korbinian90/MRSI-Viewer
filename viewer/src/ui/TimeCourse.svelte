@@ -152,7 +152,13 @@
   }
   .title {
     flex: 1;
+    min-width: 0;
     color: #bbb;
+    /* One line whatever the voxel, so the plot below keeps its place. */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
   }
   select,
   button {

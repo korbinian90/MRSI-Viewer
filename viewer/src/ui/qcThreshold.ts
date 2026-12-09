@@ -6,6 +6,7 @@ import { applyAffine, invertAffine4, nearestVoxel, type Vec3 } from "../ingest/a
 import type { FieldMap } from "../ingest/b0Display";
 import { firstScalarVolume, parseNifti1Header, scalarValues, voxelCount, withFloat32Data } from "../ingest/nifti";
 import { sampleOnGrid } from "../ingest/spectralMask";
+import { padCount } from "./format";
 import { qcUnit, type QcMapRead, type QcMapSet, type QcQuantity } from "./voxelQc";
 
 export type QcCriterion = "crlb" | "snr" | "linewidth";
@@ -233,8 +234,8 @@ export function cutKeepsWindow(name: string, windowOf: string | null, before: st
   return windowOf === map && before !== null && before !== name && uncutName(before) === map;
 }
 
-/** "812 of 1024 voxels (79 %)". */
+/** "812 of 1024 voxels (79 %)", the counts padded to keep their width as the limits change. */
 export function fmtCoverage(cut: QcCut): string {
   const pct = cut.withData > 0 ? Math.round((100 * cut.kept) / cut.withData) : 0;
-  return `${cut.kept} of ${cut.withData} voxels (${pct} %)`;
+  return `${padCount(cut.kept, cut.withData)} of ${cut.withData} voxels (${padCount(pct, 100)} %)`;
 }

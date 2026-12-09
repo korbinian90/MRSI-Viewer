@@ -163,6 +163,9 @@ const IGNORED_EXTENSIONS = new Set([
   ".txt",
   ".log",
   ".md",
+  // A copy of this viewer's own page, which the pipeline puts in its run folders.
+  ".html",
+  ".htm",
   // Part1 / LCModel companions nothing in this stack reads: MINC volumes
   // other than the maps of a Part1 layout (see classifyPart1), raw masks, the
   // PostScript plot beside each fit, source archives. Bulk MATLAB workspaces
@@ -352,12 +355,11 @@ function classifyPart1(file: File, runs: Map<File, Part1Run>): ClassifiedFile | 
 
 async function classifyNifti(file: File): Promise<ClassifiedFile> {
   const stem = canonicalSpectraName(stripNiftiSuffix(file.name));
-  // NIfTI-MRS companion written alongside a full-grid spectra series by
-  // newer pipeline builds. It holds the same voxels as <name>.nii.gz but in the
-  // time domain, with the spectral grid in an ecode-44 header extension instead
-  // of a .grid.json sidecar. Give it its own category: the stem starts with
-  // "Spectra", so without this it is ingested as a second, grid-less series
-  // whose data is an FID where a spectrum is expected.
+  // NIfTI-MRS, beside a spectra series or in its place. It holds the series'
+  // voxels as FIDs, with the spectral grid in an ecode-44 header extension
+  // instead of a .grid.json sidecar. Give it its own category: the stem starts
+  // with "Spectra", so without this it is ingested as a second, grid-less
+  // series whose data is an FID where a spectrum is expected.
   if (stem.endsWith(".mrs")) {
     return {
       file,
@@ -509,10 +511,10 @@ export interface ClassifiedStudy {
   /** ICE's B0Reference series: the source of a field map, not spectra to show. */
   b0Reference: ClassifiedFile[];
   gridSidecars: Map<string, ClassifiedFile>; // arrayName -> sidecar
-  /** NIfTI-MRS companions, keyed by the series they belong to. The spectral
-   *  grid lives inside these files, so they are a sidecar-free alternative to
-   *  gridSidecars; the loader still prefers the plain series + .grid.json so
-   *  that older folders behave identically. */
+  /** NIfTI-MRS files, keyed by the series they belong to. The spectral grid
+   *  lives inside these files, so the loader reads a series from here when it
+   *  can and needs no .grid.json. A series written only this way is in
+   *  `spectra` too, with these files. */
   niftiMrs: Map<string, ClassifiedFile[]>;
   /** LCModel per-voxel output, one file per fitted voxel (Part1 layout). The
    *  .coord files are the study's only spectral data; the .table files repeat
@@ -596,6 +598,13 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         study.ignored++;
         break;
     }
+  }
+  // A series, or a repetition of one, written only as NIfTI-MRS loads from that file.
+  for (const [name, files] of study.niftiMrs) {
+    const have = study.spectra.get(name) ?? [];
+    const folders = new Set(have.map((cf) => repetitionFolder(cf.file)));
+    const only = files.filter((cf) => !folders.has(repetitionFolder(cf.file)));
+    if (only.length > 0) study.spectra.set(name, [...have, ...only]);
   }
   dropUnitCopies(study.maps);
   nameImplicitVariant(study);
@@ -878,7 +887,7 @@ function combineParts(packages: StudyPackage[], classified: ClassifiedFile[]): S
  *  Maps do not lift a study past one that has spectra. */
 function studyRank(pkg: StudyPackage): number {
   const has = (...cats: FileCategory[]) => pkg.files.some((cf) => cats.includes(cf.category));
-  if (has("spectra-nifti", "spectroscopy-dicom", "lcmodel-coord")) return 2;
+  if (has("spectra-nifti", "nifti-mrs", "spectroscopy-dicom", "lcmodel-coord")) return 2;
   return has("map-nifti", "map-dicom") ? 1 : 0;
 }
 
