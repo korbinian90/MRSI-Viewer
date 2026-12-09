@@ -1,6 +1,7 @@
 <script lang="ts">
   // The spectrum series to plot, behind one button: the button shows the
   // checked series' line styles, the panel lists every series by group.
+  import { padCount } from "./format";
   import type { SeriesItem } from "./spectrumSeries";
 
   let {
@@ -30,6 +31,10 @@
     return out;
   });
   const on = $derived(catalog.filter((s) => checked.has(s.key)));
+  /** Swatches the button shows at most; it keeps room for as many as the catalog
+   *  can fill, so checking a series does not change its width. */
+  const SWATCHES = 6;
+  const room = $derived(Math.min(catalog.length, SWATCHES));
 
   /** A line swatch: the series' colour and dash on the dark UI. */
   function swatch(s: SeriesItem): string {
@@ -73,13 +78,17 @@
     title={on.map((s) => s.label).join(", ") || "No series plotted"}
   >
     <span class="lbl">Series</span>
-    <span class="swatches" aria-hidden="true">
-      {#each on.slice(0, 6) as s (s.key)}
+    <span class="swatches" aria-hidden="true" style="min-width: {room * 18 + (room - 1) * 3}px">
+      {#each on.slice(0, SWATCHES) as s (s.key)}
         <span class="swatch" style={swatch(s)}></span>
       {/each}
-      {#if on.length > 6}<span class="more">+{on.length - 6}</span>{/if}
     </span>
-    <span class="count">{on.length}/{catalog.length}</span>
+    {#if catalog.length > SWATCHES}
+      <span class="more" class:empty={on.length <= SWATCHES} aria-hidden={on.length <= SWATCHES}>
+        +{padCount(Math.max(0, on.length - SWATCHES), catalog.length - SWATCHES)}
+      </span>
+    {/if}
+    <span class="count">{padCount(on.length, catalog.length)}/{catalog.length}</span>
     <span class="caret" aria-hidden="true">▾</span>
   </button>
   {#if open}
@@ -145,6 +154,10 @@
   .count {
     color: #888;
     font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .more.empty {
+    visibility: hidden;
   }
   .caret {
     color: #888;

@@ -83,7 +83,15 @@
     studyMapSources,
   } from "./ui/mapSources";
   import { nextWindow } from "./ui/overlayWindow";
-  import { fmtBand, fmtBandValue, fmtMapValue, fmtRepetition, fmtSpectralValue, sizeLabel } from "./ui/format";
+  import {
+    fmtBand,
+    fmtBandValue,
+    fmtMapValue,
+    fmtRepetition,
+    fmtSpectralValue,
+    padCount,
+    sizeLabel,
+  } from "./ui/format";
   import { autoMapWindow } from "./ui/mapWindow";
   import {
     compareChoices,
@@ -358,7 +366,8 @@
   /** True when the spectra record no chemical-shift reference (2H of the scanner reconstruction). */
   const assumedReference = $derived([...spectraCubes.values()].some((c) => c.assumedReference));
   /** "Repetition 3/8 · 13:54" for the slider. */
-  const repLabel = $derived(fmtRepetition(repetition, repCount, repTimes[repetition]));
+  const lastRepTime = $derived(repTimes.reduce<number | null>((m, t) => (t == null ? m : Math.max(m ?? t, t)), null));
+  const repLabel = $derived(fmtRepetition(repetition, repCount, repTimes[repetition], lastRepTime));
   /** The 2H peak integrals of the picked voxel in every repetition. */
   let timeCourse = $state.raw<{ label: string; values: number[][] } | null>(null);
   // Native voxel->RAS geometry of the PatrefImage companion, which shares the
@@ -2662,7 +2671,7 @@
           <div class="spectral-row">
             {#if spectralProgress !== null}
               <span class="info">
-                Reading {spectralCube?.name ?? "the spectra"}: {Math.round(spectralProgress * 100)} %
+                Reading {spectralCube?.name ?? "the spectra"}: {padCount(Math.round(spectralProgress * 100), 100)} %
               </span>
             {:else if !spectralVolume && !bandShown && !spectralError}
               <span class="info">Reading the spectra...</span>
@@ -3179,6 +3188,9 @@
   .spectral-row .err {
     margin: 0;
   }
+  .spectral-row .info {
+    font-variant-numeric: tabular-nums;
+  }
   .spectral-row .muted {
     color: #777;
     font-size: 0.78rem;
@@ -3190,6 +3202,9 @@
     font-size: 0.8rem;
     color: #bbb;
     margin-bottom: 0.4rem;
+  }
+  .rep-slider span {
+    font-variant-numeric: tabular-nums;
   }
   .rep-slider input {
     flex: 1;

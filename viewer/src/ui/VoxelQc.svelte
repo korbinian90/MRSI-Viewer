@@ -4,7 +4,7 @@
   // ROI mode the mean and SD of each over the ROI, cut at the thresholds.
   import type { Vec3 } from "../ingest/affine";
   import type { LcmodelVoxelQuality } from "../ingest/lcmodelStudy";
-  import { fmtMapValue } from "./format";
+  import { fmtMapValue, padCount } from "./format";
   import type { ActiveLimit } from "./qcThreshold";
   import { LCMODEL_CRITERIA, mapCriterionSource, roiQcTable } from "./roiQc";
   import {
@@ -114,7 +114,7 @@
     {/if}
     {#if table?.snr}<span>SNR <code>{fmt(table.snr, null)}</code></span>{/if}
     {#if table?.linewidth}<span>Linewidth <code>{fmt(table.linewidth, null)}</code></span>{/if}
-    {#if progress}<span class="muted">reading maps {progress[0]}/{progress[1]}</span>{/if}
+    {#if progress}<span class="muted">reading maps {padCount(progress[0], progress[1])}/{progress[1]}</span>{/if}
   </div>
   {#if !roi && !mm}
     <span class="muted">Click the image to choose a voxel.</span>
@@ -162,6 +162,7 @@
     flex-wrap: wrap;
     gap: 0.25rem 0.9rem;
     margin-bottom: 0.2rem;
+    font-variant-numeric: tabular-nums;
   }
   code {
     color: #eee;

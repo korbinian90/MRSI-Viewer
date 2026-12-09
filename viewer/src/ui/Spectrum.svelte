@@ -918,6 +918,8 @@
     white-space: nowrap;
   }
   .custom-legend {
+    /* MATCH PEAKS gains change with the voxel; equal digit widths keep the wrap. */
+    font-variant-numeric: tabular-nums;
     display: flex;
     justify-content: center;
     flex-wrap: wrap;

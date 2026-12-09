@@ -98,7 +98,11 @@
       onclick={onpreload}
       title="The spectra are read from their files at every voxel pick, which keeps memory low but is slow when the files sit on a network share. Load them into memory once instead."
     >
-      {preloading ? "Loading spectra" : `Load spectra (${sizeLabel(onDiskBytes)})`}
+      <!-- Both labels take one cell, so the button keeps the wider one's width. -->
+      <span class="stack">
+        <span class:off={!preloading}>Loading spectra</span>
+        <span class:off={preloading}>Load spectra ({sizeLabel(onDiskBytes)})</span>
+      </span>
     </ToggleButton>
   {/if}
   <ToggleButton
@@ -192,6 +196,15 @@
     text-align: right;
   }
 
+  .stack {
+    display: inline-grid;
+  }
+  .stack > * {
+    grid-area: 1 / 1;
+  }
+  .stack > .off {
+    visibility: hidden;
+  }
   .figure-row select {
     background: #222;
     color: #eee;
