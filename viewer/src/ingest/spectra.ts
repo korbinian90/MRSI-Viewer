@@ -13,7 +13,7 @@
 
 import type { DataSet } from "dicom-parser";
 import { applyAffine, invertAffine4, nearestVoxel } from "./affine";
-import { fftInPlace, fftshiftInPlace } from "./fft";
+import { fftInPlace, fftshift } from "./fft";
 import { gridAffine, multiFrameAffine, sliceGeometry, sortAlongNormal } from "./dicomGeometry";
 import { firstFrameSdiXml, parseDicomBytes, parseDicomHead, parseIsmrmrdMeta } from "./dicomHead";
 import { canonicalSpectraName, isFitterSeries, SERIES_NAME_PATTERN, seriesNameOf } from "./variants";
@@ -565,8 +565,8 @@ export function decodeVoxelSpectrum(
     // Centre DC (the carrier) so the spectrum runs from -sw/2 to +sw/2 and the
     // ppm axis built by ppmAxis() is monotonic. Without this, the negative-
     // frequency half (bins > T/2) would be labelled as large negative ppm.
-    fftshiftInPlace(re);
-    fftshiftInPlace(im);
+    fftshift(re);
+    fftshift(im);
   }
 }
 
