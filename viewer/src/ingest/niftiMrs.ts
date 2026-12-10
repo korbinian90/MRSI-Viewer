@@ -252,6 +252,7 @@ export async function loadNiftiMrs(file: File, grid: ParentGrid, name: string): 
     voxelToRasMm: aff,
     rasMmToVoxel: invertAffine4(aff),
     file: new File([samples.buffer as ArrayBuffer], `${cname}.f32`),
+    sources: [file],
     dataOffset: 0,
   });
   const channels = coils > 1 ? fids.map((f, c) => cubeOf(f, `${name} channel ${c + 1}`)) : undefined;

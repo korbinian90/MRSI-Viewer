@@ -46,10 +46,12 @@ export interface SpectrumProvenance {
   files: Record<string, string[]>;
   /** Per trace key: how the line derives from its files, where reading them is not enough. */
   notes?: Record<string, string>;
-  /** The part of the complex spectrum shown. */
-  part: "real" | "imag" | "abs";
-  /** Zero-order phase applied before taking the part, degrees. */
+  /** The part of the complex spectrum shown: the real part after the phase, or the magnitude. */
+  part: "real" | "abs";
+  /** Zero-order phase applied before taking the real part, degrees. */
   phaseDeg: number;
+  /** The display B0 correction was on. */
+  b0Display: boolean;
   /** The repetition shown, as the study numbers it; null for one. */
   repetition: number | null;
 }
@@ -64,13 +66,18 @@ export interface PythonInput extends SvgInput {
 
 /** Labels made unique, so they can key the data and style dicts. */
 function uniqueLabels(labels: string[]): string[] {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
   return labels.map((l) => {
-    const n = (seen.get(l) ?? 0) + 1;
-    seen.set(l, n);
-    return n > 1 ? `${l} (${n})` : l;
+    let u = l;
+    for (let n = 2; used.has(u); n++) u = `${l} (${n})`;
+    used.add(u);
+    return u;
   });
 }
+
+/** An own entry of a record keyed by trace key, so a key like "constructor" finds nothing inherited. */
+const own = <T>(r: Record<string, T> | undefined, key: string): T | undefined =>
+  r && Object.hasOwn(r, key) ? r[key] : undefined;
 
 export function renderSpectrumPython(input: PythonInput): string {
   const width = input.width ?? 900;
@@ -105,8 +112,8 @@ export function renderSpectrumPython(input: PythonInput): string {
     return `    ${pyString(labels[i])}: dict(color=${pyString(strokeOf(s, theme))}, linewidth=${pyFloat32(w * PT)}, dashes=${dashes}, zorder=${layer.get(s)}),`;
   });
   const sources = drawn.map((s, i) => {
-    const files = prov?.files[s.key] ?? [];
-    const note = prov?.notes?.[s.key];
+    const files = own(prov?.files, s.key) ?? [];
+    const note = own(prov?.notes, s.key);
     return [
       `    ${pyString(labels[i])}: dict(`,
       `        files=[${files.map(pyString).join(", ")}],${files.length ? "" : "  # none recorded"}`,
@@ -234,11 +241,14 @@ def main():
 # Data as the viewer showed it ------------------------------------------------
 
 # Each line is its series at VOXEL (the spectra voxel; None for a region mean)
-# of REPETITION, phased by PHASE_DEG (zero order), its PART taken and times scale.
+# of REPETITION: phased by PHASE_DEG (zero order) and its real part taken, or
+# its magnitude for PART "abs", then times its scale. B0_DISPLAY: spectra the
+# pipeline did not B0-correct were shifted by the study's B0 map.
 VOXEL = ${voxel}
 REPETITION = ${prov?.repetition ?? "None"}
 PART = ${pyString(prov?.part ?? "real")}
 PHASE_DEG = ${pyFloat(prov?.phaseDeg ?? 0)}
+B0_DISPLAY = ${prov?.b0Display ? "True" : "False"}
 SOURCES = {
 ${sources.join("\n")}
 }

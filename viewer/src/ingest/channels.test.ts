@@ -135,6 +135,8 @@ describe("combineChannels", () => {
     );
     const { cube } = await combineChannels(channels, "Spectra");
     expect(cube).toMatchObject({ name: "Spectra", dataOffset: 0, files: undefined, isTimeDomain: true });
+    // It records the files of every channel it was combined from.
+    expect(cube.sources).toEqual([channels[0].file, ...channels[1].files!]);
     const c = await voxelSpectrum(cube, 1, 0, 1);
     const one = await voxelSpectrum(channels[0], 1, 0, 1);
     c.real.forEach((v, i) => expect(v).toBeCloseTo(Math.sqrt(10) * one.real[i], 3));

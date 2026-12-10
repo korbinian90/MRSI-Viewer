@@ -27,6 +27,12 @@ describe("seriesFilePaths", () => {
     ]);
   });
 
+  it("takes the files a cube in memory records", () => {
+    const mrs = file("study/Spectra.mrs.nii.gz");
+    const memory = { ...cube("Spectra", new File([], "Spectra.f32")), sources: [mrs] };
+    expect(seriesFilePaths(study, "Spectra", memory, null)).toEqual(["study/Spectra.mrs.nii.gz"]);
+  });
+
   it("falls back to the files of the series, or of the series a channel belongs to", () => {
     const memory = new File([], "Spectra.f32");
     expect(seriesFilePaths(study, "Spectra", cube("Spectra", memory), null)).toHaveLength(2);

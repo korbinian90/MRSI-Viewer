@@ -110,12 +110,15 @@ describe("renderSpectrumPython", () => {
         { ...trace("Spectra", "Spectrum", [1, 2, 3, 4, 5]), scale: 2.5 },
         trace("residual:Fit", "Residual", [1, 1, 1, 1, 1], 2),
         trace("Spectra_b", "Spectrum", [5, 4, 3, 2, 1]),
+        trace("Spectra_c", "Spectrum (2)", [5, 4, 3, 2, 1]),
+        trace("constructor", "Other", [1, 1, 1, 1, 1]),
       ],
       provenance: {
         files: { Spectra: ["study/Spectra/a.dcm", "study/Spectra/b.dcm"] },
         notes: { "residual:Fit": "the fit subtracted" },
-        part: "imag",
+        part: "real",
         phaseDeg: 90,
+        b0Display: true,
         repetition: 2,
       },
     });
@@ -127,10 +130,14 @@ describe("renderSpectrumPython", () => {
     expect(py).toContain('note="the fit subtracted",');
     expect(py).toContain("VOXEL = (1, 2, 3)");
     expect(py).toContain("REPETITION = 2");
-    expect(py).toContain('PART = "imag"');
+    expect(py).toContain('PART = "real"');
+    expect(py).toContain("B0_DISPLAY = True");
     expect(py).toContain("PHASE_DEG = 90");
     // A repeated label gets a number, so the dicts keep every line.
     expect(list(py, '"Spectrum (2)": np.array(')).toEqual([4, 3, 2]);
     expect(style(py, "Spectrum (2)").zorder).toBeDefined();
+    expect(py).toContain('"Spectrum (2) (2)": np.array(');
+    // A trace key that names an inherited property records nothing.
+    expect(py).not.toContain("undefined");
   });
 });

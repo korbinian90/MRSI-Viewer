@@ -1272,7 +1272,15 @@
       files[item.key] = names.flatMap((n) => seriesFilePaths(study, n, spectraCubes.get(n), rep));
       if (item.kind === "residual") notes[item.key] = "the fit subtracted from the spectrum it was fitted to";
     }
-    return { files, notes, part: displayMode, phaseDeg: (phaseRad * 180) / Math.PI, repetition: rep };
+    return {
+      files,
+      notes,
+      // The imaginary view is the real part at a phase 90 degrees on.
+      part: displayMode === "abs" ? "abs" : "real",
+      phaseDeg: (phaseRad * 180) / Math.PI,
+      b0Display: b0DisplayOn && fieldMap !== null,
+      repetition: rep,
+    };
   }
 
   /** Whether a series is B0-corrected already, from what its files record. */
@@ -1861,6 +1869,7 @@
           ? c
           : {
               ...c,
+              sources: c.sources ?? c.files ?? [c.file],
               file: await inMemory(c.file),
               files: c.files ? await Promise.all(c.files.map(inMemory)) : undefined,
             };
