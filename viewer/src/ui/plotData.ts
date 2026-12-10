@@ -11,6 +11,8 @@ export interface PlotTrace {
   width: number;
   /** Drawing layer: higher layers are drawn over lower ones. */
   layer: number;
+  /** The factor `data` carries over the stored series: amplitude calibration times peak gain. */
+  scale?: number;
 }
 
 /** The traces in drawing order: by layer, keeping the given order within one. */

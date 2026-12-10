@@ -313,7 +313,8 @@ export function plotTraces(
       const fit = rotatedProjection(t.fitRe, t.fitIm, mode, phase)!;
       for (let i = 0; i < data.length; i++) data[i] -= fit[i];
     }
-    if (k !== 1 && Number.isFinite(k)) for (let i = 0; i < data.length; i++) data[i] *= k;
+    const scale = Number.isFinite(k) ? k : 1;
+    if (scale !== 1) for (let i = 0; i < data.length; i++) data[i] *= scale;
     return {
       key: t.item.key,
       label: (g !== 1 && Number.isFinite(g) ? `${t.item.label} ×${fmtGain(g)}` : t.item.label) + (t.labelSuffix ?? ""),
@@ -322,6 +323,7 @@ export function plotTraces(
       dash: t.item.dash,
       width: t.item.width,
       layer: t.item.kind === "spectrum" ? (t.item.key === mainKey ? 1 : 0) : 2,
+      scale,
     };
   });
 }

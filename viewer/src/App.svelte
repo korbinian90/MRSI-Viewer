@@ -146,6 +146,8 @@
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
+  import type { SpectrumProvenance } from "./ui/spectrumPython";
+  import { seriesFilePaths } from "./ingest/sourcePaths";
   import { channelOf, recordSeries } from "./ingest/channels";
   import { CARRIER_REFERENCE, DISPLAY_PPM, fieldStrengthT, studyNucleus } from "./ingest/nucleus";
   import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
@@ -1257,6 +1259,21 @@
       stale = true;
     };
   });
+
+  /** Where the plotted lines came from, for the Python export. */
+  function exportProvenance(): SpectrumProvenance | undefined {
+    const study = studyGroup;
+    if (!study) return undefined;
+    const rep = repKeys[repetition] ?? null;
+    const files: Record<string, string[]> = {};
+    const notes: Record<string, string> = {};
+    for (const item of catalog) {
+      const names = item.kind === "residual" && item.input ? [item.input, item.cube] : [item.cube];
+      files[item.key] = names.flatMap((n) => seriesFilePaths(study, n, spectraCubes.get(n), rep));
+      if (item.kind === "residual") notes[item.key] = "the fit subtracted from the spectrum it was fitted to";
+    }
+    return { files, notes, part: displayMode, phaseDeg: (phaseRad * 180) / Math.PI, repetition: rep };
+  }
 
   /** Whether a series is B0-corrected already, from what its files record. */
   async function b0DecisionOf(c: SpectraCube) {
@@ -2964,6 +2981,7 @@
           {lineWidth}
           {fontSize}
           {pngScale}
+          provenance={exportProvenance}
         />
         {#if timeCourse}
           <TimeCourse
