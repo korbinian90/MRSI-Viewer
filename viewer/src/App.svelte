@@ -1265,8 +1265,9 @@
     const study = studyGroup;
     if (!study) return undefined;
     const rep = repKeys[repetition] ?? null;
-    const files: Record<string, string[]> = {};
-    const notes: Record<string, string> = {};
+    // No prototype: a series may be named like an inherited property.
+    const files: Record<string, string[]> = Object.create(null);
+    const notes: Record<string, string> = Object.create(null);
     for (const item of catalog) {
       const names = item.kind === "residual" && item.input ? [item.input, item.cube] : [item.cube];
       files[item.key] = names.flatMap((n) => seriesFilePaths(study, n, spectraCubes.get(n), rep));
