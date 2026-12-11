@@ -178,25 +178,28 @@ describe("templatesOfRun", () => {
   it("keeps the templates of the coords' run, not of a run of the same name elsewhere", () => {
     const own = at("cohort/a/run/maps/mask.nii");
     const other = at("cohort/b/run/maps/csi_template.nii");
-    expect(templatesOfRun(coords, [other, own])).toEqual([own]);
+    expect(templatesOfRun(coords, [other, own])).toEqual([[own], []]);
   });
 
   it("matches a run added from another root", () => {
     const deeper = at("top/cohort/a/run/maps/csi_template.nii");
     const shallower = at("run/maps/csi_template.nii");
-    expect(templatesOfRun(coords, [deeper, shallower])).toEqual([deeper, shallower]);
+    expect(templatesOfRun(coords, [deeper, shallower])).toEqual([[], [deeper, shallower]]);
   });
 
-  it("prefers the run's own folder over a same-named run from another root", () => {
+  it("tries the run's own folder before a same-named run from another root", () => {
     const own = at("cohort/a/run/maps/mask.nii");
     const foreign = at("run/maps/csi_template.nii");
-    expect(templatesOfRun(coords, [foreign, own])).toEqual([own]);
+    expect(templatesOfRun(coords, [foreign, own])).toEqual([[own], [foreign]]);
   });
 
   it("keeps templates and coords chosen without their run folder", () => {
     const loose = at("maps/csi_template.nii");
-    expect(templatesOfRun(coords, [loose])).toEqual([loose]);
+    expect(templatesOfRun(coords, [loose])).toEqual([[], [loose]]);
     const other = at("cohort/b/run/maps/csi_template.nii");
-    expect(templatesOfRun([at("CoordFiles/NoName_x01_y01_z01.coord")], [other])).toEqual([other]);
+    expect(templatesOfRun([at("CoordFiles/NoName_x01_y01_z01.coord")], [other])).toEqual([[], [other]]);
+    const runless = [at("spectra/CoordFiles/NoName_x01_y01_z01.coord")];
+    const rooted = at("run/maps/csi_template.nii");
+    expect(templatesOfRun(runless, [loose, rooted])).toEqual([[], [loose, rooted]]);
   });
 });

@@ -121,7 +121,7 @@ export async function loadLcmodelStudy(
   files: File[],
   parameters: File | null = null,
   name = "LCModel",
-  templates: File[] = [],
+  templates: File[][] = [],
 ): Promise<LcmodelStudyLoad> {
   const skipped: string[] = [];
   const notes: string[] = [];
@@ -321,9 +321,9 @@ function ppmGridOf(coord: LcmodelCoord): PpmGrid {
 }
 
 /**
- * The affine of the first grid template on the study's grid: csi_template,
- * then its variants (csi_template_zf), then mask and its variants; NIfTI
- * before MINC. Part1 writes the .coord x/y/z in the template's own voxel
+ * The affine of the first grid template on the study's grid. The groups are
+ * tried in turn; within one: csi_template, then its variants (csi_template_zf),
+ * then mask and its variants; NIfTI before MINC. Part1 writes the .coord x/y/z in the template's own voxel
  * order, so its affine places them where the maps are.
  *
  * Only a grid that Parameters.mat declares is matched, by its matrix: the
@@ -331,17 +331,17 @@ function ppmGridOf(coord: LcmodelCoord): PpmGrid {
  */
 async function placeOnTemplate(
   geometry: LcmodelGeometry,
-  templates: File[],
+  groups: File[][],
   notes: string[],
 ): Promise<{ affine: Float64Array; file: string } | null> {
-  if (!geometry.voxelMm || templates.length === 0) return null;
+  if (!geometry.voxelMm || groups.every((g) => g.length === 0)) return null;
   const order = ["csi_template", "csi_template*", "mask", "mask*"];
   const rank = (f: File) => {
     const stem = f.name.replace(/\.(nii|nii\.gz|mnc)$/, "");
     const kind = order.includes(stem) ? stem : stem.startsWith("csi_template") ? "csi_template*" : "mask*";
     return order.indexOf(kind) * 2 + (f.name.endsWith(".mnc") ? 1 : 0);
   };
-  const ordered = [...templates].sort((a, b) => rank(a) - rank(b));
+  const ordered = groups.flatMap((g) => [...g].sort((a, b) => rank(a) - rank(b)));
   for (const file of ordered) {
     let grid: { affine: Float64Array; dims: [number, number, number] } | null;
     try {

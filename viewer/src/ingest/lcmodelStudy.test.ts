@@ -261,7 +261,7 @@ describe("loadLcmodelStudy placement", () => {
   const csi = tiltedAffine([13.75, 13.75, 24], [103, 120, -30]);
 
   it("places the grid where its csi_template is, for the volume and the picks", async () => {
-    const load = await loadLcmodelStudy(coords(), params(), "LCModel", [template("csi_template", [16, 16, 5], csi)]);
+    const load = await loadLcmodelStudy(coords(), params(), "LCModel", [[template("csi_template", [16, 16, 5], csi)]]);
     expect(load.geometry.placedBy).toBe("csi_template.nii");
     expect(load.notes).toEqual([]);
     const cube = load.cubes.get("Spectra")!;
@@ -281,18 +281,28 @@ describe("loadLcmodelStudy placement", () => {
     const elsewhere = tiltedAffine([13.75, 13.75, 24], [0, 0, 0]);
     const mask = template("mask", [16, 16, 5], elsewhere);
     const both = await loadLcmodelStudy(coords(), params(), "LCModel", [
-      mask,
-      template("csi_template_zf", [16, 16, 5], elsewhere),
-      template("csi_template", [16, 16, 5], csi),
+      [mask, template("csi_template_zf", [16, 16, 5], elsewhere), template("csi_template", [16, 16, 5], csi)],
     ]);
     expect(both.geometry.placedBy).toBe("csi_template.nii");
-    const only = await loadLcmodelStudy(coords(), params(), "LCModel", [mask]);
+    const only = await loadLcmodelStudy(coords(), params(), "LCModel", [[mask]]);
     expect(only.geometry.placedBy).toBe("mask.nii");
+  });
+
+  it("tries the groups in turn: a later group places the grid only when no earlier one can", async () => {
+    const elsewhere = tiltedAffine([13.75, 13.75, 24], [0, 0, 0]);
+    const own = template("mask", [16, 16, 5], csi);
+    const other = template("csi_template", [16, 16, 5], elsewhere);
+    const first = await loadLcmodelStudy(coords(), params(), "LCModel", [[own], [other]]);
+    expect(first.geometry.placedBy).toBe("mask.nii");
+    const wrongGrid = template("csi_template", [32, 32, 10], csi);
+    const fallback = await loadLcmodelStudy(coords(), params(), "LCModel", [[wrongGrid], [other]]);
+    expect(fallback.geometry.placedBy).toBe("csi_template.nii");
+    fallback.cubes.get("Spectra")!.voxelToRasMm!.forEach((v, i) => expect(v).toBeCloseTo(elsewhere[i], 4));
   });
 
   it("skips a template on another grid and says the volume is centred without one", async () => {
     const load = await loadLcmodelStudy(coords(), params(), "LCModel", [
-      template("csi_template_zf", [32, 32, 10], csi),
+      [template("csi_template_zf", [32, 32, 10], csi)],
     ]);
     expect(load.geometry.placedBy).toBeNull();
     expect(load.cubes.get("Spectra")!.voxelToRasMm![3]).toBeCloseTo(7.5 * 13.75, 6);
@@ -303,13 +313,13 @@ describe("loadLcmodelStudy placement", () => {
 
   it("passes over a template whose affine is singular", async () => {
     const flat = template("csi_template", [16, 16, 5], new Float64Array(16));
-    const load = await loadLcmodelStudy(coords(), params(), "LCModel", [flat, template("mask", [16, 16, 5], csi)]);
+    const load = await loadLcmodelStudy(coords(), params(), "LCModel", [[flat, template("mask", [16, 16, 5], csi)]]);
     expect(load.geometry.placedBy).toBe("mask.nii");
     expect(load.notes).toEqual(["csi_template.nii: its affine is not invertible"]);
   });
 
   it("does not place an index grid that Parameters.mat did not declare", async () => {
-    const load = await loadLcmodelStudy(coords(), null, "LCModel", [template("csi_template", [8, 7, 3], csi)]);
+    const load = await loadLcmodelStudy(coords(), null, "LCModel", [[template("csi_template", [8, 7, 3], csi)]]);
     expect(load.geometry.placedBy).toBeNull();
   });
 
@@ -318,12 +328,12 @@ describe("loadLcmodelStudy placement", () => {
     const { dims, affine } = niftiGrid(await readNiftiBuffer(await mincToNifti(mnc())));
     const at = (d: number) => parametersFile(dims, [d * dims[0], d * dims[1], d * dims[2]]);
     const one = [coordFile("NoName_x01_y01_z01", 1)];
-    const load = await loadLcmodelStudy(one, at(1), "LCModel", [mnc()]);
+    const load = await loadLcmodelStudy(one, at(1), "LCModel", [[mnc()]]);
     expect(load.geometry.placedBy).toBe("csi_template.mnc");
     expect(Array.from(load.cubes.get("Spectra")!.voxelToRasMm!)).toEqual(Array.from(affine));
 
     vi.stubGlobal("__MINC__", false);
-    const plain = await loadLcmodelStudy(one, at(1), "LCModel", [mnc()]);
+    const plain = await loadLcmodelStudy(one, at(1), "LCModel", [[mnc()]]);
     expect(plain.geometry.placedBy).toBeNull();
     expect(plain.notes[0]).toContain("(MINC templates need the MINC build)");
   });
