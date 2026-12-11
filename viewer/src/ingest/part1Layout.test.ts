@@ -58,7 +58,8 @@ describe("part1Role", () => {
       series: "SpatialReguFit",
       part: "imag",
     });
-    expect(part1Role("run/maps/csi_template.nii.gz")).toMatchObject({ kind: "unused" });
+    expect(part1Role("run/maps/csi_template.nii.gz")).toMatchObject({ kind: "template", run: "run" });
+    expect(part1Role("run/maps/mask.mnc")).toMatchObject({ kind: "template" });
     expect(part1Role("run/maps/mask_lipid.raw")).toMatchObject({ kind: "unused" });
     expect(part1Role("run/maps/Orig/registered_NAA+NAAG_amp_map.mnc")).toMatchObject({ kind: "unused" });
   });
@@ -74,7 +75,7 @@ describe("part1Role", () => {
     expect(part1Role("SpecMAP/SpecMap_PHIVEFit_real.nii.gz")).toMatchObject({ kind: "specmap", run: "SpecMAP" });
     expect(part1Role("run/Orig_PHIVE/NAA_amp_map.nii.gz")).toMatchObject({ kind: "map", run: "run" });
     expect(part1Role("SpecMap_Raw_imag.nii.gz")).toMatchObject({ kind: "specmap", run: "", part: "imag" });
-    expect(part1Role("maps/mask.nii.gz")).toMatchObject({ kind: "unused", run: "" });
+    expect(part1Role("maps/mask.nii.gz")).toMatchObject({ kind: "template", run: "" });
   });
 
   it("leaves everything else alone", () => {

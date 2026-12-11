@@ -158,23 +158,54 @@ export async function loadRepetition(
 /** A Part1 / LCModel folder (schema Form C) has one .coord per fitted voxel
  *  and no series files at all, so the curves are reassembled into the same
  *  Spectra / Fits / Baselines cubes the panel reads. Its grid comes from
- *  Parameters.mat; it ships no readable anatomical (MINC), hence the
- *  synthesized base image. */
+ *  Parameters.mat and is placed by the run's grid template; the base image
+ *  is synthesized on it. */
 export async function loadLcmodelCubes(
   g: ClassifiedStudy,
 ): Promise<{ cubes: Map<string, SpectraCube>; base: AnatomicalVolume; lcmodel: LcmodelStudyLoad }> {
+  const templates = templatesOfRun(
+    g.lcmodelCoords.map((cf) => cf.file),
+    g.gridTemplates.map((cf) => cf.file),
+  );
   const lc = await loadLcmodelStudy(
     g.lcmodelCoords.map((cf) => cf.file),
     g.lcmodelParams?.file ?? null,
+    undefined,
+    templates,
   );
   console.info("[lcmodel] loaded", {
     files: lc.files,
     voxels: lc.voxels,
     geometry: lc.geometry,
   });
+  const others = g.gridTemplates.length - templates.flat().length;
+  if (others > 0 && lc.geometry.placedBy === null) lc.notes.push(`${others} grid templates belong to another run`);
   for (const line of lc.notes) console.warn(`[lcmodel] ${line}`);
   for (const line of lc.skipped) console.warn(`[lcmodel] skipped ${line}`);
   return { cubes: lc.cubes, base: { name: lc.baseName, niftiFile: lc.baseImage }, lcmodel: lc };
+}
+
+/** The grid templates of the run the .coord files belong to: the folder above
+ *  spectra/CoordFiles/, where Part1 writes maps/ too, since two runs of one name
+ *  in different folders can land in one study. A part added from another root
+ *  names its run with more or fewer leading folders, so one run path ending the
+ *  other counts as the same run too. Two groups, tried in turn: the run's own
+ *  folder, then the rest. */
+export function templatesOfRun(coords: File[], templates: File[]): File[][] {
+  const runOf = (f: File, marker: string, depth: number) => {
+    const parts = (f.webkitRelativePath || "").split("/");
+    const at = parts.lastIndexOf(marker);
+    return at - depth > 0 ? parts.slice(0, at - depth) : [];
+  };
+  const ends = (a: string[], b: string[]) => b.every((p, i) => a[a.length - b.length + i] === p);
+  const same = (a: string[], b: string[]) => a.length > 0 && a.length === b.length && ends(a, b);
+  const runs = coords.map((f) => runOf(f, "CoordFiles", 1));
+  const own = templates.filter((f) => runs.some((r) => same(r, runOf(f, "maps", 0))));
+  const related = templates.filter((f) => {
+    const run = runOf(f, "maps", 0);
+    return !own.includes(f) && runs.some((r) => ends(r, run) || ends(run, r));
+  });
+  return [own, related];
 }
 
 /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's

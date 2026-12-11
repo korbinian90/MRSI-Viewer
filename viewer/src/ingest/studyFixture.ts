@@ -14,6 +14,7 @@ export function testStudy(over: Partial<ClassifiedStudy> = {}): ClassifiedStudy 
     lcmodelCoords: [],
     lcmodelTables: [],
     lcmodelParams: null,
+    gridTemplates: [],
     metaJson: null,
     waterScaling: null,
     ignored: 0,

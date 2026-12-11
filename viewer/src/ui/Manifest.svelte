@@ -53,6 +53,9 @@
         {/if}
         <span class="muted">(from {lcmodel.geometry.source})</span>
       </li>
+      {#if lcmodel.geometry.placedBy}
+        <li class="muted">placed by {lcmodel.geometry.placedBy}</li>
+      {/if}
       {#if lcmodel.skipped.length > 0}
         <li class="alert">
           {lcmodel.skipped.length}
