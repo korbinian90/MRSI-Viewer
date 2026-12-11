@@ -181,6 +181,12 @@ describe("templatesOfRun", () => {
     expect(templatesOfRun(coords, [other, own])).toEqual([own]);
   });
 
+  it("matches a run added from another root", () => {
+    const deeper = at("top/cohort/a/run/maps/csi_template.nii");
+    const shallower = at("run/maps/csi_template.nii");
+    expect(templatesOfRun(coords, [deeper, shallower])).toEqual([deeper, shallower]);
+  });
+
   it("keeps templates and coords chosen without their run folder", () => {
     const loose = at("maps/csi_template.nii");
     expect(templatesOfRun(coords, [loose])).toEqual([loose]);

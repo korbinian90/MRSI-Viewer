@@ -163,20 +163,23 @@ export async function loadRepetition(
 export async function loadLcmodelCubes(
   g: ClassifiedStudy,
 ): Promise<{ cubes: Map<string, SpectraCube>; base: AnatomicalVolume; lcmodel: LcmodelStudyLoad }> {
+  const templates = templatesOfRun(
+    g.lcmodelCoords.map((cf) => cf.file),
+    g.gridTemplates.map((cf) => cf.file),
+  );
   const lc = await loadLcmodelStudy(
     g.lcmodelCoords.map((cf) => cf.file),
     g.lcmodelParams?.file ?? null,
     undefined,
-    templatesOfRun(
-      g.lcmodelCoords.map((cf) => cf.file),
-      g.gridTemplates.map((cf) => cf.file),
-    ),
+    templates,
   );
   console.info("[lcmodel] loaded", {
     files: lc.files,
     voxels: lc.voxels,
     geometry: lc.geometry,
   });
+  if (templates.length < g.gridTemplates.length && lc.geometry.placedBy === null)
+    lc.notes.push(`${g.gridTemplates.length - templates.length} grid templates belong to another run`);
   for (const line of lc.notes) console.warn(`[lcmodel] ${line}`);
   for (const line of lc.skipped) console.warn(`[lcmodel] skipped ${line}`);
   return { cubes: lc.cubes, base: { name: lc.baseName, niftiFile: lc.baseImage }, lcmodel: lc };
@@ -184,19 +187,20 @@ export async function loadLcmodelCubes(
 
 /** The grid templates of the run the .coord files belong to: the folder above
  *  spectra/CoordFiles/, where Part1 writes maps/ too, since two runs of one name
- *  in different folders can land in one study. Coords or templates chosen
- *  without their run folder join whatever run there is. */
+ *  in different folders can land in one study. A part added from another root
+ *  names its run with more or fewer leading folders, so one run path ending the
+ *  other counts as the same run. */
 export function templatesOfRun(coords: File[], templates: File[]): File[] {
   const runOf = (f: File, marker: string, depth: number) => {
     const parts = (f.webkitRelativePath || "").split("/");
     const at = parts.lastIndexOf(marker);
-    return at - depth > 0 ? parts.slice(0, at - depth).join("/") : "";
+    return at - depth > 0 ? parts.slice(0, at - depth) : [];
   };
-  const runs = new Set(coords.map((f) => runOf(f, "CoordFiles", 1)));
-  if (runs.has("")) return templates;
+  const ends = (a: string[], b: string[]) => b.every((p, i) => a[a.length - b.length + i] === p);
+  const runs = coords.map((f) => runOf(f, "CoordFiles", 1));
   return templates.filter((f) => {
     const run = runOf(f, "maps", 0);
-    return run === "" || runs.has(run);
+    return runs.some((r) => ends(r, run) || ends(run, r));
   });
 }
 
