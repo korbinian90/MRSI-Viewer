@@ -9,6 +9,7 @@
 // reconstruction turns the slash of a ratio map ("NAA/tCr") into a directory.
 
 import { isB0ReferenceName } from "./b0Reference";
+import { versionFromImageComments } from "./provenance";
 import { repetitionFolder } from "./repetitions";
 import { COMPLEX_DATATYPES, parseNifti1Header, readNiftiHeadBuffer } from "./nifti";
 import { firstFrameSdiXml, parseDicomHead } from "./dicomHead";
@@ -89,6 +90,8 @@ export interface ClassifiedFile {
   b0Corrected?: boolean;
   /** Part1 runs: the map folder a map comes from (Orig_PHIVE, Orig, QualityAndOutlier_Clip, ...). */
   mapFolder?: string;
+  /** A map of a unit series (Amplitudes, Ratios, SD, CRLB): which one. */
+  unitSeries?: UnitSeries;
 }
 
 // SOP Class UIDs we care about — DICOM Part 4 + Siemens.
@@ -132,6 +135,25 @@ const STRUCTURAL_WORD = /(?:^|[^a-z0-9])(?:uni|inv[12]|t2w?|flair|swi)(?:$|[^a-z
 const PIPELINE_MAP_NAME = new RegExp(
   `^${MAP_FUNCTION_PATTERN}` + `|(?:_crlb|_sd|${VARIANT_SUFFIX_PATTERN}|${FITTER_SUFFIX_PATTERN})(?:_|$)`,
 );
+
+/** The series that hold every map of one kind, one Enhanced MR object per map. */
+type UnitSeries = "Amplitudes" | "Ratios" | "SD" | "CRLB";
+const UNIT_SERIES = /^(Amplitudes|Ratios|SD|CRLB)$/;
+
+/** The map an object of a unit series holds: the first field of its ImageComments
+ *  ("tCho/tCr | <tag> | <version>"), its kind token in lower case and added where the
+ *  field lacks it. Without a map name there (a field with spaces is the pipeline's tag,
+ *  a lone field its version) the object is named by its own id: objects with their own
+ *  scaling are never stacked into one volume. */
+export function unitMapName(unit: UnitSeries, comments: string | undefined, objectId: string): string {
+  const fields = (comments ?? "").split("|").map((f) => f.trim());
+  const field = fields[0];
+  if (fields.length < 2 || !field || /\s/.test(field) || versionFromImageComments(field)) return `${unit} ${objectId}`;
+  const name = field.replace(/_(crlb|sd)(?=_|$)/gi, (m) => m.toLowerCase());
+  if (unit === "CRLB" && !/_crlb(?:_|$)/.test(name)) return `${name}_crlb`;
+  if (unit === "SD" && !/_sd(?:_|$)/.test(name)) return `${name}_sd`;
+  return name;
+}
 
 const IGNORED_EXTENSIONS = new Set([
   ".icehead",
@@ -427,6 +449,7 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
       parentDirectory(file),
   );
   const lowDesc = desc.toLowerCase();
+  const unit = desc.match(UNIT_SERIES)?.[1] as UnitSeries | undefined;
   const common = {
     file,
     sopClassUid,
@@ -447,6 +470,14 @@ async function classifyDicomByHeader(file: File): Promise<ClassifiedFile | null>
     return { ...common, category: "spectroscopy-dicom", arrayName: shortName || undefined };
   }
   if (sopClassUid === SOP_ENHANCED_MR_IMAGE || sopClassUid === SOP_MR_IMAGE) {
+    if (unit) {
+      const arrayName = unitMapName(
+        unit,
+        ds.string("x00204000"),
+        ds.string("x00080018") || file.webkitRelativePath || file.name,
+      );
+      return { ...common, category: "map-dicom", arrayName, unitSeries: unit };
+    }
     const isAnatomical =
       ANATOMICAL_NAME_TOKENS.some((t) => lowDesc.includes(t.toLowerCase())) ||
       (!sdiName && STRUCTURAL_WORD.test(stripProtocol(seriesDescription, protocolName)));
@@ -592,6 +623,7 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
     const only = files.filter((cf) => !folders.has(repetitionFolder(cf.file)));
     if (only.length > 0) study.spectra.set(name, [...have, ...only]);
   }
+  dropUnitCopies(study.maps);
   nameImplicitVariant(study);
   study.anatomicals = splitFormats(study.anatomicals);
   study.maps = splitFormats(study.maps);
@@ -639,6 +671,18 @@ function nameImplicitVariant(study: ClassifiedStudy): void {
   study.niftiMrs = rename(study.niftiMrs, fitterSeries, files);
   study.gridSidecars = rename(study.gridSidecars, fitterSeries, (cf, name) => ({ ...cf, arrayName: name }));
   study.maps = rename(study.maps, (n) => !isMeasuredMap(n), files);
+}
+
+/** A map that is both a numbered series and an object of a unit series of the same
+ *  scan holds the same values twice; the numbered series stays, as earlier versions
+ *  showed it. A NIfTI map of the same name keeps the unit copy as its DICOM twin. */
+function dropUnitCopies(maps: Map<string, ClassifiedFile[]>): void {
+  const scan = (cf: ClassifiedFile) => `${cf.studyInstanceUid}|${cf.protocolName}|${repetitionFolder(cf.file)}`;
+  for (const [name, files] of maps) {
+    const numbered = new Set(files.filter((cf) => cf.category === "map-dicom" && !cf.unitSeries).map(scan));
+    const kept = files.filter((cf) => !cf.unitSeries || !numbered.has(scan(cf)));
+    if (kept.length < files.length) maps.set(name, kept);
+  }
 }
 
 /** Whether an image is FIRE's copy of one that ICE wrote too, of the same scan.
