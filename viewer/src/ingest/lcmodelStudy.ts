@@ -16,12 +16,15 @@
 //    and the excised band stitches shut into a continuous-looking trace. Each
 //    sample therefore goes back on the bin it came from, and the excised bins
 //    stay empty.
-//  - The geometry is not in the .coord files at all. It is in Parameters.mat,
-//    which is a level-5 MAT-file this viewer can read. Synthesizing a plausible
-//    field of view over the largest fitted index instead gives a wrong voxel
-//    size in a display that offers nothing to contradict it.
+//  - The geometry is not in the .coord files at all. The matrix and voxel size
+//    are in Parameters.mat, which is a level-5 MAT-file this viewer can read.
+//    Synthesizing a plausible field of view over the largest fitted index
+//    instead gives a wrong voxel size in a display that offers nothing to
+//    contradict it. The grid's position, tilt and axis directions are only in
+//    the images Part1 writes on it (maps/csi_template, maps/mask); without one
+//    the grid sits centred on the origin, beside the maps rather than under them.
 
-import { float32NiftiFile } from "./nifti";
+import { float32NiftiFile, niftiGrid, readNiftiBuffer, readNiftiGrid } from "./nifti";
 import {
   coordQuality,
   parseCoord,
@@ -32,6 +35,7 @@ import {
 } from "./lcmodel";
 import { matScalar, readMatFile } from "./matfile";
 import { centredAffine, invertAffine4 } from "./affine";
+import { mincToNifti } from "./minc";
 import type { SpectraCube } from "./spectra";
 
 /** The series names the spectrum panel reads for the "raw" variant. */
@@ -56,6 +60,9 @@ export interface LcmodelGeometry {
   voxelMm: [number, number, number] | null;
   /** Where dims and voxelMm came from, for the UI to label the volume with. */
   source: string;
+  /** The grid template the volume's position and orientation came from, or
+   *  null when it is centred on the origin. */
+  placedBy: string | null;
 }
 
 export interface LcmodelStudyLoad {
@@ -114,6 +121,7 @@ export async function loadLcmodelStudy(
   files: File[],
   parameters: File | null = null,
   name = "LCModel",
+  templates: File[] = [],
 ): Promise<LcmodelStudyLoad> {
   const skipped: string[] = [];
   const notes: string[] = [];
@@ -170,9 +178,11 @@ export async function loadLcmodelStudy(
 
   const voxels = [...placed.values()];
   const geometry = await resolveGeometry(parameters, voxels, notes);
+  const placement = await placeOnTemplate(geometry, templates, notes);
+  geometry.placedBy = placement?.file ?? null;
   const [X, Y, Z] = geometry.dims;
   const T = grid.length;
-  const aff = centredAffine(geometry.dims, geometry.voxelMm ?? [1, 1, 1]);
+  const aff = placement?.affine ?? centredAffine(geometry.dims, geometry.voxelMm ?? [1, 1, 1]);
 
   const cubes = new Map<string, SpectraCube>();
   for (const series of SERIES) {
@@ -311,6 +321,52 @@ function ppmGridOf(coord: LcmodelCoord): PpmGrid {
 }
 
 /**
+ * The affine of the first grid template on the study's grid: csi_template,
+ * then its variants (csi_template_zf), then mask and its variants; NIfTI
+ * before MINC. Part1 writes the .coord x/y/z in the template's own voxel
+ * order, so its affine places them where the maps are.
+ *
+ * Only a grid that Parameters.mat declares is matched, by its matrix: the
+ * extent of the fitted indices says nothing about the matrix.
+ */
+async function placeOnTemplate(
+  geometry: LcmodelGeometry,
+  templates: File[],
+  notes: string[],
+): Promise<{ affine: Float64Array; file: string } | null> {
+  if (!geometry.voxelMm || templates.length === 0) return null;
+  const order = ["csi_template", "csi_template*", "mask", "mask*"];
+  const rank = (f: File) => {
+    const stem = f.name.replace(/\.(nii|nii\.gz|mnc)$/, "");
+    const kind = order.includes(stem) ? stem : stem.startsWith("csi_template") ? "csi_template*" : "mask*";
+    return order.indexOf(kind) * 2 + (f.name.endsWith(".mnc") ? 1 : 0);
+  };
+  const ordered = [...templates].sort((a, b) => rank(a) - rank(b));
+  for (const file of ordered) {
+    let grid: { affine: Float64Array; dims: [number, number, number] } | null;
+    try {
+      grid = await templateGrid(file);
+    } catch (e: unknown) {
+      notes.push(`${file.name}: ${reason(e)}`);
+      continue;
+    }
+    if (grid && grid.dims.every((d, i) => d === geometry.dims[i])) return { affine: grid.affine, file: file.name };
+  }
+  const minc = ordered.some((f) => f.name.endsWith(".mnc")) && !__MINC__ ? " (MINC templates need the MINC build)" : "";
+  notes.push(
+    `no grid template on the ${geometry.dims.join("x")} grid${minc}: the volume is centred on the origin, ` +
+      "so maps and anatomy do not line up with it",
+  );
+  return null;
+}
+
+/** A template's grid; null for MINC outside the MINC build. */
+async function templateGrid(file: File): Promise<{ affine: Float64Array; dims: [number, number, number] } | null> {
+  if (!file.name.endsWith(".mnc")) return readNiftiGrid(file);
+  return __MINC__ ? niftiGrid(await readNiftiBuffer(await mincToNifti(file))) : null;
+}
+
+/**
  * The grid to place the voxels on.
  *
  * Part1 writes the acquisition matrix and field of view into Parameters.mat, so
@@ -336,6 +392,7 @@ async function resolveGeometry(
     dims: extent,
     voxelMm: null,
     source: "voxel indices",
+    placedBy: null,
   };
   if (!parameters) {
     notes.push("no Parameters.mat: grid taken from the voxel indices, voxel size unknown");
@@ -382,7 +439,7 @@ async function readCsiGeometry(file: File): Promise<LcmodelGeometry | null> {
     dims[i] = count;
     voxelMm[i] = extent / count;
   }
-  return { dims, voxelMm, source: file.name };
+  return { dims, voxelMm, source: file.name, placedBy: null };
 }
 
 function curvePicker(series: SeriesName): (c: LcmodelCoord) => Float64Array {

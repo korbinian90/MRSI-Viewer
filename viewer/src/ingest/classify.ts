@@ -56,6 +56,7 @@ export type FileCategory =
   | "lcmodel-coord" // LCModel <voxel>.coord: ppm axis, data, fit, baseline
   | "lcmodel-table" // LCModel <voxel>.table: the .coord's tables, no curves
   | "lcmodel-params" // Parameters.mat: the Part1 study's matrix and FOV
+  | "grid-template" // a Part1 run's maps/csi_template* or mask*: the CSI grid's position
   | "ignored"; // .ima / .IceHead / .evp / .IRIS / .dat / non-DICOM rubbish
 
 export interface ClassifiedFile {
@@ -315,6 +316,7 @@ function classifyPart1(file: File, runs: Map<File, Part1Run>): ClassifiedFile | 
   const role = part1Role(path);
   if (!role) return null;
   if (role.kind === "unused") return { file, category: "ignored" };
+  if (role.kind === "template") return { file, category: "grid-template" };
   const run = runs.get(file);
   if (!run) return null;
   // Part2 writes its maps as MINC, and as NIfTI too with -N Both; the NIfTI is read then.
@@ -493,8 +495,10 @@ export interface ClassifiedStudy {
    *  their tables and are kept for the manifest. */
   lcmodelCoords: ClassifiedFile[];
   lcmodelTables: ClassifiedFile[];
-  /** Part1's Parameters.mat, the study's only readable geometry. */
+  /** Part1's Parameters.mat: the matrix and voxel size of the .coord grid. */
   lcmodelParams: ClassifiedFile | null;
+  /** Part1's images on that grid (csi_template, mask), which place it in scanner space. */
+  gridTemplates: ClassifiedFile[];
   metaJson: ClassifiedFile | null;
   /** How a Part1 run scaled its concentration maps (waterScaling.ts). */
   waterScaling: ClassifiedFile | null;
@@ -512,6 +516,7 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
     lcmodelCoords: [],
     lcmodelTables: [],
     lcmodelParams: null,
+    gridTemplates: [],
     metaJson: null,
     waterScaling: null,
     ignored: 0,
@@ -561,6 +566,9 @@ export function group(classified: ClassifiedFile[]): ClassifiedStudy {
         break;
       case "lcmodel-params":
         study.lcmodelParams = cf;
+        break;
+      case "grid-template":
+        study.gridTemplates.push(cf);
         break;
       case "meta-json":
         // A study can carry several loose .json files; the schema's own

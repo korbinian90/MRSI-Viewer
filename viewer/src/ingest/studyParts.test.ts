@@ -273,7 +273,7 @@ describe("a whole folder", () => {
             "run/maps/SpecMap_Raw_real.nii.gz spectra-nifti Spectra 297221816 false",
             "run/maps/SpecMap_Processed_real.nii.gz spectra-nifti Spectra_walrus 297221816 true",
             "run/maps/SpecMap_PHIVEFit_real.nii.gz spectra-nifti Fits_walrus_phive 297221816 true",
-            "run/maps/csi_template.nii.gz ignored   ",
+            "run/maps/csi_template.nii.gz grid-template   ",
             "run/maps/magnitude.nii.gz anatomical-nifti magnitude  ",
             "run/AlignFreq/B0map_Hz.nii.gz map-nifti B0map_Hz  ",
             "run/CombinedCSI_beforeWalrus.mat ignored   ",

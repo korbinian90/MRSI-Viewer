@@ -158,14 +158,16 @@ export async function loadRepetition(
 /** A Part1 / LCModel folder (schema Form C) has one .coord per fitted voxel
  *  and no series files at all, so the curves are reassembled into the same
  *  Spectra / Fits / Baselines cubes the panel reads. Its grid comes from
- *  Parameters.mat; it ships no readable anatomical (MINC), hence the
- *  synthesized base image. */
+ *  Parameters.mat and is placed by the run's grid template; the base image
+ *  is synthesized on it. */
 export async function loadLcmodelCubes(
   g: ClassifiedStudy,
 ): Promise<{ cubes: Map<string, SpectraCube>; base: AnatomicalVolume; lcmodel: LcmodelStudyLoad }> {
   const lc = await loadLcmodelStudy(
     g.lcmodelCoords.map((cf) => cf.file),
     g.lcmodelParams?.file ?? null,
+    undefined,
+    g.gridTemplates.map((cf) => cf.file),
   );
   console.info("[lcmodel] loaded", {
     files: lc.files,

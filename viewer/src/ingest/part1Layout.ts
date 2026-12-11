@@ -11,7 +11,7 @@
 //   <run>/maps/WaterReference/*_map.nii.gz         the water fit, tissue fractions, B1, read as
 //        plain maps; water_scaling.json beside them is waterScaling.ts's
 //   <run>/maps/SpecMap_<X>_{real,imag}.nii.gz       spectra, ppm = toffset + index * pixdim[4]
-//   <run>/maps/{csi_template,mask}*.nii.gz          grid templates, not maps
+//   <run>/maps/{csi_template,mask}*.{nii,nii.gz,mnc} grid templates on the CSI grid, not maps
 //   <run>/maps/Orig/registered_<met>_*_map.*        Part2's copies on the anatomical grid, not read
 //   <run>/Parameters.mat                             the run's settings: lipid removal, alignment
 //
@@ -29,6 +29,7 @@ export type Part1Quantity = "amp" | "tCr" | "sd" | "crlb" | "iu" | "mM";
 export type Part1Role =
   | { kind: "map"; run: string; folder: string; met: string; quantity: Part1Quantity }
   | { kind: "specmap"; run: string; series: string; part: "real" | "imag" }
+  | { kind: "template"; run: string }
   | { kind: "unused"; run: string };
 
 /** The run's settings that decide the series names. */
@@ -48,6 +49,7 @@ const MAP_FILE = /^(.+?)_(tCr_amp|amp|sd_clip|sd|crlb|iu|mM)_map\.(nii|nii\.gz|m
 export const CLIPPED_MAP_FOLDER = "QualityAndOutlier_Clip";
 const SPECMAP_FILE = /^SpecMap_(.+)_(real|imag)\.nii(\.gz)?$/;
 const TEMPLATE_FILE = /^(csi_template|mask)[^/]*\.(nii|nii\.gz|mnc|raw)$/;
+const READABLE_TEMPLATE = /\.(nii|nii\.gz|mnc)$/;
 /** The folders under maps/ that hold a fitter's maps. */
 const MAP_FOLDER = new RegExp(`^(?:Orig(?:_[A-Za-z0-9]+)?|${CLIPPED_MAP_FOLDER})$`);
 
@@ -67,7 +69,8 @@ export function part1Role(relPath: string): Part1Role | null {
   if (inMapFolder) return mapRole(run, folder, name);
   const s = name.match(SPECMAP_FILE);
   if (s) return { kind: "specmap", run, series: s[1], part: s[2] as "real" | "imag" };
-  if (at >= 0 && at === parts.length - 2 && TEMPLATE_FILE.test(name)) return { kind: "unused", run };
+  if (at >= 0 && at === parts.length - 2 && TEMPLATE_FILE.test(name))
+    return { kind: READABLE_TEMPLATE.test(name) ? "template" : "unused", run };
   return null;
 }
 

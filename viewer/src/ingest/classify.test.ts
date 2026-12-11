@@ -131,7 +131,7 @@ describe("classify (Part2's MINC maps)", () => {
       ["ignored", undefined],
       ["map-nifti", "Glu"],
       ["ignored", undefined],
-      ["ignored", undefined],
+      ["grid-template", undefined],
     ]);
   });
 });
@@ -148,14 +148,7 @@ describe("classify (Part1 / LCModel layout)", () => {
   it("ignores the companions nothing in the stack reads", async () => {
     const res = await classifyPart1();
     const ignored = res.filter((r) => r.category === "ignored").map((r) => r.file.name);
-    expect(ignored).toEqual([
-      "NoName_x07_y07_z03.ps",
-      "magnitude.mnc",
-      "csi_template.mnc",
-      "mask.raw",
-      "CombinedCSI.mat",
-      "log.txt",
-    ]);
+    expect(ignored).toEqual(["NoName_x07_y07_z03.ps", "magnitude.mnc", "mask.raw", "CombinedCSI.mat", "log.txt"]);
   });
 
   it("ignores per-voxel LCModel control files without reading them", async () => {
@@ -175,9 +168,10 @@ describe("classify (Part1 / LCModel layout)", () => {
     expect(reads).toBe(0);
   });
 
-  it("keeps Parameters.mat, the only geometry the layout ships readably", async () => {
+  it("keeps Parameters.mat and the grid template, the geometry the layout ships", async () => {
     const study = group(await classifyPart1());
     expect(study.lcmodelParams?.file.name).toBe("Parameters.mat");
+    expect(study.gridTemplates.map((cf) => cf.file.name)).toEqual(["csi_template.mnc"]);
     expect(study.lcmodelCoords.length).toBe(2);
     expect(study.lcmodelTables.length).toBe(1);
   });

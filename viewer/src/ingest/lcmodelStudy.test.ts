@@ -1,8 +1,13 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { chooseSpectralSource, loadLcmodelStudy } from "./lcmodelStudy";
 import { coordFile, PPM_START, PPM_STEP, ppmValues, type CoordOptions } from "./lcmodelFixture";
 import { writeMatFile } from "./matfileFixture";
 import { ppmAxis, voxelSpectrum } from "./spectra";
+import { applyAffine, type Vec3 } from "./affine";
+import { float32NiftiFile, niftiGrid, readNiftiBuffer } from "./nifti";
+import { mincToNifti } from "./minc";
+import { pickedCubeVoxel } from "./seriesVoxel";
+import floatSlices from "./fixtures/minc/float_slices.mnc?inline";
 
 /** A Parameters.mat carrying just the Par.CSI fields the geometry comes from. */
 function parametersFile(n: [number, number, number], fov: [number, number, number]): File {
@@ -218,6 +223,108 @@ describe("loadLcmodelStudy", () => {
     await expect(loadLcmodelStudy([junk])).rejects.toThrow(/no usable \.coord files/);
   });
 });
+
+/** An affine with the grid's x and y mirrored, tilted 23 degrees about x and
+ *  off the origin, like a Part1 grid template of an oblique slab. */
+function tiltedAffine(mm: Vec3, origin: Vec3): Float64Array {
+  const c = Math.cos((23 * Math.PI) / 180);
+  const s = Math.sin((23 * Math.PI) / 180);
+  return new Float64Array([
+    -mm[0],
+    0,
+    0,
+    origin[0],
+    0,
+    -mm[1] * c,
+    -mm[2] * s,
+    origin[1],
+    0,
+    -mm[1] * s,
+    mm[2] * c,
+    origin[2],
+    0,
+    0,
+    0,
+    1,
+  ]);
+}
+
+function template(name: string, dims: Vec3, affine: Float64Array): File {
+  const file = float32NiftiFile(new Float32Array(dims[0] * dims[1] * dims[2]), dims, affine, name);
+  return new File([file], `${name}.nii`);
+}
+
+describe("loadLcmodelStudy placement", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const coords = () => [coordFile("NoName_x07_y06_z02", 1), coordFile("NoName_x08_y07_z03", 2)];
+  const params = () => parametersFile([16, 16, 5], [220, 220, 120]);
+  const csi = tiltedAffine([13.75, 13.75, 24], [103, 120, -30]);
+
+  it("places the grid where its csi_template is, for the volume and the picks", async () => {
+    const load = await loadLcmodelStudy(coords(), params(), "LCModel", [template("csi_template", [16, 16, 5], csi)]);
+    expect(load.geometry.placedBy).toBe("csi_template.nii");
+    expect(load.notes).toEqual([]);
+    const cube = load.cubes.get("Spectra")!;
+    // The header stores float32, so the template's affine comes back rounded.
+    csi.forEach((v, i) => expect(cube.voxelToRasMm![i]).toBeCloseTo(v, 4));
+    expect(Array.from(niftiGrid(await readNiftiBuffer(load.baseImage)).affine)).toEqual(Array.from(cube.voxelToRasMm!));
+
+    // A click where the template (and every map on its grid) shows x08 y07 z03,
+    // a third of a voxel off its centre, reads that voxel's spectrum.
+    const mm = applyAffine(cube.voxelToRasMm!, [7.3, 6.3, 1.7]);
+    const { index } = pickedCubeVoxel(null, cube, { mm, voxel: [0, 0, 0], dims: [16, 16, 5] });
+    expect(index).toEqual([7, 6, 2]);
+    expect((await voxelSpectrum(cube, ...index!)).real[0]).toBe(2);
+  });
+
+  it("takes csi_template over its variants and mask, and mask when it is the only one", async () => {
+    const elsewhere = tiltedAffine([13.75, 13.75, 24], [0, 0, 0]);
+    const mask = template("mask", [16, 16, 5], elsewhere);
+    const both = await loadLcmodelStudy(coords(), params(), "LCModel", [
+      mask,
+      template("csi_template_zf", [16, 16, 5], elsewhere),
+      template("csi_template", [16, 16, 5], csi),
+    ]);
+    expect(both.geometry.placedBy).toBe("csi_template.nii");
+    const only = await loadLcmodelStudy(coords(), params(), "LCModel", [mask]);
+    expect(only.geometry.placedBy).toBe("mask.nii");
+  });
+
+  it("skips a template on another grid and says the volume is centred without one", async () => {
+    const load = await loadLcmodelStudy(coords(), params(), "LCModel", [
+      template("csi_template_zf", [32, 32, 10], csi),
+    ]);
+    expect(load.geometry.placedBy).toBeNull();
+    expect(load.cubes.get("Spectra")!.voxelToRasMm![3]).toBeCloseTo(7.5 * 13.75, 6);
+    expect(load.notes).toEqual([
+      "no grid template on the 16x16x5 grid: the volume is centred on the origin, so maps and anatomy do not line up with it",
+    ]);
+  });
+
+  it("does not place an index grid that Parameters.mat did not declare", async () => {
+    const load = await loadLcmodelStudy(coords(), null, "LCModel", [template("csi_template", [8, 7, 3], csi)]);
+    expect(load.geometry.placedBy).toBeNull();
+  });
+
+  it("reads a MINC template in the MINC build only", async () => {
+    const mnc = () => new File([floatSlicesBytes()], "csi_template.mnc");
+    const { dims, affine } = niftiGrid(await readNiftiBuffer(await mincToNifti(mnc())));
+    const at = (d: number) => parametersFile(dims, [d * dims[0], d * dims[1], d * dims[2]]);
+    const one = [coordFile("NoName_x01_y01_z01", 1)];
+    const load = await loadLcmodelStudy(one, at(1), "LCModel", [mnc()]);
+    expect(load.geometry.placedBy).toBe("csi_template.mnc");
+    expect(Array.from(load.cubes.get("Spectra")!.voxelToRasMm!)).toEqual(Array.from(affine));
+
+    vi.stubGlobal("__MINC__", false);
+    const plain = await loadLcmodelStudy(one, at(1), "LCModel", [mnc()]);
+    expect(plain.geometry.placedBy).toBeNull();
+    expect(plain.notes[0]).toContain("(MINC templates need the MINC build)");
+  });
+});
+
+function floatSlicesBytes(): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(floatSlices.split(",")[1]), (c) => c.charCodeAt(0));
+}
 
 describe("chooseSpectralSource", () => {
   it("prefers the series cubes when any of them loaded", () => {
