@@ -187,6 +187,12 @@ describe("templatesOfRun", () => {
     expect(templatesOfRun(coords, [deeper, shallower])).toEqual([deeper, shallower]);
   });
 
+  it("prefers the run's own folder over a same-named run from another root", () => {
+    const own = at("cohort/a/run/maps/mask.nii");
+    const foreign = at("run/maps/csi_template.nii");
+    expect(templatesOfRun(coords, [foreign, own])).toEqual([own]);
+  });
+
   it("keeps templates and coords chosen without their run folder", () => {
     const loose = at("maps/csi_template.nii");
     expect(templatesOfRun(coords, [loose])).toEqual([loose]);

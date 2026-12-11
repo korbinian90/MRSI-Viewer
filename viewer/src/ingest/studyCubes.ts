@@ -189,7 +189,8 @@ export async function loadLcmodelCubes(
  *  spectra/CoordFiles/, where Part1 writes maps/ too, since two runs of one name
  *  in different folders can land in one study. A part added from another root
  *  names its run with more or fewer leading folders, so one run path ending the
- *  other counts as the same run. */
+ *  other counts as the same run, but only when no template sits in the run's
+ *  own folder. */
 export function templatesOfRun(coords: File[], templates: File[]): File[] {
   const runOf = (f: File, marker: string, depth: number) => {
     const parts = (f.webkitRelativePath || "").split("/");
@@ -197,7 +198,10 @@ export function templatesOfRun(coords: File[], templates: File[]): File[] {
     return at - depth > 0 ? parts.slice(0, at - depth) : [];
   };
   const ends = (a: string[], b: string[]) => b.every((p, i) => a[a.length - b.length + i] === p);
+  const same = (a: string[], b: string[]) => a.length === b.length && ends(a, b);
   const runs = coords.map((f) => runOf(f, "CoordFiles", 1));
+  const exact = templates.filter((f) => runs.some((r) => same(r, runOf(f, "maps", 0))));
+  if (exact.length > 0) return exact;
   return templates.filter((f) => {
     const run = runOf(f, "maps", 0);
     return runs.some((r) => ends(r, run) || ends(run, r));
