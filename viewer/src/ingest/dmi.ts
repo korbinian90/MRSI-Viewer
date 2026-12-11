@@ -174,6 +174,7 @@ export async function loadDmi(niftiFile: File, meta: DmiSidecar, name = "DMI"): 
     rasMmToVoxel: invertAffine4(aff),
     file: new File([reordered.buffer], `${name}.f32`),
     dataOffset: 0,
+    sources: [niftiFile],
   };
 
   const baseImage = float32NiftiFile(total, [X, Y, Z], aff, `${name}_signal`);

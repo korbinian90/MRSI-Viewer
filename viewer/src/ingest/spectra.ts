@@ -87,6 +87,8 @@ export interface SpectraCube {
   files?: File[];
   /** For multi-file series, the data offsets corresponding to each file in `files`. */
   dataOffsets?: number[];
+  /** The study files the data was read from, where `file` and `files` no longer are. */
+  sources?: File[];
 }
 
 const SOP_MR_SPECTROSCOPY = "1.2.840.10008.5.1.4.1.1.4.2";

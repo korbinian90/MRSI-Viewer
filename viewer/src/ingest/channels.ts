@@ -111,6 +111,7 @@ export async function combineChannels(
     dataOffset: 0,
     files: undefined,
     dataOffsets: undefined,
+    sources: [...new Set(channels.flatMap((c) => c.sources ?? c.files ?? [c.file]))],
   };
   return { cube, samples };
 }

@@ -8,7 +8,7 @@
   import { onMount } from "svelte";
   import uPlot, { type Options } from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { renderSpectrumPython } from "./spectrumPython";
+  import { renderSpectrumPython, type SpectrumProvenance } from "./spectrumPython";
   import { printablePage, renderSpectrumSvg, type SvgInput } from "./spectrumSvg";
 
   let {
@@ -34,6 +34,7 @@
     onPpmStep = undefined,
     bandPpm = null,
     bandMode = false,
+    provenance,
     onPpmBand = undefined,
   }: {
     ppm: Float32Array | null;
@@ -84,6 +85,8 @@
     onPpmBand?: (band: [number, number]) => void;
     /** A plain drag chooses the band and Shift-drag zooms, rather than the other way round. */
     bandMode?: boolean;
+    /** Where the shown data came from, recorded in the Python export; asked on export. */
+    provenance?: () => SpectrumProvenance | undefined;
   } = $props();
 
   /** The traces that fit the axis, in drawing order. */
@@ -536,7 +539,11 @@
     const input = exportInput();
     if (!input) return;
     const filename = `${baseFilename()}.py`;
-    downloadBlob(renderSpectrumPython({ ...input, filename, version: __APP_VERSION__ }), filename, "text/x-python");
+    downloadBlob(
+      renderSpectrumPython({ ...input, filename, version: __APP_VERSION__, provenance: provenance?.() }),
+      filename,
+      "text/x-python",
+    );
   }
 
   function saveSvg(): void {

@@ -146,6 +146,8 @@
   import Spectrum from "./ui/Spectrum.svelte";
   import TimeCourse from "./ui/TimeCourse.svelte";
   import { peakMarkers } from "./ui/plotStyle";
+  import type { SpectrumProvenance } from "./ui/spectrumPython";
+  import { seriesFilePaths } from "./ingest/sourcePaths";
   import { channelOf, recordSeries } from "./ingest/channels";
   import { CARRIER_REFERENCE, DISPLAY_PPM, fieldStrengthT, studyNucleus } from "./ingest/nucleus";
   import { atRepetition, filesOfRepetition, repetitionFolder } from "./ingest/repetitions";
@@ -1258,6 +1260,30 @@
     };
   });
 
+  /** Where the plotted lines came from, for the Python export. */
+  function exportProvenance(): SpectrumProvenance | undefined {
+    const study = studyGroup;
+    if (!study) return undefined;
+    const rep = repKeys[repetition] ?? null;
+    // No prototype: a series may be named like an inherited property.
+    const files: Record<string, string[]> = Object.create(null);
+    const notes: Record<string, string> = Object.create(null);
+    for (const item of catalog) {
+      const names = item.kind === "residual" && item.input ? [item.input, item.cube] : [item.cube];
+      files[item.key] = names.flatMap((n) => seriesFilePaths(study, n, spectraCubes.get(n), rep));
+      if (item.kind === "residual") notes[item.key] = "the fit subtracted from the spectrum it was fitted to";
+    }
+    return {
+      files,
+      notes,
+      // The imaginary view is the real part at a phase 90 degrees on.
+      part: displayMode === "abs" ? "abs" : "real",
+      phaseDeg: (phaseRad * 180) / Math.PI,
+      b0Display: b0DisplayOn && fieldMap !== null,
+      repetition: rep,
+    };
+  }
+
   /** Whether a series is B0-corrected already, from what its files record. */
   async function b0DecisionOf(c: SpectraCube) {
     // A receive channel was processed as the series it belongs to.
@@ -1844,6 +1870,7 @@
           ? c
           : {
               ...c,
+              sources: c.sources ?? c.files ?? [c.file],
               file: await inMemory(c.file),
               files: c.files ? await Promise.all(c.files.map(inMemory)) : undefined,
             };
@@ -2964,6 +2991,7 @@
           {lineWidth}
           {fontSize}
           {pngScale}
+          provenance={exportProvenance}
         />
         {#if timeCourse}
           <TimeCourse
