@@ -301,6 +301,13 @@ describe("loadLcmodelStudy placement", () => {
     ]);
   });
 
+  it("passes over a template whose affine is singular", async () => {
+    const flat = template("csi_template", [16, 16, 5], new Float64Array(16));
+    const load = await loadLcmodelStudy(coords(), params(), "LCModel", [flat, template("mask", [16, 16, 5], csi)]);
+    expect(load.geometry.placedBy).toBe("mask.nii");
+    expect(load.notes).toEqual(["csi_template.nii: its affine is not invertible"]);
+  });
+
   it("does not place an index grid that Parameters.mat did not declare", async () => {
     const load = await loadLcmodelStudy(coords(), null, "LCModel", [template("csi_template", [8, 7, 3], csi)]);
     expect(load.geometry.placedBy).toBeNull();

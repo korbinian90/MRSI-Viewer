@@ -167,7 +167,10 @@ export async function loadLcmodelCubes(
     g.lcmodelCoords.map((cf) => cf.file),
     g.lcmodelParams?.file ?? null,
     undefined,
-    g.gridTemplates.map((cf) => cf.file),
+    templatesOfRun(
+      g.lcmodelCoords.map((cf) => cf.file),
+      g.gridTemplates.map((cf) => cf.file),
+    ),
   );
   console.info("[lcmodel] loaded", {
     files: lc.files,
@@ -177,6 +180,24 @@ export async function loadLcmodelCubes(
   for (const line of lc.notes) console.warn(`[lcmodel] ${line}`);
   for (const line of lc.skipped) console.warn(`[lcmodel] skipped ${line}`);
   return { cubes: lc.cubes, base: { name: lc.baseName, niftiFile: lc.baseImage }, lcmodel: lc };
+}
+
+/** The grid templates of the run the .coord files belong to: the folder above
+ *  spectra/CoordFiles/, where Part1 writes maps/ too, since two runs of one name
+ *  in different folders can land in one study. Coords or templates chosen
+ *  without their run folder join whatever run there is. */
+export function templatesOfRun(coords: File[], templates: File[]): File[] {
+  const runOf = (f: File, marker: string, depth: number) => {
+    const parts = (f.webkitRelativePath || "").split("/");
+    const at = parts.lastIndexOf(marker);
+    return at - depth > 0 ? parts.slice(0, at - depth).join("/") : "";
+  };
+  const runs = new Set(coords.map((f) => runOf(f, "CoordFiles", 1)));
+  if (runs.has("")) return templates;
+  return templates.filter((f) => {
+    const run = runOf(f, "maps", 0);
+    return run === "" || runs.has(run);
+  });
 }
 
 /** DMI spectral metadata from the study's JSON sidecar (reconstruct_dmi.jl's

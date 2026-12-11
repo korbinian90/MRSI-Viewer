@@ -350,7 +350,12 @@ async function placeOnTemplate(
       notes.push(`${file.name}: ${reason(e)}`);
       continue;
     }
-    if (grid && grid.dims.every((d, i) => d === geometry.dims[i])) return { affine: grid.affine, file: file.name };
+    if (!grid || !grid.dims.every((d, i) => d === geometry.dims[i])) continue;
+    if (!grid.affine.every(Number.isFinite) || !invertAffine4(grid.affine)) {
+      notes.push(`${file.name}: its affine is not invertible`);
+      continue;
+    }
+    return { affine: grid.affine, file: file.name };
   }
   const minc = ordered.some((f) => f.name.endsWith(".mnc")) && !__MINC__ ? " (MINC templates need the MINC build)" : "";
   notes.push(
